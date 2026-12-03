@@ -284,6 +284,43 @@ describe('codec', () => {
     expect(decode(encode(emptyId))).toMatchObject({ ok: true, known: true })
   })
 
+  it('单聊 text replyTo 与群聊同规则：只允许受限 ID 字符串', () => {
+    const ok = makeEnvelope<MsgPayload>(MSG_TYPES.msg, 'node-aaaa', {
+      kind: 'text',
+      text: '回复你',
+      replyTo: 'msg-source'
+    })
+    expect(decode(encode(ok))).toMatchObject({ ok: true, known: true })
+
+    // 不带 replyTo 的历史报文仍可通过
+    const legacy = makeEnvelope<MsgPayload>(MSG_TYPES.msg, 'node-aaaa', { kind: 'text', text: 'hi' })
+    expect(decode(encode(legacy))).toMatchObject({ ok: true, known: true })
+
+    // 伪造 senderName / text 的对象被拒绝
+    const fake = makeEnvelope(MSG_TYPES.msg, 'node-aaaa', {
+      kind: 'text',
+      text: '冒充回复',
+      replyTo: { id: 'msg-source', senderName: '管理员', text: '原始消息内容' }
+    })
+    expect(decode(encode(fake))).toEqual({ ok: false, reason: 'bad-payload:msg' })
+
+    // 超长 ID 被拒绝
+    const tooLong = makeEnvelope(MSG_TYPES.msg, 'node-aaaa', {
+      kind: 'text',
+      text: 'hi',
+      replyTo: 'x'.repeat(65)
+    })
+    expect(decode(encode(tooLong))).toEqual({ ok: false, reason: 'bad-payload:msg' })
+
+    // 单聊 text 不接受群聊专属字段
+    const withGroup = makeEnvelope(MSG_TYPES.msg, 'node-aaaa', {
+      kind: 'text',
+      text: 'hi',
+      groupId: 'group-1'
+    })
+    expect(decode(encode(withGroup))).toEqual({ ok: false, reason: 'bad-payload:msg' })
+  })
+
   it('recall 消息要求 targetId，群聊撤回要求 groupRev 配套', () => {
     const ok = makeEnvelope<MsgPayload>(MSG_TYPES.msg, 'node-aaaa', {
       kind: 'recall',

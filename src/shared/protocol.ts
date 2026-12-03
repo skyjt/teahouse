@@ -268,6 +268,8 @@ export type MsgPayload =
       text: string
       /** 补发标记：消息保持原 id/ts，落在历史正确位置 */
       resend?: boolean
+      /** 被引用的源消息 ID（决议 #321）；接收端在本地单聊会话内查询后生成展示内容，原字段不随报文传送 */
+      replyTo?: string
     }
   | {
       kind: 'nudge'

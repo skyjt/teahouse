@@ -1845,10 +1845,15 @@ if (!gotLock) {
     return chat.pageMessages(convId, before, lim)
   })
 
-  ipcMain.handle(IpcChannels.msgSend, (_event, peerId: unknown, text: unknown) => {
+  ipcMain.handle(IpcChannels.msgSend, (_event, peerId: unknown, text: unknown, replyTo: unknown) => {
     if (typeof peerId !== 'string' || peerId.length === 0 || peerId.length > 64) return null
     if (typeof text !== 'string' || text.length === 0 || text.length > 4096) return null
-    return chat?.sendText(peerId, text) ?? null
+    // IPC 只允许携带源消息 ID；senderName/text 由主进程在本地会话内查询生成（决议 #321）
+    const replyMeta: string | undefined =
+      typeof replyTo === 'string' && replyTo.length > 0 && replyTo.length <= LIMITS.id
+        ? replyTo
+        : undefined
+    return chat?.sendText(peerId, text, replyMeta) ?? null
   })
 
   ipcMain.handle(IpcChannels.msgResend, (_event, msgId: unknown): boolean => {

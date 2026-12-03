@@ -186,8 +186,14 @@ function validatePayload(type: string, payload: unknown, textLimit = TEXT_UDP_LI
           key === 'kind' || key === 'text' || key === 'groupId' || key === 'groupRev' ||
           key === 'mentions' || key === 'resend' || key === 'replyTo'
         )) return false
+        return true
       }
-      return true
+      // 单聊引用回复（决议 #321）：与群聊同规则，只允许携带源消息 ID
+      const singleReplyTo = (m as { replyTo?: unknown }).replyTo
+      if (singleReplyTo !== undefined && (typeof singleReplyTo !== 'string' || singleReplyTo.length > LIMITS.id)) return false
+      return Object.keys(payload).every((key) =>
+        key === 'kind' || key === 'text' || key === 'resend' || key === 'replyTo'
+      )
     }
     case MSG_TYPES.group: {
       if (!isRecord(payload)) return false

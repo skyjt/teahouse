@@ -32,7 +32,7 @@ OCR now starts manually on every platform and restores cached results directly a
 
 | Area | State |
 |---|---|
-| Version | 0.59.2 compact assistance cards updated in place (#314); not released |
+| Version | 0.66.0 private-chat quoted replies (#321); see the latest entry below |
 | Branch/release base | Verify from `git log` and live GitHub Release state; design documentation does not establish release completion |
 | Core messaging | Private/group text, images, files, stickers, recall, forwarding, mentions, nudge, PK, offline retry |
 | Discovery | Same-subnet broadcast, manual IP/CIDR, gossip, scan-range sharing, confirmed global refresh |
@@ -197,3 +197,7 @@ Validation: 129 files / 864 tests, typecheck, Electron Node16.17.1 / ABI110 data
 ## v0.61.2 release preparation: Issue #45 pasted attachments (2026-10-04)
 
 v0.61.2 / decision #319 adds composer previews and explicit sending; encryption is excluded. PendingAttachments.vue renders the preview, pending-attachments.ts owns the queue, and ChatPane.vue reuses existing IPC. In addition to the standard five checks, build then run `node scripts/paste-attachments-selftest.cjs` for an isolated Electron 22 loopback fixture and screenshots. PANTRY_PASTE_TEST_ARTIFACTS can override the default ../artifacts directory. Tests use synthetic DataTransfer and test clipboard IPC, never the real clipboard or LAN. The user approved release after reviewing the real UI. All 887 tests, 36 focused tests, database/typecheck/build/smoke and Electron acceptance passed. Target-system clipboard limitations remain in the release notes. Next decision: #320.
+
+## 2026-10-17 — v0.66.0 private-chat quoted replies (#321)
+
+Decision #321 extends group quoted replies (#288) to one-to-one conversations. `msg(kind:"text")` gains an optional `replyTo` source-message-ID string; the `text` payload allowlist is exactly `kind|text|resend|replyTo`, so group-only fields and unknown keys yield `bad-payload:msg`. Receivers resolve sender name and first-line summary inside `single:<from>` and store only the raw ID in `messages.reply_to`, which was already a global column — no migration. Resends reuse the stored ID. The context-menu entry no longer requires a group but still applies only to the peer's text messages. Protocol v0.52, SQLite v16, no new port or dependency; repository version **0.65.0 → 0.66.0**.

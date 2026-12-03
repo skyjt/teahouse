@@ -492,7 +492,7 @@ export const useChatStore = defineStore('chat', {
       const view =
         conv.type === 'group'
           ? await window.pantry.sendGroupText(conv.peerId, text, mentions, replyTo)
-          : await window.pantry.sendText(conv.peerId, text)
+          : await window.pantry.sendText(conv.peerId, text, replyTo)
       return this.pushOwn(view)
     },
 

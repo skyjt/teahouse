@@ -1219,7 +1219,7 @@ function messageMenuItemCount(msg: MessageView): number {
     Number(canCopyMessage(msg)) +
     Number(canForwardMessage(msg)) +
     Number(isRecallableKind(msg)) +
-    Number(canQuoteMessage(msg) && isGroup.value)
+    Number(canQuoteMessage(msg) && !msg.isMine)
   )
 }
 
@@ -1725,7 +1725,7 @@ async function onDrop(event: DragEvent): Promise<void> {
     >
       <button v-if="canCopyMessage(msgMenu.msg)" @click="copySelectedMessage">{{ tr('复制') }}</button>
       <button v-if="canForwardMessage(msgMenu.msg)" @click="forwardSelectedMessage">{{ tr('转发') }}</button>
-      <button v-if="canQuoteMessage(msgMenu.msg) && isGroup && !msgMenu.msg.isMine" @click="quoteSelectedMessage">{{ tr('引用回复') }}</button>
+      <button v-if="canQuoteMessage(msgMenu.msg) && !msgMenu.msg.isMine" @click="quoteSelectedMessage">{{ tr('引用回复') }}</button>
       <button
         v-if="isRecallableKind(msgMenu.msg)"
         class="danger recall-action"
