@@ -114,6 +114,7 @@ export const IpcChannels = {
   /** 截图位图解码与首帧完成，主进程此时再显示截图窗（决议 #221） */
   captureReady: 'capture:ready',
   captureDone: 'capture:done',
+  captureSave: 'capture:save',
   clipboardWriteImage: 'clipboard:write-image',
   clipboardReadImage: 'clipboard:read-image',
   stickerFetchSource: 'sticker:fetch-source',
@@ -209,6 +210,8 @@ export interface CaptureInit {
   pinnedConvId: string | null
   recipients: Array<{ convId: string; name: string }>
 }
+
+export type CaptureSaveResult = 'saved' | 'canceled' | 'failed'
 
 /** 通讯录条目（renderer 视图模型，由主进程的 PeerRecord 投影而来） */
 export interface PeerView {
@@ -1006,6 +1009,8 @@ export interface PantryApi {
   captureReady(): Promise<void>
   /** 复制或发送给本次截图明确选择的会话。 */
   captureDone(bytes: ArrayBuffer, convId?: string): Promise<boolean>
+  /** 弹出本地保存对话框，取消后可以继续编辑同一张截图。 */
+  captureSave(bytes: ArrayBuffer): Promise<CaptureSaveResult>
   /** 写系统图片剪贴板；表情 / 图片消息复制用 */
   writeImageToClipboard(bytes: ArrayBuffer): Promise<boolean>
   /** 读系统图片剪贴板 PNG；输入框 Command+V 兜底用 */

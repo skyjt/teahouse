@@ -11,7 +11,7 @@ import {
 } from './utils/capture-text'
 import { placeCaptureToolbar } from './utils/capture-toolbar'
 
-// 截图框选窗（F-CAP-1）：屏幕图像做背景 → 拖拽框选 → 发送/复制/取消。
+// 截图框选窗（F-CAP-1）：屏幕图像做背景 → 拖拽框选 → 保存/复制/发送。
 // Esc 取消，全局截图按 Enter 复制，聊天截图按 Enter 发送给发起会话。坐标按截图自然尺寸与实际视口分别映射（决议 #221）。
 
 const PantryIcon = defineAsyncComponent(() => import('./components/PantryIcon.vue'))
@@ -30,6 +30,14 @@ const rect = ref<{ x: number; y: number; w: number; h: number } | null>(null)
 const barEl = ref<HTMLElement | null>(null)
 const toolbarSize = ref({ width: 560, height: 40 })
 const viewportSize = ref({ width: window.innerWidth, height: window.innerHeight })
+const imageCrop = computed(() => {
+  const img = snapshotEl.value
+  if (!rect.value || !img) return null
+  return mapCaptureRectToImage(rect.value, viewportSize.value, {
+    width: img.naturalWidth,
+    height: img.naturalHeight
+  })
+})
 const toolbarPosition = computed(() => {
   const current = rect.value
   if (!current) return { left: 8, top: 8 }
@@ -179,7 +187,7 @@ function onKey(event: KeyboardEvent): void {
     cancel()
   } else if (event.key === 'Enter' && rect.value && !(event.target instanceof Element && event.target.closest('button, select'))) {
     event.preventDefault()
-    void confirm(!!pinnedConvId.value && !!selectedConvId.value)
+    void confirm(pinnedConvId.value && selectedConvId.value ? 'send' : 'copy')
   }
 }
 
@@ -257,19 +265,13 @@ function cancel(): void {
   if (!finishing.value) void window.pantry.captureDone(new ArrayBuffer(0))
 }
 
-async function confirm(send: boolean): Promise<void> {
-  if (finishing.value || (send && !selectedConvId.value)) return
-  const target = send ? selectedConvId.value : undefined
+async function confirm(action: 'copy' | 'send' | 'save'): Promise<void> {
+  if (finishing.value || (action === 'send' && !selectedConvId.value)) return
+  const target = action === 'send' ? selectedConvId.value : undefined
   commitPendingText()
-  const r = rect.value
   const img = snapshotEl.value
-  if (!r || !img || img.naturalWidth <= 0 || img.naturalHeight <= 0) return
-  const crop = mapCaptureRectToImage(
-    r,
-    { width: window.innerWidth, height: window.innerHeight },
-    { width: img.naturalWidth, height: img.naturalHeight }
-  )
-  if (!crop) return
+  const crop = imageCrop.value
+  if (!img || !crop) return
   const canvas = document.createElement('canvas')
   canvas.width = crop.width
   canvas.height = crop.height
@@ -291,13 +293,23 @@ async function confirm(send: boolean): Promise<void> {
   actionError.value = ''
   try {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
-    if (blob && await window.pantry.captureDone(await blob.arrayBuffer(), target)) return
+    if (blob) {
+      const bytes = await blob.arrayBuffer()
+      if (action === 'save') {
+        if (await window.pantry.captureSave(bytes) !== 'failed') return
+      } else if (await window.pantry.captureDone(bytes, target)) return
+    }
   } catch {
     // 窗口仍在，用户可以重试或复制。
   } finally {
     finishing.value = false
   }
-  actionError.value = target ? tr('未能发送截图，可以复制后重试。') : tr('复制失败，请重试。')
+  const errors = {
+    save: tr('保存失败，请重试。'),
+    send: tr('未能发送截图，可以复制后重试。'),
+    copy: tr('复制失败，请重试。')
+  }
+  actionError.value = errors[action]
 }
 
 function inSelection(x: number, y: number): boolean {
@@ -568,7 +580,7 @@ function drawMosaic(
         }"
         @mousedown.stop
       >
-        <span class="size">{{ Math.round(rect.w) }} × {{ Math.round(rect.h) }}</span>
+        <span v-if="imageCrop" class="size">{{ imageCrop.width }} × {{ imageCrop.height }}</span>
         <button
           type="button"
           class="btn tool"
@@ -637,7 +649,7 @@ function drawMosaic(
           :disabled="finishing"
           :data-tooltip="tr('发送给 {0}', { 0: selectedName })"
           :aria-label="tr('发送给 {0}', { 0: selectedName })"
-          @click="confirm(true)"
+          @click="confirm('send')"
         >
           <span>{{ tr('发送给 {0}', { 0: selectedName }) }}</span>
         </button>
@@ -646,9 +658,19 @@ function drawMosaic(
           class="btn named" :class="{ primary: !pinnedConvId || !selectedName }" :disabled="finishing"
           :data-tooltip="tr('复制')"
           :aria-label="tr('复制')"
-          @click="confirm(false)"
+          @click="confirm('copy')"
         >
           {{ tr('复制') }}
+        </button>
+        <button
+          type="button"
+          class="btn named"
+          :disabled="finishing"
+          :data-tooltip="tr('保存到本地')"
+          :aria-label="tr('保存到本地')"
+          @click="confirm('save')"
+        >
+          {{ tr('保存') }}
         </button>
         <button
           type="button"

@@ -210,6 +210,8 @@ defineExpose({ copySelection, clearSelection })
   top: 0;
   left: 0;
   transform-origin: top left;
+  /* 原图位于独立的图层，即使系统原生选区使用实色也能看清下方字迹。 */
+  opacity: 0.32;
   pointer-events: none;
   user-select: text;
 }
@@ -228,6 +230,6 @@ defineExpose({ copySelection, clearSelection })
 }
 .image-text-line::selection {
   color: transparent;
-  background: var(--surface-pressed);
+  background-color: var(--primary);
 }
 </style>

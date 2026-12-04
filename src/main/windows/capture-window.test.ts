@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { closeCaptureWindow, openCaptureWindow, saveCaptureImage } from './capture-window'
 
 const electronMock = vi.hoisted(() => {
   const instances: Array<Record<string, any>> = []
@@ -21,15 +25,88 @@ const electronMock = vi.hoisted(() => {
     this.isDestroyed = vi.fn().mockReturnValue(false)
     instances.push(this)
   })
-  return { instances, BrowserWindow, app: { isPackaged: true } }
+  return { instances, BrowserWindow, app: { isPackaged: true, getPath: vi.fn() }, showSaveDialog: vi.fn() }
 })
 
 vi.mock('electron', () => ({
   app: electronMock.app,
-  BrowserWindow: electronMock.BrowserWindow
+  BrowserWindow: electronMock.BrowserWindow,
+  dialog: { showSaveDialog: electronMock.showSaveDialog }
 }))
 
 const globalCapture = { pngBytes: new ArrayBuffer(8), pinnedConvId: null, recipients: [] }
+
+describe('截图直接保存到本地', () => {
+  const png = Uint8Array.from(Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqV8AAAAASUVORK5CYII=',
+    'base64'
+  )).buffer
+  const bounds = { x: 0, y: 0, width: 800, height: 600 }
+  let directory: string
+  let owner: Record<string, any>
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), 'teahouse-capture-'))
+    electronMock.showSaveDialog.mockReset()
+    electronMock.app.getPath.mockReturnValue(directory)
+    openCaptureWindow(bounds, globalCapture, vi.fn())
+    owner = electronMock.instances[electronMock.instances.length - 1]
+  })
+  afterEach(async () => {
+    closeCaptureWindow()
+    await rm(directory, { recursive: true, force: true })
+  })
+
+  it('取消后保留截图，重试成功后原样写入 PNG 并关闭窗口', async () => {
+    const filePath = join(directory, '选区.png')
+    await writeFile(filePath, 'existing')
+    electronMock.showSaveDialog.mockResolvedValueOnce({ canceled: true })
+      .mockResolvedValueOnce({ canceled: false, filePath })
+    expect(await saveCaptureImage(owner.webContents, png)).toBe('canceled')
+    expect(owner.close).not.toHaveBeenCalled()
+    expect(owner.setAlwaysOnTop).toHaveBeenLastCalledWith(true, 'screen-saver')
+    expect(await readFile(filePath, 'utf8')).toBe('existing')
+    expect(await saveCaptureImage(owner.webContents, png)).toBe('saved')
+    expect(electronMock.showSaveDialog).toHaveBeenCalledWith(owner, expect.objectContaining({
+      defaultPath: expect.stringMatching(/\.png$/), filters: [{ name: 'PNG', extensions: ['png'] }]
+    }))
+    expect(await readFile(filePath)).toEqual(Buffer.from(png))
+    expect(await readdir(directory)).toEqual(['选区.png'])
+    expect(owner.close).toHaveBeenCalledOnce()
+  })
+
+  it('保存失败后可以重新选择位置', async () => {
+    electronMock.showSaveDialog.mockResolvedValueOnce({ filePath: directory })
+      .mockResolvedValueOnce({ filePath: join(directory, 'retry.png') })
+    expect(await saveCaptureImage(owner.webContents, png)).toBe('failed')
+    expect(owner.close).not.toHaveBeenCalled()
+    expect(await readdir(directory)).toEqual([])
+    expect(await saveCaptureImage(owner.webContents, png)).toBe('saved')
+  })
+
+  it('无效图片或其他窗口不能打开文件对话框', async () => {
+    expect(await saveCaptureImage(owner.webContents, new ArrayBuffer(0))).toBe('failed')
+    expect(await saveCaptureImage(owner.webContents, new Uint8Array([1, 2, 3]).buffer)).toBe('failed')
+    expect(await saveCaptureImage(owner.webContents, new ArrayBuffer(30 * 1024 * 1024 + 1))).toBe('failed')
+    openCaptureWindow(bounds, globalCapture, vi.fn())
+    expect(await saveCaptureImage(owner.webContents, png)).toBe('failed')
+    expect(electronMock.showSaveDialog).not.toHaveBeenCalled()
+  })
+
+  it('一次只打开一个对话框，过期的结果不写盘也不关闭下一次截图', async () => {
+    let finish!: (value: { filePath: string }) => void
+    electronMock.showSaveDialog.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    const pending = saveCaptureImage(owner.webContents, png)
+    expect(await saveCaptureImage(owner.webContents, png)).toBe('failed')
+    expect(electronMock.showSaveDialog).toHaveBeenCalledTimes(1)
+    openCaptureWindow(bounds, globalCapture, vi.fn())
+    const next = electronMock.instances[electronMock.instances.length - 1]
+    finish({ filePath: join(directory, 'stale.png') })
+    expect(await pending).toBe('canceled')
+    expect(await readdir(directory)).toEqual([])
+    expect(next.close).not.toHaveBeenCalled()
+  })
+})
 
 describe('capture window 导航安全', () => {
   beforeEach(() => {

@@ -118,9 +118,11 @@ import { refreshTrayLanguage, setupTray, stopTrayUnreadFlash, updateTrayUnread }
 import { WindowDragController } from './windows/window-drag'
 import { syncSettingsWindowLanguage, openSettingsWindow, syncSettingsWindowZoom } from './windows/settings-window'
 import {
+  CAPTURE_MAX_BYTES,
   closeCaptureWindow,
   openCaptureWindow,
   isCaptureSender,
+  saveCaptureImage,
   showCaptureWindow
 } from './windows/capture-window'
 import { planCaptureGeometry } from './windows/capture-geometry'
@@ -3021,9 +3023,11 @@ if (!gotLock) {
     showCaptureWindow(event.sender)
   })
 
+  ipcMain.handle(IpcChannels.captureSave, (event, bytes: unknown) => saveCaptureImage(event.sender, bytes))
+
   ipcMain.handle(IpcChannels.captureDone, async (event, bytes: unknown, convId: unknown) => {
     if (!isCaptureSender(event.sender) || !(bytes instanceof ArrayBuffer)) return false
-    if (bytes.byteLength > 30 * 1024 * 1024) return false
+    if (bytes.byteLength > CAPTURE_MAX_BYTES) return false
     if (bytes.byteLength > 0) {
       if (!writeClipboardImage(bytes)) return false
       if (convId !== undefined) {

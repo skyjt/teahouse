@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 const tokensSource = readFileSync(new URL('../styles/tokens.css', import.meta.url), 'utf8')
 const imageViewerAppSource = readFileSync(new URL('../ImageViewerApp.vue', import.meta.url), 'utf8')
 const imageViewerSource = readFileSync(new URL('../components/ImageViewer.vue', import.meta.url), 'utf8')
+const imageTextSource = readFileSync(new URL('../components/ImageTextLayer.vue', import.meta.url), 'utf8')
 const mainSource = readFileSync(new URL('../../../main/index.ts', import.meta.url), 'utf8')
 
 describe('Win7 与 Linux 软渲染画像', () => {
@@ -36,5 +37,12 @@ describe('Win7 与 Linux 软渲染画像', () => {
     expect(imageViewerSource).not.toContain('maybeStartAutoOcr')
     expect(imageViewerSource).toContain('void startOcr()')
     expect(imageViewerSource).toContain('cancelImageTextRecognition()')
+  })
+
+  it('只将 OCR 文字层半透明叠加在原图上，原生选区保留底下的像素', () => {
+    const opacity = imageTextSource.match(/\.image-text-layer\s*\{[^}]*\bopacity:\s*([\d.]+)/)?.[1]
+    expect(Number(opacity)).toBeGreaterThan(0)
+    expect(Number(opacity)).toBeLessThan(1)
+    expect(imageTextSource).toMatch(/\.image-text-line::selection\s*\{[^}]*color:\s*transparent;/)
   })
 })

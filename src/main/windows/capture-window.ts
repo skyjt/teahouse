@@ -1,12 +1,18 @@
-import { app, BrowserWindow, type Rectangle, type WebContents } from 'electron'
-import type { CaptureInit } from '../../shared/ipc'
+import { app, BrowserWindow, dialog, type Rectangle, type WebContents } from 'electron'
+import type { CaptureInit, CaptureSaveResult } from '../../shared/ipc'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { tr } from '../../i18n'
+import { inspectImageMetadata } from '../../shared/image-metadata'
+import { atomicWriteFile } from '../util/atomic-write'
 import { resolveDevRendererUrl } from '../util/renderer-url'
 
 // 截图框选窗（F-CAP-1）：覆盖主屏的无边框置顶窗，经 #/capture 挂 CaptureApp。
 // 窗口加载后一次性注入位图及本次可选的收件人。
 
+export const CAPTURE_MAX_BYTES = 30 * 1024 * 1024
 let win: BrowserWindow | null = null
+let savingWindow: BrowserWindow | null = null
 let readyFallbackTimer: ReturnType<typeof setTimeout> | null = null
 
 function clearReadyFallback(): void {
@@ -24,6 +30,39 @@ function revealCaptureWindow(target: BrowserWindow): void {
 
 export function isCaptureSender(sender: WebContents): boolean {
   return !!win && !win.isDestroyed() && win.webContents === sender
+}
+
+export async function saveCaptureImage(sender: WebContents, bytes: unknown): Promise<CaptureSaveResult> {
+  const owner = win
+  if (!owner || !isCaptureSender(sender) || savingWindow === owner) return 'failed'
+  if (!(bytes instanceof ArrayBuffer) || !bytes.byteLength || bytes.byteLength > CAPTURE_MAX_BYTES) return 'failed'
+  const png = Buffer.from(bytes)
+  if (inspectImageMetadata(png)?.format !== 'png') return 'failed'
+
+  savingWindow = owner
+  try {
+    // 截图窗平时位于 screen-saver 层级，先让系统文件对话框置前。
+    owner.setAlwaysOnTop(false)
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const pictures = app.getPath('pictures')
+    const result = await dialog.showSaveDialog(owner, {
+      title: tr('保存截图'),
+      defaultPath: join(existsSync(pictures) ? pictures : app.getPath('home'), `${tr('截图')}-${stamp}.png`),
+      filters: [{ name: 'PNG', extensions: ['png'] }]
+    })
+    if (result.canceled || !result.filePath || !isCaptureSender(sender)) return 'canceled'
+    await atomicWriteFile(result.filePath, png)
+    if (isCaptureSender(sender)) closeCaptureWindow()
+    return 'saved'
+  } catch {
+    return 'failed'
+  } finally {
+    if (savingWindow === owner) savingWindow = null
+    if (isCaptureSender(sender)) {
+      owner.setAlwaysOnTop(true, 'screen-saver')
+      owner.focus()
+    }
+  }
 }
 
 /** 只接受当前截图窗的就绪回执，其他 renderer 无法借此操作窗口。 */

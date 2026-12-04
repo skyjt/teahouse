@@ -10,6 +10,7 @@ import {
   type ConversationView,
   type CaptureFailureNotice,
   type CaptureInit,
+  type CaptureSaveResult,
   type DataExportOptions,
   type DataImportResult,
   type ExportFormat,
@@ -279,6 +280,8 @@ const api: PantryApi = {
   captureReady: (): Promise<void> => ipcRenderer.invoke(IpcChannels.captureReady),
   captureDone: (bytes: ArrayBuffer, convId?: string): Promise<boolean> =>
     ipcRenderer.invoke(IpcChannels.captureDone, bytes, convId),
+  captureSave: (bytes: ArrayBuffer): Promise<CaptureSaveResult> =>
+    ipcRenderer.invoke(IpcChannels.captureSave, bytes),
   writeImageToClipboard: (bytes: ArrayBuffer): Promise<boolean> =>
     ipcRenderer.invoke(IpcChannels.clipboardWriteImage, bytes),
   readImageFromClipboard: (): Promise<ArrayBuffer | null> =>

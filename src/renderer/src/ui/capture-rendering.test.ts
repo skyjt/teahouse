@@ -26,6 +26,7 @@ describe('截图框选软渲染约束（决议 #221）', () => {
     expect(source).toContain('mapCaptureRectToImage')
     expect(source).toContain('crop.scaleX')
     expect(source).toContain('crop.scaleY')
+    expect(source).toContain('{{ imageCrop.width }} × {{ imageCrop.height }}')
   })
 
   it('文字标注使用截图层输入框并避开 Electron 不支持的 prompt', () => {
@@ -52,14 +53,15 @@ describe('截图框选软渲染约束（决议 #221）', () => {
       'x'
     ]
     for (const name of icons) expect(source).toContain(`<PantryIcon name="${name}"`)
-    for (const label of ['重新框选', '矩形', '箭头', '文字', '马赛克', '复制', '取消']) {
+    for (const label of ['重新框选', '矩形', '箭头', '文字', '马赛克', '复制', '保存到本地', '取消']) {
       expect(source).toContain(`:data-tooltip="tr('${label}')"`)
       expect(source).toContain(`:aria-label="tr('${label}')"`)
     }
     expect(source).toContain(':aria-label="tr(\'发送给 {0}\', { 0: selectedName })"')
     expect(source).toContain("{{ tr('发送给 {0}', { 0: selectedName }) }}")
     expect(source).toContain("{{ tr('复制') }}")
-    expect(source.match(/data-tooltip=/g)).toHaveLength(8)
+    expect(source).toContain('@click="confirm(\'save\')"')
+    expect(source.match(/data-tooltip=/g)).toHaveLength(9)
     expect(source.match(/:aria-pressed=/g)).toHaveLength(5)
     expect(source).toContain('class="toolbar-divider"')
   })

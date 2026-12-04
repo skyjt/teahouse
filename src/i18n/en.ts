@@ -929,6 +929,8 @@ const english: Record<string, string> = {
   "已添加例外": "Exception added",
   "已恢复跟随默认": "Default access restored",
   "截图.png": "Screenshot.png",
+  "保存到本地": "Save to file",
+  "保存截图": "Save screenshot",
   "无法创建图片处理画布": "Could not create an image canvas",
   "裁剪结果为空，请重新选择图片": "The crop is empty. Please choose the image again.",
   "图片细节过多，请调整裁剪范围后重试": "Too much image detail. Adjust the crop and try again.",
