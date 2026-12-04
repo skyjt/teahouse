@@ -8,6 +8,7 @@ import { downloadOfferedFile, inspectFileOffers } from './files'
 import { consumeNudgeLimit } from '../../services/nudge-limit'
 import { NwtPublisher } from './publisher'
 import { IPMSG, IPMSG_PORT, readIpmsg, textEncodingError, writeIpmsg, type IpmsgPacket } from './ipmsg'
+import { nativePresenceId, NWT_DISCOVERY_PORT } from './native-discovery'
 
 const MAX_TARGETS = 32
 const MAX_DISCOVERED = 512
@@ -15,6 +16,15 @@ const PROBE_TIMEOUT_MS = 8000
 const HISTORY_LIMIT = 200
 const REFRESH_MS = 45000
 const EXPIRY_MS = REFRESH_MS * 3
+// The classic client broadcasts about every five minutes once startup finishes.
+const NATIVE_EXPIRY_MS = 11 * 60_000
+
+function closeSocket(socket: Socket | null): Promise<void> {
+  return new Promise(resolve => {
+    if (!socket) { resolve(); return }
+    try { socket.close(() => resolve()) } catch { resolve() }
+  })
+}
 
 export function validNwtTarget(value: unknown): value is string {
   if (typeof value !== 'string' || !isIPv4(value)) return false
@@ -28,6 +38,7 @@ interface Options {
   onNudge?: () => void
   bindAddress?: string
   port?: number
+  nativePort?: number
   receiptTimeout?: number
   interfaces?: () => LanInterface[]
 }
@@ -35,12 +46,15 @@ interface Options {
 export class NwtSession {
   private publisher?: NwtPublisher
   private socket: Socket | null = null
+  private nativeSocket: Socket | null = null
+  private nativeError?: NwtView['nativeDiscoveryError']
+  private nativePeers = new Map<string, { id: string; seen: number; lastProbe: number }>()
   private listening = false
   private error: NwtView['error'] = ''
   private subnets: LanSubnet[] = []
   private sequence = randomInt(1, 0x40000000)
   private targets = new Set<string>()
-  private peers = new Map<string, NwtPeer>()
+  private peers = new Map<string, NwtPeer & { deviceId?: string }>()
   private utf8 = new Set<string>()
   private probes = new Map<string, number>()
   private routedPeers = new Set<string>()
@@ -58,8 +72,27 @@ export class NwtSession {
   constructor(private readonly opts: Options) { this.port = opts.port ?? IPMSG_PORT }
 
   snapshot(): NwtView {
+    const now = Date.now()
+    const peers: NwtPeer[] = []
+    for (const { deviceId, ...peer } of this.peers.values()) {
+      const native = this.nativePeers.get(peer.ip)
+      if (!peer.online && native && native.id === deviceId && now - native.seen <= NATIVE_EXPIRY_MS) {
+        peers.push({ ...peer, online: true, nativeOnly: true, seen: native.seen })
+      } else peers.push(peer)
+    }
+    for (const [ip, native] of this.nativePeers) {
+      if (!this.peers.has(ip) && now - native.seen <= NATIVE_EXPIRY_MS)
+        peers.push({ ip, client: 'nwt', name: ip, group: '', online: true, nativeOnly: true, seen: native.seen })
+    }
     return { targets: [...this.targets], running: this.listening, error: this.error,
-      peers: [...this.peers.values()].map(p => ({ ...p })), messages: this.messages.map(m => ({ ...m, ...(m.file ? { file: { ...m.file } } : {}) })) }
+      ...(this.nativeError ? { nativeDiscoveryError: this.nativeError } : {}),
+      peers, messages: this.messages.map(m => ({ ...m, ...(m.file ? { file: { ...m.file } } : {}) })) }
+  }
+
+  isNativeOnly(ip: unknown): boolean {
+    if (typeof ip !== 'string' || this.peers.get(ip)?.online) return false
+    const native = this.nativePeers.get(ip)
+    return !!native && Date.now() - native.seen <= NATIVE_EXPIRY_MS
   }
 
   setEnabled(enable: boolean): Promise<void> {
@@ -124,7 +157,45 @@ export class NwtSession {
     for (const subnet of this.subnets) if (subnet.broadcast) destinations.add(subnet.broadcast)
     for (const ip of destinations) this.announce(ip, IPMSG.entry)
     for (const peer of this.peers.values()) if (Date.now() - peer.seen > EXPIRY_MS) peer.online = false
+    for (const [ip, native] of this.nativePeers)
+      if (Date.now() - native.seen > NATIVE_EXPIRY_MS || !onLan(ip, this.subnets)) this.nativePeers.delete(ip)
+    if (this.nativeError && !this.nativeSocket) void this.listenNative()
     this.opts.changed()
+  }
+
+  private listenNative(): Promise<void> {
+    const port = this.opts.nativePort ?? NWT_DISCOVERY_PORT
+    const socket = createSocket('udp4')
+    this.nativeSocket = socket
+    socket.on('message', (data, from) => {
+      const ip = from.address
+      if (this.nativeSocket !== socket || !this.listening || from.port !== port || !validNwtTarget(ip) || !onLan(ip, this.subnets)) return
+      const id = nativePresenceId(data)
+      if (!id) return
+      const previous = this.nativePeers.get(ip)
+      if (!previous && this.nativePeers.size >= MAX_DISCOVERED) return
+      const now = Date.now()
+      const probe = !this.peers.get(ip)?.online && (!previous || now - previous.lastProbe >= REFRESH_MS)
+      this.nativePeers.set(ip, { id, seen: now, lastProbe: probe ? now : previous?.lastProbe ?? 0 })
+      if (probe) this.announce(ip, IPMSG.entry)
+      if (!previous || previous.id !== id || now - previous.seen > NATIVE_EXPIRY_MS) this.opts.changed()
+    })
+    return new Promise(resolve => {
+      socket.once('close', resolve)
+      socket.on('error', (err: NodeJS.ErrnoException) => {
+        if (this.nativeSocket === socket) {
+          this.nativeSocket = null
+          this.nativeError = err.code === 'EADDRINUSE' ? 'port-busy' : 'network'
+          void closeSocket(socket)
+          this.opts.changed()
+        }
+        resolve()
+      })
+      socket.bind(port, this.opts.bindAddress ?? '0.0.0.0', () => {
+        if (this.nativeSocket === socket && this.nativeError) { this.nativeError = undefined; this.opts.changed() }
+        resolve()
+      })
+    })
   }
 
   private async start(): Promise<void> {
@@ -143,7 +214,7 @@ export class NwtSession {
       socket.on('error', (err: NodeJS.ErrnoException) => {
         if (this.socket === socket) {
           this.error = err.code === 'EADDRINUSE' ? 'port-busy' : 'network'
-          this.disconnected()
+          void this.disconnected()
           this.socket = null
           try { socket.close() } catch { /* Bind failed before the handle was opened. */ }
           this.opts.changed()
@@ -157,10 +228,15 @@ export class NwtSession {
     this.listening = true
     this.refreshTimer = setInterval(() => this.refresh(), REFRESH_MS)
     this.refresh()
+    await this.listenNative()
   }
 
-  private disconnected(): void {
+  private disconnected(): Promise<void> {
     this.listening = false
+    const native = this.nativeSocket
+    this.nativeSocket = null
+    this.nativeError = undefined
+    this.nativePeers.clear()
     this.publisher?.close()
     this.publisher = undefined
     clearInterval(this.refreshTimer)
@@ -173,17 +249,18 @@ export class NwtSession {
     for (const timer of this.pending.values()) clearTimeout(timer)
     this.pending.clear()
     for (const transfer of this.downloads.values()) transfer.abort()
+    return closeSocket(native)
   }
 
   private async stop(): Promise<void> {
     const socket = this.socket
     const recipients = new Set([...this.targets, ...this.peers.keys()])
     const exits = [...recipients].filter(ip => this.canContact(ip)).map(ip => this.transmit(ip, IPMSG.exit, ''))
-    this.disconnected()
+    const closedNative = this.disconnected()
     this.socket = null
     this.error = ''
     await Promise.all(exits)
-    if (socket) await new Promise<void>(resolve => { try { socket.close(() => resolve()) } catch { resolve() } })
+    await Promise.all([closedNative, closeSocket(socket)])
     this.opts.changed()
   }
 
@@ -274,6 +351,7 @@ export class NwtSession {
 
   async send(ip: unknown, text: unknown): Promise<NwtResult> {
     if (!this.listening) return 'disabled'
+    if (this.isNativeOnly(ip)) return 'native-only'
     if (!validNwtTarget(ip) || !this.canContact(ip)) return 'invalid-target'
     const utf8 = this.utf8.has(ip)
     if (typeof text !== 'string') return 'invalid-text'
@@ -284,6 +362,7 @@ export class NwtSession {
 
   async offerFile(ip: unknown, path: string): Promise<NwtResult> {
     if (!this.listening) return 'disabled'
+    if (this.isNativeOnly(ip)) return 'native-only'
     if (!validNwtTarget(ip) || !this.canContact(ip)) return 'invalid-target'
     const publisher = this.publisher ??= new NwtPublisher(this.port, this.opts.bindAddress ?? '0.0.0.0')
     const number = this.number()
@@ -294,6 +373,7 @@ export class NwtSession {
         if (message?.file) { message.file.state = state; this.opts.changed() }
       })
       if (!this.listening || this.publisher !== publisher || !this.canContact(ip)) { publisher.remove(number, 'expired'); return 'disabled' }
+      if (this.isNativeOnly(ip)) { publisher.remove(number, 'expired'); return 'native-only' }
       const result = await this.sendMessage(ip, '', number, { name, size, state: 'waiting' }, extension)
       if (result !== 'ok') publisher.remove(number, 'failed')
       return result
@@ -329,8 +409,10 @@ export class NwtSession {
     const presence = mode === IPMSG.entry || mode === IPMSG.answer
     const isNwt = packet.version.toLowerCase() === '1@shiyeline' || packet.version === '5@shiyeline'
     const existing = this.peers.get(ip)
+    const knownNative = isNwt && this.isNativeOnly(ip)
     if (!this.targets.has(ip) && !existing) {
-      if (!presence || !isNwt) return
+      if (knownNative && mode === IPMSG.exit) { this.nativePeers.delete(ip); this.opts.changed(); return }
+      if (!isNwt || !(presence || (knownNative && mode === IPMSG.message))) return
       if (this.peers.size >= MAX_DISCOVERED + this.targets.size) {
         const stale = [...this.peers.values()].find(peer => !peer.online && !this.targets.has(peer.ip) &&
           !this.messages.some(m => m.ip === peer.ip))
@@ -346,13 +428,15 @@ export class NwtSession {
     if (presence) {
       if (isNwt && (this.probes.get(ip) ?? 0) > Date.now() && !onLan(ip, this.subnets)) this.routedPeers.add(ip)
       this.probes.delete(ip)
-      this.peers.set(ip, { ip, client, name: packet.body.slice(0, 128) || packet.user || ip, group: packet.group.slice(0, 128), online: true, seen: Date.now() })
+      this.peers.set(ip, { ip, client, name: packet.body.slice(0, 128) || packet.user || ip, group: packet.group.slice(0, 128),
+        deviceId: packet.deviceId, online: true, seen: Date.now() })
       if (packet.command & (IPMSG.supportsUtf8 | IPMSG.utf8)) this.utf8.add(ip)
       else this.utf8.delete(ip)
       if (mode === IPMSG.entry) this.announce(ip, IPMSG.answer)
     } else if (mode === IPMSG.exit) {
       const peer = this.peers.get(ip)
       if (peer) peer.online = false
+      this.nativePeers.delete(ip)
       this.utf8.delete(ip)
     } else if (mode === IPMSG.receipt) {
       const id = `out/${ip}/${packet.body}`
@@ -381,7 +465,7 @@ export class NwtSession {
       if (number) this.publisher?.revoke(ip, number, 'declined')
       return
     } else if (mode === IPMSG.message) {
-      this.receiveMessage(ip, packet, existing?.client === 'nwt' && isNwt)
+      this.receiveMessage(ip, packet, isNwt && (existing?.client === 'nwt' || knownNative))
       return
     } else return
     this.opts.changed()
@@ -416,7 +500,8 @@ export class NwtSession {
     if (this.seen.size >= 2048) this.seen.delete(this.seen.keys().next().value as string)
     this.seen.set(key, now + 120000)
     const old = this.peers.get(ip)
-    this.peers.set(ip, { ip, client: old?.client ?? (packet.version === '1@shiyeline' ? 'nwt' : 'ipmsg'),
+    this.peers.set(ip, { ip, deviceId: old?.deviceId ?? (vendor ? this.nativePeers.get(ip)?.id : undefined),
+      client: vendor ? 'nwt' : old?.client ?? (packet.version === '1@shiyeline' ? 'nwt' : 'ipmsg'),
       name: old?.name || packet.user || ip, group: old?.group || '', online: true, seen: now })
     if (packet.body || notice) this.append({ id: `in/${key}`, ip, text: protectedMessage ? '' : packet.body, at: now,
       state: 'received', ...(notice ? { notice } : {}) })

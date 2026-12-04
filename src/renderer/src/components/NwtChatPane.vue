@@ -18,7 +18,7 @@ const notice = ref('')
 const busy = ref(false)
 const log = ref<HTMLElement | null>(null)
 const messages = computed(() => props.view.messages.filter(m => m.ip === props.peer.ip))
-const available = computed(() => props.view.running && props.peer.online)
+const available = computed(() => props.view.running && props.peer.online && !props.peer.nativeOnly)
 const states: Record<NwtMessage['state'], string> = {
   received: '对方发来', pending: '等待回执', acknowledged: '对端已回执', unconfirmed: '未收到回执', failed: '发送失败'
 }
@@ -83,7 +83,8 @@ function onKey(event: KeyboardEvent): void {
         </div>
       </article>
     </div>
-    <div class="composer">
+    <div v-if="peer.nativeOnly" class="composer" role="status">{{ tr(nwtErrors['native-only']) }}</div>
+    <div v-else class="composer">
       <div class="tools" role="toolbar" :aria-label="tr('兼容会话')">
         <button v-if="caps.file" type="button" :aria-label="tr('发送文件')" :title="tr('发送文件')" :disabled="!available"
           @click="action(() => api.offerNwtFile(peer.ip))"><PantryIcon name="file" size="action" /></button>

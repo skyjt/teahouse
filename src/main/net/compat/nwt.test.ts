@@ -1,8 +1,11 @@
 import { createSocket } from 'node:dgram'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import iconv from 'iconv-lite'
 import { IPMSG, readIpmsg, textEncodingError, writeIpmsg } from './ipmsg'
 import { NwtSession } from './nwt'
+import { nativePresenceId } from './native-discovery'
+import { senderFeedback, vendorNotice } from './feedback'
 
 const close: Array<() => Promise<void>> = []
 afterEach(async () => { for (const fn of close.splice(0).reverse()) await fn() })
@@ -17,7 +20,7 @@ it('reads shiyeline GBK fields, ordinary text containing colons and UTF-8 peers'
   expect(textEncodingError('文'.repeat(2050), false)).toBe('invalid-text')
 })
 
-async function fixture(options: { manual?: boolean; onLink?: boolean } = {}) {
+async function fixture(options: { manual?: boolean; onLink?: boolean; nativePort?: number } = {}) {
   const onNudge = vi.fn()
   const peer = createSocket('udp4')
   await new Promise<void>(resolve => peer.bind(0, '127.0.0.2', resolve))
@@ -25,7 +28,7 @@ async function fixture(options: { manual?: boolean; onLink?: boolean } = {}) {
   const port = peer.address().port
   const packets: NonNullable<ReturnType<typeof readIpmsg>>[] = []
   peer.on('message', data => { const packet = readIpmsg(data); if (packet) packets.push(packet) })
-  const session = new NwtSession({ identity: () => ({ nick: '茶馆', host: 'tea' }), changed: vi.fn(), onNudge, bindAddress: '127.0.0.1', port,
+  const session = new NwtSession({ identity: () => ({ nick: '茶馆', host: 'tea' }), changed: vi.fn(), onNudge, bindAddress: '127.0.0.1', port, nativePort: options.nativePort ?? 0,
     interfaces: () => options.onLink ? [{ address: '127.0.0.1', netmask: '255.255.255.252' }] : [], receiptTimeout: 180 })
   close.push(() => session.setEnabled(false))
   if (options.manual !== false) session.changeTarget('127.0.0.2', true)
@@ -99,7 +102,7 @@ describe('IP Messenger text session over loopback', () => {
 
   it('reports port conflict and recovers on retry, repeated toggles release the listener', async () => {
     const { session, port } = await fixture()
-    const other = new NwtSession({ identity: () => ({ nick: 'B', host: 'B' }), changed: vi.fn(), bindAddress: '127.0.0.1', port })
+    const other = new NwtSession({ identity: () => ({ nick: 'B', host: 'B' }), changed: vi.fn(), bindAddress: '127.0.0.1', port, nativePort: 0 })
     close.push(() => other.setEnabled(false))
     await other.setEnabled(true)
     expect(other.snapshot()).toMatchObject({ running: false, error: 'port-busy' })
@@ -151,6 +154,136 @@ describe('discovery and compatibility on an empty address book', () => {
     expect(onNudge).toHaveBeenCalledTimes(1)
     expect(session.snapshot().messages.map(m => [m.text, m.notice === 'nudge'])).toEqual([[notice + ' 引用', false], [notice, true], [notice, true]])
   })
+})
+
+const deviceId = '0123456789abcdedba9876543210fedc'
+function beacon(id = deviceId): Buffer {
+  const b = Buffer.alloc(304)
+  b.writeUInt32BE(304); b.writeUInt32BE(1, 4); b.writeUInt32BE(1, 8); b.writeUInt32BE(0x5fc1d8ec, 12)
+  b.writeUInt16BE(9011, 24); b.writeUInt16BE(9012, 26); b.writeUInt16BE(9012, 28)
+  b.write(id, 30, 'ascii')
+  return b
+}
+
+async function nativeFixture(onLink = true) {
+  const sender = createSocket('udp4')
+  await new Promise<void>(resolve => sender.bind(0, '127.0.0.2', resolve))
+  close.push(() => new Promise<void>(resolve => sender.close(() => resolve())))
+  const port = sender.address().port
+  const session = await fixture({ nativePort: port, onLink, manual: false })
+  return { ...session, announce: (b = beacon()) => sender.send(b, port, '127.0.0.1') }
+}
+
+describe('classic native discovery and the IP Messenger chat channel', () => {
+  const ip = '127.0.0.2'
+
+  it('requires the complete native signature and a public device ID', () => {
+    expect(nativePresenceId(beacon())).toBe(deviceId)
+    expect(nativePresenceId(beacon().subarray(0, 303))).toBeUndefined()
+    for (const offset of [0, 4, 8, 12, 24, 26, 28, 30, 62]) {
+      const invalid = beacon(); invalid[offset] = 0xff
+      expect(nativePresenceId(invalid)).toBeUndefined()
+    }
+    const response = beacon(); response.writeUInt32BE(2, 4)
+    expect(nativePresenceId(response)).toBe(deviceId)
+  })
+
+  it('shows a native peer, queries its chat channel once and upgrades the same row on a genuine entry', async () => {
+    const { session, packets, emit, announce } = await nativeFixture()
+    announce(); announce()
+    await expect.poll(() => packets.filter(p => p.command === IPMSG.entry).length).toBe(1)
+    expect(session.snapshot().peers).toMatchObject([{ ip, client: 'nwt', name: ip, nativeOnly: true, online: true }])
+    session.changeTarget(ip, true)
+    expect(await session.send(ip, '未开通')).toBe('native-only')
+    expect(await session.offerFile(ip, '/missing')).toBe('native-only')
+    expect(session.snapshot().messages).toHaveLength(0)
+
+    emit('17', IPMSG.answer, '原厂 B', true, '同事\0' + deviceId)
+    await expect.poll(() => session.snapshot().peers[0].name).toBe('原厂 B')
+    expect(session.snapshot().peers).toHaveLength(1)
+    expect(session.snapshot().peers[0].nativeOnly).toBeUndefined()
+    expect(await session.send(ip, 'Hello')).toBe('ok')
+
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 150_000)
+    try {
+      session.refresh()
+      expect(session.snapshot().peers[0]).toMatchObject({ name: '原厂 B', online: true, nativeOnly: true })
+      announce(beacon('f'.repeat(32)))
+      await expect.poll(() => session.snapshot().peers[0].online).toBe(false)
+      expect(await session.send(ip, '旧地址')).toBe('native-only')
+      clock.mockReturnValue(Date.now() + 12 * 60_000)
+      session.refresh()
+      expect(session.isNativeOnly(ip)).toBe(false)
+    } finally { clock.mockRestore() }
+  })
+
+  it('handles an incoming group fallback from a discovered device before its first legacy presence', async () => {
+    const { session, packets, emit, announce } = await nativeFixture()
+    announce()
+    await expect.poll(() => session.isNativeOnly(ip)).toBe(true)
+    const text = '您的好友正在使用升级版飞鸽与您建立群组，您暂时无法支持，建议您点击 www.51nwt.com/feige.htm 升级到【内网通】使用此功能。'
+    emit('63', IPMSG.message | IPMSG.check, text, true)
+    emit('63', IPMSG.message | IPMSG.check, text, true)
+    await expect.poll(() => packets.filter(p => p.command === IPMSG.receipt && p.body === '63').length).toBe(2)
+    expect(packets.filter(p => p.command === (IPMSG.message | IPMSG.autoReply)).map(p => p.body)).toEqual([senderFeedback['group-invite']])
+    expect(session.snapshot().messages).toMatchObject([{ text, notice: 'group-invite' }])
+    expect(session.isNativeOnly(ip)).toBe(false)
+    emit('64', IPMSG.exit, '', true)
+    await expect.poll(() => session.snapshot().peers[0].online).toBe(false)
+  })
+
+  it('withdraws an attachment if the chat channel expires while opening the file', async () => {
+    const { session, packets, emit, announce } = await nativeFixture()
+    announce()
+    await expect.poll(() => session.isNativeOnly(ip)).toBe(true)
+    emit('20', IPMSG.answer, '原厂 B', true, '同事\0' + deviceId)
+    await expect.poll(() => session.isNativeOnly(ip)).toBe(false)
+    const preparing = session.offerFile(ip, fileURLToPath(import.meta.url))
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 150_000)
+    try {
+      session.refresh()
+      expect(await preparing).toBe('native-only')
+      expect(session.snapshot().messages).toEqual([])
+      expect(packets.some(packet => packet.command & IPMSG.file)).toBe(false)
+    } finally { clock.mockRestore() }
+  })
+
+  it('ignores native frames received from outside the local subnet', async () => {
+    const { session, packets, announce } = await nativeFixture(false)
+    announce()
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(session.snapshot().peers).toEqual([])
+    expect(packets).toEqual([])
+  })
+
+  it('keeps ordinary chats available when the native port is busy and recovers on refresh', async () => {
+    const busy = createSocket('udp4')
+    await new Promise<void>(resolve => busy.bind(0, '127.0.0.1', resolve))
+    const { session, emit } = await fixture({ nativePort: busy.address().port })
+    try {
+      expect(session.snapshot()).toMatchObject({ running: true, error: '', nativeDiscoveryError: 'port-busy' })
+      emit('3', IPMSG.answer, '原厂', true)
+      await expect.poll(() => session.snapshot().peers[0]?.online).toBe(true)
+      expect(await session.send(ip, '可用')).toBe('ok')
+    } finally { await new Promise<void>(resolve => busy.close(() => resolve())) }
+    session.refresh()
+    await expect.poll(() => session.snapshot().nativeDiscoveryError).toBeUndefined()
+    await session.setEnabled(false)
+    expect(session.snapshot()).toMatchObject({ running: false })
+  })
+})
+
+it('recognizes full FeiQ and IP Messenger fallback notices without acting on quotations', () => {
+  for (const [variant, page] of [['飞鸽', 'feige'], ['飞秋', 'feiq']]) {
+    const prefix = '您的好友正在使用升级版' + variant
+    const suffix = '，您暂时无法支持，建议您点击 www.51nwt.com/' + page + '.htm 升级到【内网通】使用此功能。'
+    for (const [action, notice] of [['与您建立群组', 'group-invite'], ['查看您的文件共享', 'shared-files'],
+      ['与您开启密聊模式', 'private-mode'], ['发送截图', 'screenshot']]) {
+      expect(vendorNotice(prefix + action + suffix)).toBe(notice)
+      expect(vendorNotice('转发：' + prefix + action + suffix)).toBeUndefined()
+    }
+    expect(vendorNotice(prefix + '远程协助，您暂时无法接收，建议您点击 www.51nwt.com/' + page + '.htm 升级到【内网通】进行远程协助。')).toBe('remote-help')
+  }
 })
 
 

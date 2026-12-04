@@ -37,6 +37,7 @@ async function add(): Promise<void> {
     <p>{{ view.running ? tr('在本机网段自动发现，当前在线 {0} 人。', { 0: online }) : tr('兼容模式已关闭') }}</p>
     <p v-if="view.error === 'port-busy'" role="alert">{{ tr('UDP 2425 已被占用。请在两台电脑上分别运行茶话间和内网通，再开启兼容模式。') }}</p>
     <p v-else-if="view.error" role="alert">{{ tr('无法监听 UDP 2425。') }}</p>
+    <p v-if="view.nativeDiscoveryError" role="status">{{ tr('UDP 9011 原生发现暂不可用，飞鸽/飞秋互通仍在运行。') }}</p>
     <NButton :disabled="busy || !view.running" @click="update(() => api.refreshNwt())">{{ tr('刷新') }}</NButton>
     <h3>{{ tr('手动地址') }}</h3>
     <p>{{ tr('跨网段或网络禁止广播时，可以添加对方的 IPv4 地址。') }}</p>

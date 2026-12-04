@@ -1817,6 +1817,7 @@ if (!gotLock) {
 
   ipcMain.handle(IpcChannels.nwtOfferFile, async (event, ip: unknown, kind: unknown): Promise<NwtResult> => {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
+    if (nwt.isNativeOnly(ip)) return 'native-only'
     if (kind !== undefined && kind !== 'image') return 'file-unavailable'
     const selected = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'],
       ...(kind === 'image' ? { filters: [{ name: tr('图片'), extensions: IMAGE_PICKER_EXTENSIONS }] } : {}) })

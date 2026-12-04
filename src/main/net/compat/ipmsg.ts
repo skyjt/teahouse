@@ -16,6 +16,7 @@ export interface IpmsgPacket {
   command: number
   body: string
   group: string
+  deviceId?: string
 }
 
 export function readIpmsg(bytes: Buffer): IpmsgPacket | null {
@@ -36,8 +37,11 @@ export function readIpmsg(bytes: Buffer): IpmsgPacket | null {
   if (command > 0xffffffff) return null
   const encoding = command & IPMSG.utf8 ? 'utf8' : 'gbk'
   const decode = (field: Buffer): string => iconv.decode(field, encoding)
-  const [body, group = ''] = decode(bytes.subarray(start)).split('\0', 2)
-  return { version, number, user: decode(fields[2]), host: decode(fields[3]), command, body, group }
+  const [body, group = '', id = ''] = decode(bytes.subarray(start)).split('\0', 3)
+  const mode = command & 0xff
+  const vendorPresence = version.toLowerCase() === '1@shiyeline' && (mode === IPMSG.entry || mode === IPMSG.answer)
+  return { version, number, user: decode(fields[2]), host: decode(fields[3]), command, body, group,
+    ...(vendorPresence && /^[0-9a-f]{32}$/i.test(id) ? { deviceId: id.toLowerCase() } : {}) }
 }
 
 export function writeIpmsg(number: string, user: string, host: string, command: number, body: string, group?: string): Buffer {

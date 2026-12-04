@@ -1,6 +1,13 @@
 /** 本地英文文案；中文源模板即回退词典。 */
 const english: Record<string, string> = {
   "输入消息": "Enter a message",
+  "已发现内网通设备，尚未收到飞鸽/飞秋互通应答。请检查对方的互通设置。": "Neiwangtong device discovered. Its IP Messenger/FeiQ chat channel has not replied. Check the peer’s interoperability settings.",
+  "UDP 9011 原生发现暂不可用，飞鸽/飞秋互通仍在运行。": "Native discovery on UDP 9011 is unavailable. IP Messenger/FeiQ interoperability is active.",
+  "对方尝试邀请你加入内网通群": "The peer tried to invite you to a Neiwangtong group",
+  "对方尝试发起远程协助": "The peer requested remote assistance",
+  "对方尝试查看共享文件": "The peer tried to view shared files",
+  "对方尝试开启密聊": "The peer tried to start a private session",
+  "对方尝试发送截图": "The peer tried to send a screenshot",
   "发送图片附件": "Send image as attachment",
   "正在接收": "Receiving",
   "未读": "Unread",

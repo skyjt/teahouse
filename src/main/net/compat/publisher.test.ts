@@ -17,7 +17,7 @@ async function fileFixture() {
   await new Promise<void>(resolve => peer.bind(0, '127.0.0.2', resolve))
   close.push(() => new Promise<void>(resolve => peer.close(() => resolve())))
   const port = peer.address().port
-  const session = new NwtSession({ identity: () => ({ nick: 'test', host: 'pc' }), changed: () => {}, bindAddress: '127.0.0.1', port })
+  const session = new NwtSession({ identity: () => ({ nick: 'test', host: 'pc' }), changed: () => {}, bindAddress: '127.0.0.1', port, nativePort: 0 })
   close.push(() => session.setEnabled(false))
   session.changeTarget('127.0.0.2', true)
   await session.setEnabled(true)

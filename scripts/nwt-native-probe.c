@@ -12,7 +12,7 @@
 #include <string.h>
 #include <unistd.h>
 
-enum { DISCOVERY_PORT = 9011, TRANSPORT_PORT = 9012, PRESENCE_SIZE = 304 };
+enum { DISCOVERY_PORT = 9011, TRANSPORT_PORT = 9012, IPMSG_PORT = 2425, PRESENCE_SIZE = 304 };
 
 static void put32(unsigned char *p, uint32_t value) {
     value = htonl(value);
@@ -78,8 +78,58 @@ static bool send_discovery(int fd, const struct sockaddr_in *remote,
                   sizeof(*remote)) == PRESENCE_SIZE;
 }
 
+struct paired_ipmsg {
+    int fd;
+    const char *version;
+    char id[33];
+    unsigned sequence;
+    struct sockaddr_in remote;
+    bool answered;
+};
+
+/* Only onboarding traffic for one fresh identity, shared with the 9011 packet. */
+static bool send_ipmsg(struct paired_ipmsg *pair, unsigned mode) {
+    static const char group_gbk[] = "\xc4\xda\xcd\xf8\xcd\xa8\xc1\xaa\xcf\xb5\xc8\xcb"; /* 内网通联系人 */
+    char packet[256];
+    int n = snprintf(packet, sizeof(packet), "%s:%u:teahouse:Tea-%.8s:%u:", pair->version,
+                     ++pair->sequence, pair->id, mode);
+    if (n < 0 || (size_t)n >= sizeof(packet)) return false;
+    if (mode != 2) {
+        int body = snprintf(packet + n, sizeof(packet) - (size_t)n, "Tea-%.8s%c%s%c%s",
+                            pair->id, 0, group_gbk, 0, pair->id);
+        if (body < 0 || (size_t)body >= sizeof(packet) - (size_t)n) return false;
+        n += body;
+    }
+    size_t length = (size_t)n + 1;
+    return sendto(pair->fd, packet, length, 0, (const struct sockaddr *)&pair->remote,
+                  sizeof(pair->remote)) == (ssize_t)length;
+}
+
+static bool receive_ipmsg(struct paired_ipmsg *pair) {
+    char packet[1024];
+    struct sockaddr_in from;
+    socklen_t address_size = sizeof(from);
+    ssize_t n = recvfrom(pair->fd, packet, sizeof(packet) - 1, MSG_DONTWAIT, (struct sockaddr *)&from, &address_size);
+    if (n < 0) return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+    if (from.sin_addr.s_addr != pair->remote.sin_addr.s_addr || from.sin_port != pair->remote.sin_port) return true;
+    packet[n] = '\0';
+    if (strncmp(packet, "1@shiyeline:", sizeof("1@shiyeline:") - 1) != 0) return true;
+    const char *field = packet;
+    for (int i = 0; i < 4; ++i) {
+        field = strchr(field, ':');
+        if (!field) return true;
+        ++field;
+    }
+    if (strncmp(field, "1:", 2) == 0) return send_ipmsg(pair, 3);
+    if (strncmp(field, "3:", 2) == 0 && !pair->answered) {
+        pair->answered = true;
+        puts("UDP 2425: vendor presence reply");
+    }
+    return true;
+}
+
 static int probe(int fd, ENetHost *host, const struct sockaddr_in *remote,
-                 unsigned char *presence, unsigned seconds) {
+                 unsigned char *presence, unsigned seconds, struct paired_ipmsg *pair) {
     ENetAddress address = { .host = remote->sin_addr.s_addr, .port = TRANSPORT_PORT };
     ENetPeer *outgoing = NULL;
     bool discovery = false, connected = false, application = false;
@@ -88,8 +138,10 @@ static int probe(int fd, ENetHost *host, const struct sockaddr_in *remote,
         enet_uint32 elapsed = enet_time_get() - start;
         if (elapsed >= next_query) {
             if (!send_discovery(fd, remote, presence, 1)) { perror("sendto"); return 1; }
+            if (pair->fd >= 0 && !send_ipmsg(pair, 1)) { perror("sendto UDP 2425"); return 1; }
             next_query = elapsed + 30000;
         }
+        if (pair->fd >= 0 && !receive_ipmsg(pair)) { perror("UDP 2425"); return 1; }
         unsigned char data[PRESENCE_SIZE + 1];
         struct sockaddr_in from;
         socklen_t length = sizeof(from);
@@ -136,18 +188,19 @@ static int probe(int fd, ENetHost *host, const struct sockaddr_in *remote,
             outgoing = NULL;
         }
     }
+    if (pair->fd >= 0) printf("Paired IP Messenger: version=%s reply=%d\n", pair->version, pair->answered);
     printf("Observed: discovery=%d ENet=%d application_type_1000=%d\n",
            discovery, connected, application);
     return discovery && connected && application ? 0 : 2;
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3 && argc != 4) {
-        fprintf(stderr, "Usage: %s LOCAL_IPV4 PEER_IPV4 [seconds: 5..600, default 90]\n", argv[0]);
+    if (argc < 3 || argc > 5 || (argc == 5 && strcmp(argv[4], "ipmsg") && strcmp(argv[4], "shiyeline"))) {
+        fprintf(stderr, "Usage: %s LOCAL_IPV4 PEER_IPV4 [seconds: 5..600, default 90] [ipmsg|shiyeline]\n", argv[0]);
         return 1;
     }
     char *end = NULL;
-    long seconds = argc == 4 ? strtol(argv[3], &end, 10) : 90;
+    long seconds = argc >= 4 ? strtol(argv[3], &end, 10) : 90;
     struct sockaddr_in local = { .sin_family = AF_INET, .sin_port = htons(DISCOVERY_PORT) };
     struct sockaddr_in remote = local;
     struct in_addr broadcast;
@@ -169,6 +222,23 @@ int main(int argc, char **argv) {
         fputs("Could not initialize the local identity or ENet.\n", stderr);
         return 1;
     }
+    struct paired_ipmsg pair = { .fd = -1 };
+    if (argc == 5) {
+        struct sockaddr_in legacy = local;
+        legacy.sin_port = htons(IPMSG_PORT);
+        pair.fd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (pair.fd < 0 || bind(pair.fd, (struct sockaddr *)&legacy, sizeof(legacy)) < 0) {
+            perror("bind UDP 2425");
+            if (pair.fd >= 0) close(pair.fd);
+            enet_deinitialize();
+            return 1;
+        }
+        pair.version = !strcmp(argv[4], "ipmsg") ? "1" : "1@shiyeline";
+        memcpy(pair.id, presence + 30, 32);
+        pair.sequence = enet_time_get();
+        pair.remote = remote;
+        pair.remote.sin_port = htons(IPMSG_PORT);
+    }
     int fd = socket(AF_INET, SOCK_DGRAM, 0), status = 1;
     if (fd < 0 || bind(fd, (struct sockaddr *)&local, sizeof(local)) < 0) {
         perror("bind UDP 9011");
@@ -179,7 +249,8 @@ int main(int argc, char **argv) {
         else {
             setvbuf(stdout, NULL, _IOLBF, 0);
             printf("Independent test identity on %s, peer %s, %ld seconds\n", argv[1], argv[2], seconds);
-            status = probe(fd, host, &remote, presence, (unsigned)seconds);
+            status = probe(fd, host, &remote, presence, (unsigned)seconds, &pair);
+            if (pair.fd >= 0) send_ipmsg(&pair, 2);
             for (size_t i = 0; i < host->peerCount; ++i) {
                 if (host->peers[i].state == ENET_PEER_STATE_CONNECTED)
                     enet_peer_disconnect_now(&host->peers[i], 0);
@@ -188,6 +259,7 @@ int main(int argc, char **argv) {
         }
     }
     if (fd >= 0) close(fd);
+    if (pair.fd >= 0) close(pair.fd);
     enet_deinitialize();
     return status;
 }
