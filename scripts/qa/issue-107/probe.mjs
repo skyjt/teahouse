@@ -221,7 +221,12 @@ async function ocr(profile) {
     await viewer.click(recognize)
     await viewer.waitForSelector('.image-text-line', { timeout: 75000 })
     const text = await viewer.$$eval('.image-text-line', nodes => nodes.map(n => n.textContent))
-    await viewer.screenshot({ path: path.join(output, 'compat-ocr.png') })
+    const screenshot = path.join(output, 'compat-ocr.png')
+    if (wine) {
+      // On Wine's software compositor the DevTools screenshot can stall on a second window.
+      const capture = spawnSync('import', ['-window','sample.png',screenshot], { timeout: 8000 })
+      assert.equal(capture.status, 0, 'Could not capture the native Wine viewer window')
+    } else await viewer.screenshot({ path: screenshot })
     const joined = text.join('').replace(/\s/g, '')
     assert.ok(['截图保存与文字选择','高亮文字依然可读'].every(s => joined.includes(s)), 'Unexpected OCR result: ' + JSON.stringify(text))
     return { text }
