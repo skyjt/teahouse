@@ -1,0 +1,78 @@
+name: Issue 107 Windows desktop
+on:
+  push:
+    branches: [qa/issue-107-windows-v0646]
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the published x64 build and record Windows version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'issue107-evidence'
+          New-Item -Type Directory $out | Out-Null
+          $start = (Get-Date).ToUniversalTime().ToString('o')
+          "TEA_QA_START=$start" >> $env:GITHUB_ENV
+          "TEA_QA_OUTPUT=$out" >> $env:GITHUB_ENV
+          $setup = Join-Path $env:RUNNER_TEMP 'Teahouse-0.64.6-win-x64-setup.exe'
+          curl.exe --fail --silent --show-error --location --retry 3 --output $setup 'https://github.com/skyjt/teahouse/releases/download/v0.64.6/Teahouse-0.64.6-win-x64-setup.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'Release asset download failed' }
+          $sha = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLowerInvariant()
+          if ($sha -ne 'ed32b0fc403d14eb39fcd2ebcfc5acb6112eec8b324ef48c5eaa96047069217f') { throw "Installer SHA-256 mismatch: $sha" }
+          $target = Join-Path $env:ProgramFiles 'Teahouse'
+          $installer = Start-Process -FilePath $setup -ArgumentList "/S /allusers /D=$target" -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "Installer exited with $($installer.ExitCode)" }
+          $file = Get-Item (Join-Path $target 'Teahouse.exe')
+          if ($file.VersionInfo.FileVersion -notlike '0.64.6*') { throw "Unexpected executable version: $($file.VersionInfo.FileVersion)" }
+          $os = Get-CimInstance Win32_OperatingSystem
+          $system = [ordered]@{ os=$os.Caption; version=$os.Version; build=$os.BuildNumber; arch=$os.OSArchitecture; exe=$file.FullName; fileVersion=$file.VersionInfo.FileVersion; installerSHA256=$sha; imageVersion=$env:ImageVersion; started=$start }
+          $system | ConvertTo-Json | Tee-Object -FilePath (Join-Path $out 'system.json')
+          Get-Process Teahouse -ErrorAction SilentlyContinue | Where-Object Path -eq $file.FullName | Stop-Process -Force
+          $tools = Join-Path $env:RUNNER_TEMP 'issue107-tools'
+          npm install --prefix $tools --ignore-scripts --no-save --no-package-lock puppeteer-core@19.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Puppeteer installation failed' }
+          "TEA_QA_PUPPETEER=$(Join-Path $tools 'node_modules/puppeteer-core')" >> $env:GITHUB_ENV
+          "TEA_QA_EXE=$($file.FullName)" >> $env:GITHUB_ENV
+          "TEA_QA_STATE=$(Join-Path $env:RUNNER_TEMP 'issue107-state')" >> $env:GITHUB_ENV
+      - name: Exercise the installed desktop app
+        run: node scripts/qa/issue-107/probe.mjs
+      - name: Collect Teahouse Application Error events
+        if: always()
+        shell: pwsh
+        run: |
+          if (!$env:TEA_QA_START) { exit 0 }
+          $start = ([datetimeoffset]::Parse($env:TEA_QA_START)).LocalDateTime
+          try {
+            $events = @(Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000;StartTime=$start} -ErrorAction Stop)
+          } catch {
+            if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { throw }
+            $events = @()
+          }
+          $matching = @(
+            foreach ($event in $events) {
+              $fields = @{}
+              foreach ($entry in ([xml]$event.ToXml()).Event.EventData.Data) { $fields[$entry.Name] = $entry.'#text' }
+              if ($fields['AppName'] -ieq 'Teahouse.exe') {
+                [ordered]@{ time=$event.TimeCreated.ToUniversalTime().ToString('o'); application=$fields['AppName']; module=$fields['ModuleName']; exceptionCode=$fields['ExceptionCode']; offset=$fields['FaultingOffset'] }
+              }
+            }
+          )
+          @{ applicationError1000=$matching; collected=$true } | ConvertTo-Json -Depth 4 | Tee-Object -FilePath (Join-Path $env:TEA_QA_OUTPUT 'events.json')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue107-windows-desktop
+          path: ${{ runner.temp }}/issue107-evidence
+          if-no-files-found: error
+          retention-days: 14
