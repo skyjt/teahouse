@@ -6,20 +6,24 @@ import { sanitizeRelPath } from '../../util/sanitize'
 
 export interface OfferedFile { id: number; name: string; size: number }
 
-export function readFileOffers(extension: string): OfferedFile[] {
+export function inspectFileOffers(extension: string): { files: OfferedFile[]; ids: number[]; complete: boolean } {
   const files: OfferedFile[] = []
   const ids = new Set<number>()
-  for (const item of extension.split('\x07', 64)) {
+  const entries = extension.split('\x07')
+  if (entries.at(-1) === '') entries.pop()
+  for (const item of entries.slice(0, 64)) {
     // A doubled colon belongs to the filename. Only regular files (low byte 1) are offered.
     const match = /^(\d{1,10}):((?:[^:\x00-\x1f]|::)+):([\da-f]{1,16}):[\da-f]+:([\da-f]{1,8})(?::|$)/i.exec(item)
     if (!match) continue
     const id = Number(match[1]), size = parseInt(match[3], 16)
     const raw = match[2].replace(/::/g, ':')
-    if (ids.has(id) || id > 0xffffffff || !Number.isSafeInteger(size) || (parseInt(match[4], 16) & 0xff) !== 1 || /[/\\]/.test(raw)) continue
+    if (ids.has(id) || id > 0xffffffff) continue
+    ids.add(id)
+    if (!Number.isSafeInteger(size) || (parseInt(match[4], 16) & 0xff) !== 1 || /[/\\]/.test(raw)) continue
     const name = sanitizeRelPath(raw)
-    if (name) { ids.add(id); files.push({ id, name, size }) }
+    if (name) files.push({ id, name, size })
   }
-  return files
+  return { files, ids: [...ids], complete: files.length > 0 && files.length === entries.length }
 }
 
 /** Commit only a complete stream to the path chosen in the native Save dialog. */

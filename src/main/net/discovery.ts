@@ -40,6 +40,7 @@ export interface ScanOptions {
   key?: string
   background?: boolean
   shouldRun?: () => boolean
+  onProbe?: (host: string) => void
   onProgress?: (done: number) => void
   onComplete?: () => void
   onCancel?: () => void
@@ -280,7 +281,9 @@ export class Discovery {
         return
       }
       this.nextScanAt = Date.now() + task.delay
-      this.probe(task.hosts[task.index], task.port)
+      const host = task.hosts[task.index]
+      this.probe(host, task.port)
+      task.onProbe?.(host)
       task.index += 1
       task.onProgress?.(task.index)
       if (task.index === task.hosts.length) {

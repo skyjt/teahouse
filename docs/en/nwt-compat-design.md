@@ -4,32 +4,37 @@
 
 ## Test branch results, December 4, 2026
 
-Branch `codex/nwt-compat-lab` covers a manually selected IPv4 peer. Two isolated VMs ran the official classic Neiwangtong 3.4.3055 client under Wine 11.23. Teahouse ran on Debian x64 on the same virtual switch. A physical UOS desktop and other Neiwangtong versions still need validation.
+Version `0.67.0-nwt.2` on `codex/nwt-compat-lab` interoperates directly with the classic Neiwangtong 3.4.3055 client. Two isolated Wine 11.23 VMs ran official clients and a third Debian amd64 node ran Teahouse on the same virtual switch. Physical UOS systems and other Neiwangtong versions still need validation.
 
 | Case | Teahouse to Neiwangtong | Neiwangtong to Teahouse |
 | --- | --- | --- |
-| Chinese, English, punctuation and text emoticons | Displayed, including `:-) ^_^`, with an acknowledgement | Displayed with original text and acknowledged |
-| Regular file or PNG attachment | Use **Send a file or image**, then accept in the official client. Saved SHA-256 matched | Use the file button, then **Save as…** in Teahouse. Saved SHA-256 matched |
-| Inline picture | The panel offers the image as a file | The official image button displayed an unsupported-feature notice. The recipient received an upgrade message |
-| Unicode emoji | GBK validation keeps an unrepresentable draft in the composer | The official client sent `????` on the wire for `🙂👍` |
-| Built-in graphical emoticon | The panel offers text and attachments | The official emoticon button displayed an unsupported-feature notice for the IP Messenger peer |
-| Mixed group chat | Compatible contacts have individual conversations | The two official clients could form a group. The Teahouse contact appeared in the ordinary roster and was absent from both group membership pickers |
+| LAN presence | Starting with no manual addresses, Teahouse appears in the official IP Messenger/FeiQ roster | Both official peers appear under Contacts. Their Neiwangtong badges also appear in recent chats, search and the conversation header |
+| Direct text | Chinese, English and ASCII emoticons arrive intact. A GBK encoding warning preserves an unrepresentable draft | Normal text receives a receipt. The official client already replaces `🙂👍` with `????` on the wire |
+| Files and PNG attachments | Select File or Image attachment. The official recipient accepts the file. Compare the saved SHA-256 | Use the official file button, then Save as in Teahouse. Invitations and disk transfers have separate states |
+| Decline | An official rejection closes access to the offered file and updates the Teahouse sender | Declining an offer updates the official sender’s transfer to cancelled by recipient, with a Resend link. Cancelling the Save as dialog keeps the offer available |
+| Sender cancellation | Cancelling an outstanding offer updates the official recipient | Cancelling from the official transfer UI removes Save as for the corresponding offer in Teahouse |
+| Folders | Send a compressed archive as a regular file | The official folder action sends a compatibility notice. The sender receives instructions to send a compressed archive |
+| Inline images and graphical faces | Images can be sent as ordinary attachments | The official client sends a compatibility notice without the original media. The official chat receives a visible explanation and how to resend |
+| Window nudge | Both tested FeiQ/IP Messenger extensions left the official window stationary. The send control is hidden | The official nudge button sends a fixed compatibility notice. Teahouse shows a nudge, moves its window, and sends the official chat an acknowledgement |
+| Native mixed groups | Teahouse cannot join the classic native group. Group text, attachments, pictures, faces and nudges have no mixed transport | Two official peers can create a group and exchange group text. Teahouse is absent from both the creation and invitation pickers |
 
-Samples included text, a 434-byte PNG and a 196,614-byte binary with Chinese filenames. The binary saved at both destinations had SHA-256 `f6c6fa404ddcdec0465d1cf6851054abd7343fa4b1c2fd3d182ffc4cb2e9189e`. The official client appended a promotional link to the first reply in some sessions. The same suffix appeared on the wire.
+Teahouse identifies the official client from its observed presence signature, `1@shiyeline`. A manually entered generic IP Messenger peer has its own label. The compatible composer exposes text, files and image attachments. Compatible conversation history lasts for the running session.
 
-### Reproduce
+### Sender feedback
 
-Install the amd64 test deb and open **茶话间内网通测试版** on UOS or Debian. The test package uses its own profile in `~/.config/Teahouse-NWT-Test`. Run the official client on a second computer with IP Messenger interoperability available. In Teahouse open Contacts → Neiwangtong compatibility test, enable it and add the second host's IPv4 address. In the official client open the Teahouse contact from the IP Messenger/FeiQ contact group.
+A requested `RECVMSG(33)` acknowledges the envelope by decimal packet number. Receipt of an attachment offer and actual pickup over TCP are separate. Duplicate offers get the necessary machine responses without duplicate messages. Official Reject sends command 230 in two encodings. Teahouse accepts both, and transmits the decimal packet-number-plus-file-ID form that made the official sender show its native failure and retry UI. The official sender cancels outstanding offers with command 232. Generic IP Messenger peers receive `RELEASEFILES(97)`. A mixed offer containing an unsupported item is declined in full.
 
-Send a distinct marker from each side, compare received text and try `🙂👍` separately. Send a file and a PNG from each device, open the saved PNG and compare the files with `sha256sum` or PowerShell `Get-FileHash -Algorithm SHA256`. Start pickup within ten minutes. The panel distinguishes the acknowledgement of an offer from transfer of its data. Try the native picture and emoticon buttons separately. For groups, compare the group member picker with the ordinary roster. Record both versions, the direction and the UI action for every result. The address list and switch survive a restart. Test conversations last for the current session.
+The official toolbar emits fixed ordinary texts for inline pictures, graphical faces, folders and nudges. An exact match from an identified peer prompts the corresponding `SENDMSG | AUTORETOPT (8224)` feedback in the original sender's chat. The original notice is available in Teahouse. Repeats are suppressed, and automatic or broadcast messages cannot start a reply loop. Protocol tests also cover locked messages, unreadable encrypted content and repeat receipts. A native group message excluded by the official member picker never reaches the compatible endpoint.
 
-### Capture
+### Manual test on UOS or Debian x64
 
-The official clients were `192.0.2.11` and `.12`, with Teahouse at `.30`. Capture a single deliberate action and verify its marker in the receiving UI or its SHA-256 on disk. The Wireshark filter `ip.addr == 192.0.2.11 && ip.addr == 192.0.2.30 && (udp.port == 2425 || tcp.port == 2425)` selects the mixed pair in the supplied trace.
+1. Install `Teahouse-0.67.0-nwt.2-linux-amd64.deb` and start **茶话间内网通测试版**. The test profile is `~/.config/Teahouse-NWT-Test`. Enable IP Messenger interoperability in the official client.
+2. Open Contacts, select a badged peer, then find Teahouse in the official IP Messenger/FeiQ group. When broadcast is blocked use Contacts → Neiwangtong compatibility to add an IPv4 address, or manually scan a configured range.
+3. Send marked text in both directions. Send a regular file and PNG from each side, save and open both, and compare `sha256sum` or PowerShell `Get-FileHash -Algorithm SHA256`. Start pickup within ten minutes.
+4. Decline a second file, then check the official sender's retry action. Exercise the official picture, face and nudge toolbar buttons. Check the receiving app and the feedback in the sender's own chat. Compare the normal contact list and both native group membership pickers. Record versions, direction, action and visible result.
+5. On the lab network, UDP 2425 carries discovery, receipts and offers. TCP 2425 carries file pickup. Include interface broadcasts when validating discovery.
 
-Plain UDP 2425 entry (1) elicits a GBK `1@shiyeline` answer (3). Private text (288) receives a receipt (33) containing the original decimal packet number. File offers (2097440) put metadata after the body delimiter. On acceptance the receiver opens TCP 2425 and sends GETFILEDATA (96) with hexadecimal offer number, file ID and offset. In this trace the two clients differ in whether they terminate the request with a NUL. Only synthetic lab traffic is included.
-
-[Official download](https://www.51nwt.com/down.htm) · [Vendor interoperability notes](https://51nwt.com/help/g2.htm) · [IP Messenger protocol](https://github.com/shirouzu/ipmsg/blob/master/prot-eng.txt)
+[Official download](https://www.51nwt.com/down.htm) · [Vendor interoperability notes](https://www.51nwt.com/help/g2.htm) · [Vendor group guide](https://www.51nwt.com/help/g4.htm) · [IP Messenger protocol](https://github.com/shirouzu/ipmsg/blob/master/prot-eng.txt)
 
 ## July 2026 research and design
 

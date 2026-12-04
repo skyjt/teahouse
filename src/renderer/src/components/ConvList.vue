@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { messageText } from '../utils/message-text'
 import { tr } from '../utils/i18n'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { ConversationView } from '../../../shared/ipc'
+import { useNwtStore } from '../stores/nwt'
 import { usePeersStore } from '../stores/peers'
 import { useChatStore } from '../stores/chat'
 import { useGroupsStore } from '../stores/groups'
@@ -14,8 +15,13 @@ import GroupAvatar from './GroupAvatar.vue'
 import { isPlainEscape } from '../utils/escape'
 import { clampMenuPosition } from '../utils/menu-position'
 
+const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
+const nwt = useNwtStore()
+const emit = defineEmits<{ compat: [ip: string]; native: [] }>()
 const peersStore = usePeersStore()
 const chatStore = useChatStore()
+const conversations = computed(() => [...chatStore.visibleConvs, ...nwt.recent].sort((a, b) =>
+  Number(b.pinned) - Number(a.pinned) || b.lastTs - a.lastTs))
 const groupsStore = useGroupsStore()
 const menu = ref<{ x: number; y: number; conv: ConversationView } | null>(null)
 const menuEl = ref<HTMLDivElement | null>(null)
@@ -108,16 +114,18 @@ function confirmRemove(): void {
 
 <template>
   <div class="pane" @click="menu = null">
-    <div v-if="chatStore.visibleConvs.length === 0" class="placeholder">
+    <div v-if="conversations.length === 0" class="placeholder">
       <p>{{ tr('还没有会话') }}</p>
     </div>
     <ul v-else class="conv-list" :aria-label="tr('最近会话')">
-      <li v-for="conv in chatStore.visibleConvs" :key="conv.id">
-        <button
+      <li v-for="conv in conversations" :key="conv.id">
+        <NwtPeerRow v-if="conv.type === 'compat'" :peer="conv.peer" :active="nwt.activeIp === conv.peer.ip"
+          :notice="conv.last?.notice" :summary="conv.last?.file?.name || conv.last?.text" :unread="conv.unread" @open="ip => emit('compat', ip)" />
+        <button v-else
           type="button"
           class="conv"
           :class="{ active: conv.id === chatStore.activeConvId, pinned: conv.pinned }"
-          @click="chatStore.toggleConv(conv.id)"
+          @click="emit('native'); chatStore.toggleConv(conv.id)"
           @contextmenu.prevent.stop="openMenu($event, conv)"
           :aria-current="conv.id === chatStore.activeConvId ? 'true' : undefined"
           :aria-expanded="conv.id === chatStore.activeConvId"

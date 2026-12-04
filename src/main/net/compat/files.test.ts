@@ -3,11 +3,11 @@ import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { downloadOfferedFile, readFileOffers } from './files'
+import { downloadOfferedFile, inspectFileOffers } from './files'
 
 it('reads actual legacy hex file sizes, escaped filenames and only ordinary local basenames', () => {
-  expect(readFileOffers('0:nwt-lab-61.txt:00000001f:60fe:1:\x07')).toEqual([{ id: 0, name: 'nwt-lab-61.txt', size: 31 }])
-  expect(readFileOffers('1:letter::part:12:0:1:\x072:../blocked:1:0:1:\x073:folder:0:0:2:\x074:clip:20:0:20:\x07')).toEqual([{ id: 1, name: 'letterpart', size: 18 }])
+  expect(inspectFileOffers('0:nwt-lab-61.txt:00000001f:60fe:1:\x07').files).toEqual([{ id: 0, name: 'nwt-lab-61.txt', size: 31 }])
+  expect(inspectFileOffers('1:letter::part:12:0:1:\x072:../blocked:1:0:1:\x073:folder:0:0:2:\x074:clip:20:0:20:\x07').files).toEqual([{ id: 1, name: 'letterpart', size: 18 }])
 })
 
 async function transfer(reply: (socket: Socket) => void, test: (port: number, path: string) => Promise<void>) {

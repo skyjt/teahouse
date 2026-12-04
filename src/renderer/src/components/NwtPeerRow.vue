@@ -1,0 +1,33 @@
+<script setup lang="ts">
+import { nwtNoticeText, type NwtNotice, type NwtPeer } from '../../../shared/nwt'
+import AvatarMark from './AvatarMark.vue'
+import { tr } from '../utils/i18n'
+
+defineProps<{ peer: NwtPeer; active?: boolean; summary?: string; notice?: NwtNotice; unread?: number }>()
+defineEmits<{ open: [ip: string] }>()
+</script>
+
+<template>
+  <button type="button" class="nwt-row" :class="{ active }" :aria-current="active ? 'true' : undefined"
+    @click="$emit('open', peer.ip)">
+    <AvatarMark class="avatar" :name="peer.name" :avatar="-1" :presence="peer.online ? 'online' : 'offline'" />
+    <span class="details">
+      <span class="line"><strong>{{ peer.name }}</strong><small class="source">{{ peer.client === 'nwt' ? tr('内网通') : 'IP Messenger' }}</small></span>
+      <span class="sub">{{ notice ? tr(nwtNoticeText[notice]) : summary || peer.ip }}</span>
+    </span>
+    <small v-if="unread" class="unread" :aria-label="tr('未读')">{{ unread > 99 ? '99+' : unread }}</small>
+  </button>
+</template>
+
+<style scoped>
+.nwt-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 14px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
+.nwt-row:hover, .nwt-row.active { background: var(--hover); }
+.avatar { width: 36px; height: 36px; flex: none; }
+.details { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.line { display: flex; align-items: center; gap: 6px; }
+strong, .sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+strong { font-size: 14px; font-weight: 550; }
+.source { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--primary); white-space: nowrap; font-size: 10px; }
+.sub { color: var(--text-2); font-size: 12px; }
+.unread { border-radius: 12px; padding: 1px 6px; background: var(--primary); color: white; }
+</style>

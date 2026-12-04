@@ -1,8 +1,8 @@
 import iconv from 'iconv-lite'
 
 export const IPMSG = {
-  entry: 1, exit: 2, answer: 3, message: 32, receipt: 33, getFile: 96,
-  check: 0x100, secret: 0x200, broadcast: 0x400, multicast: 0x800, password: 0x8000, file: 0x200000, encrypted: 0x400000,
+  entry: 1, exit: 2, answer: 3, message: 32, receipt: 33, discard: 49, getFile: 96, releaseFiles: 97, vendorDecline: 230, vendorCancel: 232,
+  check: 0x100, secret: 0x200, broadcast: 0x400, multicast: 0x800, autoReply: 0x2000, password: 0x8000, file: 0x200000, encrypted: 0x400000,
   utf8: 0x800000, supportsUtf8: 0x1000000
 } as const
 export const IPMSG_PORT = 2425
@@ -30,7 +30,8 @@ export function readIpmsg(bytes: Buffer): IpmsgPacket | null {
     start = end + 1
   }
   const [version, number, , , rawCommand] = fields.map(field => field.toString('latin1'))
-  if (!/^1(?:[@_][\x21-\x7e]{1,150})?$/.test(version) || !/^\d{1,20}$/.test(number) || !/^\d{1,10}$/.test(rawCommand)) return null
+  if (version === '5@shiyeline' && rawCommand !== String(IPMSG.vendorDecline)) return null
+  if (!(version === '5@shiyeline' || /^1(?:[@_][\x21-\x7e]{1,150})?$/.test(version)) || !/^\d{1,20}$/.test(number) || !/^\d{1,10}$/.test(rawCommand)) return null
   const command = Number(rawCommand)
   if (command > 0xffffffff) return null
   const encoding = command & IPMSG.utf8 ? 'utf8' : 'gbk'

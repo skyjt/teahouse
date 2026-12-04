@@ -333,6 +333,7 @@ if (!gotLock) {
   let appState: AppState | null = null
   let nwtUpdate: NodeJS.Timeout | undefined
   const nwt = new NwtSession({
+    onNudge: shakeMainWindowForNudge,
     identity: () => ({ nick: appState?.config.nick || 'Teahouse', host: hostname() }),
     changed: () => {
       if (nwtUpdate) return
@@ -1186,6 +1187,7 @@ if (!gotLock) {
 
     discovery.scanHosts(hosts, udpPort, 8, {
       key: 'global',
+      onProbe: host => nwt.probe(host),
       onProgress: (done) => setGlobalScanProgress({ done }),
       onComplete: () => setGlobalScanProgress({
         status: 'done', running: false, done: hosts.length, finishedAt: Date.now()
@@ -1813,11 +1815,22 @@ if (!gotLock) {
     }
   })
 
-  ipcMain.handle(IpcChannels.nwtOfferFile, async (event, ip: unknown): Promise<NwtResult> => {
+  ipcMain.handle(IpcChannels.nwtOfferFile, async (event, ip: unknown, kind: unknown): Promise<NwtResult> => {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
-    const selected = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'] })
+    if (kind !== undefined && kind !== 'image') return 'file-unavailable'
+    const selected = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'],
+      ...(kind === 'image' ? { filters: [{ name: tr('图片'), extensions: IMAGE_PICKER_EXTENSIONS }] } : {}) })
     if (selected.canceled || !selected.filePaths.length) return 'ok'
-    return nwt.offerFile(ip, selected.filePaths[0])
+    const [path] = kind === 'image' ? filterImagePickerPaths(selected.filePaths) : selected.filePaths
+    return path ? nwt.offerFile(ip, path) : 'file-unavailable'
+  })
+  ipcMain.handle(IpcChannels.nwtCancelFile, (event, id: unknown) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
+    return nwt.cancelFile(id)
+  })
+  ipcMain.handle(IpcChannels.nwtDeclineFile, (event, id: unknown) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
+    return nwt.declineFile(id)
   })
   ipcMain.handle(IpcChannels.nwtSaveFile, (event, id: unknown) => {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
@@ -2787,6 +2800,7 @@ if (!gotLock) {
         manualPeers: [...appState.config.manualPeers, normalized].slice(0, 100)
       })
     }
+    if (!m[2]) nwt.probe(host)
     discovery?.probe(host, port) // 立即探测，秒回 alive 即上列表
     return true
   })
@@ -2797,7 +2811,7 @@ if (!gotLock) {
     if (!normalized) return -1
     const hosts = parseCidr(normalized)
     if (!hosts) return -1
-    return discovery.scanHosts(hosts, udpPort, 8, { key: `manual:${normalized}` })
+    return discovery.scanHosts(hosts, udpPort, 8, { key: `manual:${normalized}`, onProbe: host => nwt.probe(host) })
   })
 
   ipcMain.handle(IpcChannels.netScanAllRanges, (): ScanProgressView => startGlobalRangeScan())
@@ -3326,7 +3340,7 @@ if (!gotLock) {
       CAPS.fileCabinet
     ], app.getPreferredSystemLanguages()[0] || app.getLocale())
     nwt.replaceTargets(Array.isArray(appState.config.nwtTargets) ? appState.config.nwtTargets : [])
-    if (appState.config.nwtEnabled === true) void nwt.setEnabled(true)
+    if (!process.env.PANTRY_SMOKE && (appState.config.nwtEnabled ?? nwtTestBuild)) void nwt.setEnabled(true)
     diagnostics.checkpoint('profile', 'ready')
     beginStage('language')
     await setLanguage(appState.config.language)

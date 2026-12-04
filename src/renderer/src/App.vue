@@ -9,6 +9,7 @@ import type {
   ScanProgressView,
   SettingsView
 } from '../../shared/ipc'
+import { useNwtStore } from './stores/nwt'
 import { usePeersStore } from './stores/peers'
 import { useChatStore } from './stores/chat'
 import { useUpdateStore } from './stores/update'
@@ -43,6 +44,8 @@ import {
 } from './ui/naive-theme'
 
 const NwtCompatPanel = defineAsyncComponent(() => import('./components/NwtCompatPanel.vue'))
+const NwtChatPane = defineAsyncComponent(() => import('./components/NwtChatPane.vue'))
+const nwt = useNwtStore()
 const nwtSelected = ref(false)
 const ContactDiscovery = defineAsyncComponent(() => import('./components/ContactDiscovery.vue'))
 
@@ -92,6 +95,7 @@ function onGlobalBlur(): void {
   })
 }
 function showLocatedChat(): void {
+  nwt.activeIp = ''
   tab.value = 'chat'
   selectedPeerId.value = null
   chatPane.value?.revealMessages()
@@ -100,6 +104,7 @@ function showLocatedChat(): void {
 const contactsList = ref<InstanceType<typeof PeerList> | null>(null)
 async function findColleague(): Promise<void> {
   selectedPeerId.value = null
+  nwtSelected.value = false
   tab.value = 'contacts'
   await nextTick()
   contactsList.value?.focusHeading()
@@ -129,7 +134,19 @@ function onSelectPeer(peer: PeerView): void {
   selectedPeerId.value = peer.nodeId
 }
 
+function openNwtChat(ip: string): void {
+  history.value = null
+  globalFocused.value = false
+  searchQuery.value = ''
+  selectedPeerId.value = null
+  nwtSelected.value = false
+  if (chatStore.activeConvId) void chatStore.toggleConv(chatStore.activeConvId)
+  tab.value = 'chat'
+  nwt.open(ip)
+}
+
 function showChat(): void {
+  nwt.activeIp = ''
   history.value = null
   globalFocused.value = false
   selectedPeerId.value = null
@@ -289,12 +306,14 @@ function applyWindowTitle(next: SettingsView | null): void {
   document.title = nick ? `${nick}-🍵Teahouse` : tr('茶话间')
 }
 
+const nwtChat = computed(() => tab.value === 'chat' && !history.value ? nwt.byIp.get(nwt.activeIp) : undefined)
+const unread = computed(() => chatStore.totalUnread + nwt.totalUnread)
 const showNwt = computed(() => tab.value === 'contacts' && nwtSelected.value && !history.value && !searchQuery.value.trim())
 const showContactDiscovery = computed(() =>
-  tab.value === 'contacts' && !peersStore.peers.length && !history.value && !searchQuery.value.trim()
+  tab.value === 'contacts' && !peersStore.peers.length && !nwt.contacts.length && !history.value && !searchQuery.value.trim()
 )
 const displayedConversation = computed(() =>
-  tab.value === 'cabinet' || showNwt.value || showContactDiscovery.value || (tab.value === 'contacts' && selectedPeer.value) ||
+  tab.value === 'cabinet' || nwtChat.value || showNwt.value || showContactDiscovery.value || (tab.value === 'contacts' && selectedPeer.value) ||
   showWizard.value || settingsWindowOpen.value || showGroupCreator.value || showScanConfirm.value
     ? null : chatStore.activeConv?.id ?? null
 )
@@ -469,6 +488,7 @@ onMounted(async () => {
     settingsWindowOpen.value = open
   })
   stopCabinetOpen = window.pantry.onCabinetFocusPeer((peerId) => showCabinet(peerId))
+  nwt.start()
   void peersStore.init()
   void chatStore.init(showChat)
   void groupsStore.init()
@@ -500,6 +520,7 @@ onUnmounted(() => {
   document.removeEventListener('compositionstart', onCompositionStart)
   document.removeEventListener('compositionend', onCompositionEnd)
   window.removeEventListener('blur', onCompositionEnd)
+  nwt.stop()
   stopSettings?.()
   stopSettingsWindowState?.()
   stopCabinetOpen?.()
@@ -585,8 +606,8 @@ onUnmounted(() => {
         @click="activateTab('chat', $event)"
       >
         <RailNavIcon name="chat" />
-        <span v-if="chatStore.totalUnread > 0" class="rail-badge">{{
-          chatStore.totalUnread > 99 ? '99+' : chatStore.totalUnread
+        <span v-if="unread > 0" class="rail-badge">{{
+          unread > 99 ? '99+' : unread
         }}</span>
       </button>
       <button
@@ -726,7 +747,7 @@ onUnmounted(() => {
           <PantryIcon name="send-many" :size="16" />
         </button>
         -->
-        <NButton
+        <NButton v-if="!nwtChat"
           class="new-group"
           size="small"
           :title="tr('发起讨论组')"
@@ -743,26 +764,27 @@ onUnmounted(() => {
       </button>
       <button v-if="tab === 'contacts' && !searchQuery.trim()" class="history-shortcut" type="button" :aria-pressed="showNwt"
         @click="nwtSelected = true; selectedPeerId = null">
-        {{ tr('内网通兼容测试') }} <PantryIcon name="chevron-right" :size="14" />
+        {{ tr('内网通兼容') }} <PantryIcon name="chevron-right" :size="14" />
       </button>
       <GroupCreator v-if="showGroupCreator" @created="showChat" @close="showGroupCreator = false" />
       <!-- <MassSender v-if="showMassSender" @close="showMassSender = false" /> 群发已停用（决议 #62） -->
       <SearchPanel
         v-if="searchQuery.trim() && tab !== 'cabinet'"
-        :query="searchQuery.trim()"
+        :query="searchQuery.trim()" @compat="openNwtChat"
         @navigate="showChat"
         @history="openHistory"
         @located="showLocatedChat"
       />
       <CabinetList v-else-if="tab === 'cabinet'" />
-      <ConvList v-else-if="tab === 'chat'" />
-      <PeerList v-else ref="contactsList" @select="onSelectPeer" @chat="chatWith" />
+      <ConvList v-else-if="tab === 'chat'" @compat="openNwtChat" @native="nwt.activeIp = ''" />
+      <PeerList v-else ref="contactsList" @compat="openNwtChat" @select="onSelectPeer" @chat="chatWith" />
       </div>
     </aside>
 
     <main class="content">
       <CabinetPane v-if="tab === 'cabinet'" @chat="chatWith" />
-      <NwtCompatPanel v-else-if="showNwt" />
+      <NwtChatPane v-else-if="nwtChat" :key="nwtChat.ip" :peer="nwtChat" :view="nwt.view" @read="nwt.markRead" :send-key="settings?.sendKey" />
+      <NwtCompatPanel v-else-if="showNwt" :view="nwt.view" @changed="nwt.reload" />
       <ContactDiscovery v-else-if="showContactDiscovery" :local-ip="info?.localIp" />
       <ProfileCard
         v-else-if="tab === 'contacts' && selectedPeer"
@@ -776,7 +798,7 @@ onUnmounted(() => {
         @find="findInChat"
         :win7-ime-compat="info?.windows7 === true"
       />
-      <section v-else-if="tab === 'chat' && settings?.setupDone && !chatStore.visibleConvs.length && !history && !searchQuery.trim()" class="pane-empty" aria-labelledby="first-chat-title">
+      <section v-else-if="tab === 'chat' && settings?.setupDone && !chatStore.visibleConvs.length && !nwt.recent.length && !history && !searchQuery.trim()" class="pane-empty" aria-labelledby="first-chat-title">
         <span class="pane-empty-icon"><PantryIcon name="chat" :size="30" /></span>
         <h2 id="first-chat-title">{{ tr('开始第一段对话') }}</h2>
         <p>{{ tr('从通讯录选择一位同事，就能发送消息和文件。') }}</p>

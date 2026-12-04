@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { tr, language } from '../utils/i18n'
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import type { PeerView } from '../../../shared/ipc'
+import { useNwtStore } from '../stores/nwt'
 import { usePeersStore } from '../stores/peers'
 import AvatarMark from './AvatarMark.vue'
 import PantryIcon from './PantryIcon.vue'
@@ -11,8 +12,10 @@ import PantryIcon from './PantryIcon.vue'
 
 const listHeading = ref<HTMLElement | null>(null)
 defineExpose({ focusHeading: () => listHeading.value?.focus() })
+const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
+const nwt = useNwtStore()
 const peersStore = usePeersStore()
-const emit = defineEmits<{ select: [peer: PeerView]; chat: [nodeId: string] }>()
+const emit = defineEmits<{ select: [peer: PeerView]; chat: [nodeId: string]; compat: [ip: string] }>()
 const collapsed = ref(new Set<string>())
 
 interface Row {
@@ -124,9 +127,9 @@ function displayName(peer: PeerView): string {
 
 <template>
   <div class="pane">
-    <h2 ref="listHeading" class="list-head" tabindex="-1">{{ tr('网内节点 {0} · 在线 {1}', { 0: peersStore.peers.length, 1: peersStore.onlineCount }) }}
+    <h2 ref="listHeading" class="list-head" tabindex="-1">{{ tr('网内节点 {0} · 在线 {1}', { 0: peersStore.peers.length + nwt.contacts.length, 1: peersStore.onlineCount + nwt.contacts.filter(p => p.online).length }) }}
     </h2>
-    <ul v-if="peersStore.peers.length" class="tree">
+    <ul v-if="peersStore.peers.length || nwt.contacts.length" class="tree">
       <li v-for="row in rows" :key="row.key">
         <button
           type="button"
@@ -161,6 +164,9 @@ function displayName(peer: PeerView): string {
             <span class="dot" :class="row.peer!.online ? 'on' : 'off'"></span>
           </template>
         </button>
+      </li>
+      <li v-for="peer in nwt.contacts" :key="'compat:' + peer.ip">
+        <NwtPeerRow :peer="peer" @open="ip => emit('compat', ip)" />
       </li>
     </ul>
   </div>

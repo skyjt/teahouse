@@ -23,7 +23,7 @@ async function fileFixture() {
   await session.setEnabled(true)
   const packets: NonNullable<ReturnType<typeof readIpmsg>>[] = []
   peer.on('message', bytes => { const packet = readIpmsg(bytes); if (packet) packets.push(packet) })
-  return { root, port, session, packets }
+  return { root, port, peer, session, packets }
 }
 
 async function pull(port: number, ip: string, number: string, offset = 0): Promise<Buffer> {
@@ -66,4 +66,22 @@ it('revokes a removed target’s offer and supports an empty attachment', async 
   const second = packets.filter(p => p.command & IPMSG.file)[1]
   session.changeTarget('127.0.0.2', false)
   expect(await pull(port, '127.0.0.2', second.number)).toHaveLength(0)
+})
+
+
+it('revokes only the original outgoing file on either official rejection format or a standard release', async () => {
+  const { root, port, peer, session, packets } = await fileFixture()
+  const path = join(root, '拒收.bin')
+  await writeFile(path, 'decline this file')
+  for (const [index, format] of ['classic', 'extended', 'standard'].entries()) {
+    await session.offerFile('127.0.0.2', path)
+    await expect.poll(() => packets.filter(p => p.command & IPMSG.file).length).toBe(index + 1)
+    const number = packets.filter(p => p.command & IPMSG.file)[index].number
+    const frame = format === 'classic' ? `1@shiyeline:91:peer:host:230:${number}0:\0`
+      : format === 'extended' ? `5@shiyeline:92:peer:host:230:${BigInt(number).toString(16)}\x000\0`
+      : `1:93:peer:host:97:${number}\0`
+    peer.send(Buffer.from(frame), port, '127.0.0.1')
+    await expect.poll(() => session.snapshot().messages[index].file?.state).toBe('declined')
+    expect(await pull(port, '127.0.0.2', number)).toHaveLength(0)
+  }
 })

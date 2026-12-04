@@ -9,7 +9,7 @@ import type { PkGame, PkRefView } from './pk'
 import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenImage, ScreenSample, ScreenRequestResult } from './remote-view'
 
 export const IpcChannels = {
-  nwtView: 'nwt:view', nwtEnable: 'nwt:enable', nwtTarget: 'nwt:target', nwtRefresh: 'nwt:refresh', nwtSend: 'nwt:send', nwtSaveFile: 'nwt:save-file', nwtOfferFile: 'nwt:offer-file',
+  nwtView: 'nwt:view', nwtEnable: 'nwt:enable', nwtTarget: 'nwt:target', nwtRefresh: 'nwt:refresh', nwtSend: 'nwt:send', nwtSaveFile: 'nwt:save-file', nwtDeclineFile: 'nwt:decline-file', nwtCancelFile: 'nwt:cancel-file', nwtOfferFile: 'nwt:offer-file',
   diagnosticsExport: 'diagnostics:export',
   diagnosticsCopy: 'diagnostics:copy',
   diagnosticsReveal: 'diagnostics:reveal',
@@ -811,8 +811,10 @@ export interface CaptureFailureNotice {
 
 /** preload 经 contextBridge 暴露到 window.pantry 的 API 形状 */
 export interface PantryApi {
-  offerNwtFile(ip: string): Promise<NwtResult>
+  offerNwtFile(ip: string, kind?: 'image'): Promise<NwtResult>
   saveNwtFile(id: string): Promise<NwtResult>
+  declineNwtFile(id: string): Promise<NwtResult>
+  cancelNwtFile(id: string): Promise<NwtResult>
   getNwt(): Promise<NwtView>
   setNwtEnabled(enabled: boolean): Promise<NwtResult>
   setNwtTarget(ip: string, added: boolean): Promise<NwtResult>

@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises'
 import { sanitizeRelPath } from '../../util/sanitize'
 import { IPMSG, readIpmsg, textEncodingError } from './ipmsg'
 
-type OfferState = 'served' | 'expired' | 'failed'
+type OfferState = 'served' | 'expired' | 'failed' | 'declined' | 'cancelled'
 interface Share {
   ip: string
   handle: FileHandle
@@ -74,6 +74,12 @@ export class NwtPublisher {
     share.socket?.destroy()
     void share.handle.close().catch(() => {})
     share.changed(state)
+  }
+
+  revoke(ip: string, packet: string, state: 'declined' | 'cancelled'): boolean {
+    if (this.shares.get(packet)?.ip !== ip) return false
+    this.remove(packet, state)
+    return true
   }
 
   private accept(socket: Socket): void {
