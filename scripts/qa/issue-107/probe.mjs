@@ -164,7 +164,8 @@ function seedImage(profile) {
   const db = new DatabaseSync(path.join(profile, 'data','db','chat.db'))
   try {
     const t = Date.now()
-    db.prepare('INSERT INTO peers(node_id,nick,first_seen,last_seen) VALUES (?,?,?,?)').run('qa-peer','Issue 107 QA',t,t)
+    db.prepare('INSERT INTO peers(node_id,nick,ip,udp_port,tcp_port,first_seen,last_seen) VALUES (?,?,?,?,?,?,?)')
+      .run('qa-peer','Issue 107 QA','127.0.0.1',31130,31131,t,t)
     db.prepare("INSERT INTO conversations(id,type,peer_or_group_id,last_ts) VALUES (?,'single',?,?)").run('qa-chat','qa-peer',t)
     const ref = JSON.stringify({ transferId: 'qa-image', name: 'sample.png', size: bytes, count: 1, dir: false })
     db.prepare("INSERT INTO messages(id,conv_id,sender_id,is_mine,kind,content,file_ref,ts,seq,status) VALUES (?,?,?,0,'image','',?,?,1,'sent')").run('qa-message','qa-chat','qa-peer',ref,t)
