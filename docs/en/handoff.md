@@ -32,7 +32,7 @@ OCR now starts manually on every platform and restores cached results directly a
 
 | Area | State |
 |---|---|
-| Version | 0.66.0 private-chat quoted replies (#321); see the latest entry below |
+| Version | 0.67.0 adds direct screenshot saving and fixes OCR selection highlighting. [Release notes](../../.github/release-notes/v0.67.0.md) |
 | Branch/release base | Verify from `git log` and live GitHub Release state; design documentation does not establish release completion |
 | Core messaging | Private/group text, images, files, stickers, recall, forwarding, mentions, nudge, PK, offline retry |
 | Discovery | Same-subnet broadcast, manual IP/CIDR, gossip, scan-range sharing, confirmed global refresh |
