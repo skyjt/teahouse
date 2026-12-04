@@ -47,7 +47,7 @@ async function start(profile, name, compat, smoke, extra = []) {
   fs.mkdirSync(profile, { recursive: true })
   const old = new Set(events(profile).map(r => r.runId))
   const file = fs.openSync(path.join(root, name + '.log'), 'w')
-  const args = [...(wine ? [toWindowsPath(exe)] : []), '--lang=zh-CN', ...(compat ? [flag] : []), ...extra]
+  const args = [...(wine ? [toWindowsPath(exe)] : []), ...(compat ? [flag] : []), ...extra]
   const env = { ...process.env, PANTRY_USER_DATA: toWindowsPath(profile), PANTRY_UDP_PORT: '32176', PANTRY_TCP_PORT: '32177' }
   if (smoke) env.PANTRY_SMOKE = '1'
   else delete env.PANTRY_SMOKE
@@ -92,6 +92,43 @@ async function smoke(profile, name, compat, previousExit) {
     evidence.previousExit === previousExit && databaseBytes > 0
   record({ name, compat, pass: Boolean(pass), exitCode: ended?.code ?? null, timedOut: !ended, databaseBytes, ...evidence })
   return Boolean(pass)
+}
+function operatingSystemWindow(pid) {
+  if (wine) {
+    const tree = spawnSync('xwininfo', ['-root','-tree'], { encoding: 'utf8' }).stdout
+    for (const line of tree.split('\n')) {
+      const window = line.match(/^\s*(0x[\da-f]+)\s+"([^"]+)"[^\n]*\("teahouse.exe" "teahouse.exe"\)\s+(\d+)x(\d+)/i)
+      if (!window || Number(window[3]) < 320 || Number(window[4]) < 200) continue
+      const state = spawnSync('xwininfo', ['-id',window[1]], { encoding: 'utf8' }).stdout
+      if (state.includes('Map State: IsViewable')) return { title: window[2], width: +window[3], height: +window[4] }
+    }
+    return null
+  }
+  const check = '$p = Get-Process -Id ' + pid + ' -ErrorAction Stop; $p.Refresh(); ' +
+    'if ($p.MainWindowHandle -ne 0 -and $p.Responding -and $p.MainWindowTitle) { ' +
+    '@{title=$p.MainWindowTitle; responding=$p.Responding; handle=$p.MainWindowHandle.ToInt64()} | ConvertTo-Json -Compress }'
+  const result = spawnSync('powershell.exe', ['-NoProfile','-NonInteractive','-Command',
+    '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); ' + check], { encoding: 'utf8', timeout: 9000 })
+  return result.stdout?.trim() ? JSON.parse(result.stdout) : null
+}
+async function plainRestart(profile, name, compat) {
+  // Release executable, no smoke mode and no DevTools connection.
+  const run = await start(profile, name, compat, false)
+  try {
+    await waitFor(() => {
+      if (run.child.exitCode !== null) throw Error('Exited before showing a window')
+      return diagnostics(run).visibleAttempt
+    }, 45000, 'application window-show')
+    await sleep(2000)
+    const window = await waitFor(() => operatingSystemWindow(run.child.pid), 12000, 'visible OS window')
+    const evidence = diagnostics(run)
+    assert.equal(evidence.previousExit, 'abnormal')
+    assert.equal(evidence.visibleAttempt, 1)
+    assert.ok(evidence.diskStore)
+    assert.ok(run.records().some(r => r.stage === 'dom-ready' && r.status === 'ready'))
+    assert.ok(!evidence.failures.some(r => r.processType === 'renderer' || ['failed','timeout'].includes(r.status)))
+    return { compat, window, ...evidence }
+  } finally { await terminate(run) }
 }
 function configure(profile) {
   const file = path.join(profile, 'config.json')
@@ -211,14 +248,22 @@ if (defaultOk || compatOk) {
   if (await trial('interrupt-scan', () => interruptScan(profile, !defaultOk))) {
     const snapshot = path.join(root, 'crash-snapshot')
     fs.cpSync(profile, snapshot, { recursive: true })
+    function restore(name) {
+      // Restore the same post-kill files to the same path for every paired trial.
+      fs.renameSync(profile, path.join(root, 'before-' + name))
+      fs.cpSync(snapshot, profile, { recursive: true })
+    }
     for (let i = 1; i <= 3; i++) {
       for (const compat of [false, true]) {
         const name = 'restart-' + (compat ? 'compat-' : 'default-') + i
-        // Restore the same post-kill files to the same path for every paired trial.
-        fs.renameSync(profile, path.join(root, 'before-' + name))
-        fs.cpSync(snapshot, profile, { recursive: true })
+        restore(name)
         await smoke(profile, name, compat, 'abnormal')
       }
+    }
+    for (const compat of [false, true]) {
+      const name = 'desktop-restart-' + (compat ? 'compat' : 'default')
+      restore(name)
+      await trial(name, () => plainRestart(profile, name, compat))
     }
   }
 } else record({ name: 'interrupt-scan', skipped: 'Neither fresh profile reached its main window' })
