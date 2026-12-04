@@ -111,7 +111,7 @@ async function openUi(profile, name, compat, action) {
     const url = 'http://127.0.0.1:' + port
     await waitFor(async () => {
       if (run.child.exitCode !== null) throw Error('Application exited with ' + run.child.exitCode)
-      return fetch(url + '/json/version').then(r => r.ok).catch(() => false)
+      return fetch(url + '/json/version', { signal: AbortSignal.timeout(2000) }).then(r => r.ok).catch(() => false)
     }, 45000, 'local renderer debugger')
     const browser = await puppeteer.connect({ browserURL: url, defaultViewport: null })
     try {

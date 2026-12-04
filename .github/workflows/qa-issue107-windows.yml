@@ -31,9 +31,14 @@ jobs:
           $sha = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLowerInvariant()
           if ($sha -ne 'ed32b0fc403d14eb39fcd2ebcfc5acb6112eec8b324ef48c5eaa96047069217f') { throw "Installer SHA-256 mismatch: $sha" }
           $target = Join-Path $env:ProgramFiles 'Teahouse'
-          $installer = Start-Process -FilePath $setup -ArgumentList "/S /allusers /D=$target" -Wait -PassThru
+          $installer = Start-Process -FilePath $setup -ArgumentList '/S /allusers' -Wait -PassThru
           if ($installer.ExitCode -ne 0) { throw "Installer exited with $($installer.ExitCode)" }
-          $file = Get-Item (Join-Path $target 'Teahouse.exe')
+          $file = Get-Item (Join-Path $target 'Teahouse.exe') -ErrorAction SilentlyContinue
+          if (!$file) {
+            $roots = @($env:ProgramFiles, [Environment]::GetFolderPath('ProgramFilesX86'), (Join-Path $env:LOCALAPPDATA 'Programs'))
+            $file = Get-ChildItem -Path $roots -File -Recurse -Filter 'Teahouse.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          if (!$file) { throw 'Installer exited successfully but the executable was absent from the application folders' }
           if ($file.VersionInfo.FileVersion -notlike '0.64.6*') { throw "Unexpected executable version: $($file.VersionInfo.FileVersion)" }
           $os = Get-CimInstance Win32_OperatingSystem
           $system = [ordered]@{ os=$os.Caption; version=$os.Version; build=$os.BuildNumber; arch=$os.OSArchitecture; exe=$file.FullName; fileVersion=$file.VersionInfo.FileVersion; installerSHA256=$sha; imageVersion=$env:ImageVersion; started=$start }
