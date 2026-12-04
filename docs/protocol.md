@@ -165,7 +165,7 @@ sequenceDiagram
   "game": "dice",        // 仅 pk：dice | rps
   "result": 6,           // 仅 pk：dice=1..6；rps=rock|paper|scissors
   "resend": true,         // 文本 / 群文本 / 撤回补发标记（可选）；ts 保持原值；nudge/pk 不使用
-  "replyTo": "uuid"      // 仅 group-text 可选：被引用的源消息 ID；接收端在本地群会话内查询后生成展示内容（senderName + 首行文本摘要）；codec 层只允许非空字符串，拒绝 {id,senderName,text} 等对象与空字符串（决议 #288）
+  "replyTo": "uuid"      // 仅 text / group-text 可选：被引用的源消息 ID；接收端在本地会话内查询后生成展示内容（senderName + 单行文本摘要）；codec 层只允许受限字符串，拒绝 {id,senderName,text} 等对象（决议 #288/#321）
 }
 ```
 
@@ -175,6 +175,7 @@ sequenceDiagram
 - PK 分歧解决：`msg(kind:"pk")` 用于骰子与猜拳（决议 #139）。`game` 取 `dice` 或 `rps`；`dice.result` 为整数 1–6，`rps.result` 为 `rock|paper|scissors`。每条 PK 都是独立消息，不使用回合关联字段，对方点击参与时也发送新的独立 `pk` 消息。结果由发送端主进程在发送瞬间生成并写入载荷；接收端不得重新随机，只播放本地动画并定格到载荷结果。PK 是在线即时娱乐：单聊只在对端在线时发送，群聊只向当时在线的其他成员逐个单播，不进入离线补发队列，payload 也不带 `resend`；发送失败后的重试必须复用同一 `msgId` 与同一 `result`，不得重新随机。通知 / 会话预览 / 历史搜索不得从线上摘要提前暴露结果；旧版本客户端不发送 fallback 文本，混用时按不支持 PK 处理。PK 不提供承诺揭示、签名或加密公平性证明。
 - 群内 @：`group-text.mentions` 为可选 nodeId 数组（可含保留值 `"@all"`），最多 200 个；收端若包含本机 nodeId，则会话列表本地标记"有人@我"，打开会话后清除。`mentions` 只影响提醒，不影响投递范围；投递仍按群成员列表逐个单播。
 - 群聊引用回复（决议 #288）：发送侧的 `replyTo` 只携带源消息 ID；接收侧在同一群会话内按 ID 查询源消息，生成展示用的 `senderName`（备注优先、其次昵称）与首行文本摘要后写入 `ReplyMeta`（对象 `{id, senderName, text}`），本地消息 `messages.reply_to` 列存源 ID 字符串；`codec.ts` 入站校验只允许受限字符串，非法参数均拒绝；引用目标不存在时接收仍成功，跳转提示由渲染层负责。
+- 单聊引用回复（决议 #321）：`text` 载荷按同一规则新增可选 `replyTo`，接收侧在 `single:<from>` 会话内按 ID 查询源消息并生成展示内容，`messages.reply_to` 同样只存源 ID；单聊文本拒绝群专属字段，忽略未知可选字段。旧端不认识 `replyTo` 时按未知字段忽略（旧 codec 对 `text` 无键白名单），仅显示正文，不报错、不重传。
 - 图片消息：线上即一次 `file-ctl` 传输，offer 携带 `purpose:"image"` 标记（单聊单文件 ≤20MB；群聊单文件 ≤10MB）和发送端生成的 `msgId`，收端**免确认**自动拉取进图片缓存，并使用同一 `msgId` 生成 `kind:"image"` 的消息记录；超限或多文件退化为普通文件流程（群聊超 10MB 图片必须由接收者手动接收后才开始 TCP 拉取，决议 #33）。不另发 msg 报文——单一事实源，避免双报文乱序协调。群聊图片同样不新增 `msg(kind:"image")`，而是在逐成员 offer 中携带 `groupId/groupRev` 作为群会话上下文。表格粘贴图片（决议 #190）仍是普通 `purpose:"image"`，仅在收件端声明 `tbl1` 时额外携带可选 `tableText`（原始制表符文本，≤4096B UTF-8）与 `tableTextTruncated`（发送端截断时为 true）；旧端忽略这些字段并只显示图片。
 - `file-ctl offer` 接收侧必须以所有非目录文件的 `size` 重新求和，且该值必须等于 offer 声明的 `totalSize`；图片/表情免确认阈值也以接收侧复核后的总大小为准（决议 #132）。
 - 表情包消息（`kind:"sticker"`）：复用图片通道且**一律免确认**——发送端收藏入库时已压缩（静图 ≤512px WebP / GIF ≤2MB，见 ui-design.md §5），体积天然受控；收端进表情缓存，气泡内固定小尺寸渲染（需求 F-MSG-7）。
@@ -603,3 +604,7 @@ screen-next(seq=2) ────────────→ 再采样；始终最
 任何群成员可使用全员提及；发送仍按群成员逐个单播、排除自己，退群后不能发送。线上 mentions 中使用保留值 `"@all"`，接收端设置“有人@我”并加强通知标题，仍遵守静音、通知开关和聚焦不打扰。旧版（包括 v0.60.3）正常接收正文但不会加强全员提醒。不新增字段、能力位、库表、依赖或外网请求。编辑全员标签使其不再是完整 token 后，发送不携带广播标记。
 
 上游仓库及下载、反馈、源码链接保持 skyjt/teahouse；不采用 fork 迁移。版本按功能增量从 v0.60.3 升到 v0.61.0。原 PR 的 #308–#310 在主线已用于其他功能，本次统一记作 #318。Twemoji SVG 改为独立本地文件按需读取，减少各窗口解析的内联图形数据；保持原有 JS/CSS 预算及 Electron 22 / Chrome 108 基线。
+
+## 决议 #321：单聊引用回复（协议 v0.52，应用 0.66.0）
+
+`msg(kind:"text")` 新增可选 `replyTo`（源消息 ID 字符串，≤ `LIMITS.id`），与群聊 `group-text` 完全同规则：线上只传 ID，展示用的发送者与摘要由接收端在本地 `single:<from>` 会话内解析，防止伪造引用内容。单聊文本拒绝群专属字段，忽略未知可选字段。补发（`resend:true`）沿用原 `replyTo`。新增字段为可选，信封仍 `v:1`，不新增能力位、端口、库表或迁移；旧端按未知字段忽略，仅显示正文。

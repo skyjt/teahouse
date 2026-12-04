@@ -110,7 +110,7 @@ The v0.51.1 localization applies to repository and release documentation. Applic
 - **Export and migration:** export readable HTML/TXT and a `.pantry-bak` migration archive. Import maps the previous local identity to the current Node ID and merges by message ID.
 - **Recall:** allow the sender to recall eligible text, group text, game, image, and unfinished file messages within five minutes. Completed files remain on disk. Group-file recall is available only while every recipient transfer is unfinished.
 - **Emoji and stickers:** render a local Twemoji subset on legacy platforms while preserving UTF-8 characters on the wire and clipboard. Stickers can be collected from chat images or imported through the native multi-image picker, retain the existing static/GIF size controls, and can be sent in private or group conversations. Group stickers follow group-image delivery and reach only currently online members.
-- **Forwarding and mentions:** forward supported content through a global modal and support mentions in groups. **Quoted replies** (decision #288, v0.53): tapping a message in a group conversation attaches its source message ID (`replyTo`) to the next send; the codec rejects empty strings and objects with `senderName`/`text`. Receivers look up the source ID in the local group conversation, populate `ReplyMeta` with sender name and first-line text summary, and render a quoted-context bar above the bubble; clicking jumps to the source message's conversation. If the target is absent locally, receipt succeeds and the renderer shows an unavailable-target hint.
+- **Forwarding and mentions:** forward supported content through a global modal and support mentions in groups. **Quoted replies** (decisions #288/#321; groups v0.53, private chats v0.66): choosing **Reply** from the context menu of a peer's text message in a group or private conversation attaches its source message ID (`replyTo`) to the next send. Receivers look up the source ID in the local conversation, populate `ReplyMeta` with sender name and single-line text summary, and render a quote bar below the bubble; clicking jumps to the source message. If the target is absent locally, receipt succeeds and the renderer shows an unavailable-target hint. Only peer text messages offer the quote entry; own messages and media, file, or sticker messages do not.
 - **Nudge:** private chats can send a reliable, rate-limited window nudge. It is never queued for a later offline delivery.
 - **PK games:** rock-paper-scissors and dice use delayed reveal semantics defined by the current protocol and UI documents.
 
@@ -282,6 +282,15 @@ Preserves nameGXF's mention keyboard navigation, remark/nickname filtering, comm
 Any current group member may mention everyone. Delivery remains per-member unicast excluding the sender; former members cannot send. The reserved mentions value `"@all"` marks the conversation and emphasizes notification titles while preserving mute, notification and focused-window gates. Older clients, including v0.60.3, receive the text without everyone emphasis. No new field, capability, database schema, dependency or external request. Editing the label into a different token removes the outgoing broadcast marker.
 
 Official repository, download, issue and source links remain skyjt/teahouse; fork migration is excluded. This feature increments v0.60.3 to v0.61.0. The original PR's #308–#310 conflict with upstream decision numbers, so this integration uses #318. Twemoji SVGs are packaged as separate local assets loaded on demand, reducing inline graphics parsed by each window without raising JS/CSS budgets or changing Electron 22 / Chrome 108.
+
+## Decision #321: Private-chat reply-to (2026-10-17)
+
+2026-10-17: extends the group reply-to feature (decision #288) to one-to-one conversations with identical semantics.
+
+- Wire: `msg(kind:"text")` gains an optional `replyTo` source-message-ID string (≤ `LIMITS.id`). Private texts reject group-only fields and ignore unknown optional fields. Resends reuse the stored ID.
+- Local: `messages.reply_to` was already a global column (SQLite v15); private chats store only the source ID. The displayed sender name and single-line summary are resolved by the receiver inside `single:<from>`, never transmitted, so quote content cannot be spoofed. Older peers ignore the unknown field and show the body only.
+- UI: the context-menu entry no longer requires a group, but remains limited to the peer's text messages; own messages and media, file, sticker, or system messages cannot be quoted. A missing target still receives successfully and the renderer shows an unavailable-target hint.
+- Scope: no envelope change (`v:1`), capability, port, table, or migration, and no external requests. Protocol is recorded as v0.52; application **0.65.0 → 0.66.0**.
 
 ## Decision #320: Transfer reliability (issue #48, 2026-10-16)
 

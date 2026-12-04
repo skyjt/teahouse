@@ -204,24 +204,17 @@ const forwardMsg = ref<MessageView | null>(null)
 const replyToId = ref<string | null>(null)
 const replyToMeta = ref({id: '', senderName: '', text: ''})
 
-watch(replyToId,
-    async (newId) => {
-      if (!newId) {
-        replyToMeta.value = {id: '', senderName: '', text: ''}
-        return
-      }
-      /** 用 ID 解析引用展示元数据；查不到时降级为"原消息不可用" */
-      const msg = await chatStore.getMessageById(newId)
-      if (!msg) {
-        replyToMeta.value = {id: newId, senderName: tr('原消息不可用'), text: ''}
-        return
-      }
-      // 直接读取源消息自身的发送者 ID 和文本；原消息是普通消息时 replyTo 字段为空
-      const senderName = peersStore.nameOf(msg.senderId) || tr('未知成员')
-      replyToMeta.value = {id: newId, senderName, text: String(msg.text ?? '')}
-    },
-    {immediate: true}
-)
+watch([replyToId, () => chatStore.activeConvId], async ([id, convId], _old, onCleanup) => {
+  replyToMeta.value = { id: '', senderName: '', text: '' }
+  if (!id || !convId) return
+  let current = true
+  onCleanup(() => { current = false })
+  const source = await chatStore.getConversationMessage(convId, id)
+  if (!current) return
+  replyToMeta.value = source
+    ? { id, senderName: peersStore.nameOf(source.senderId) || tr('未知成员'), text: source.text }
+    : { id, senderName: tr('原消息不可用'), text: '' }
+})
 
 const settings = ref<SettingsView | null>(null)
 let stopSettings: (() => void) | null = null
@@ -1219,7 +1212,7 @@ function messageMenuItemCount(msg: MessageView): number {
     Number(canCopyMessage(msg)) +
     Number(canForwardMessage(msg)) +
     Number(isRecallableKind(msg)) +
-    Number(canQuoteMessage(msg) && isGroup.value)
+    Number(canQuoteMessage(msg) && !msg.isMine)
   )
 }
 
@@ -1274,10 +1267,6 @@ function forwardSelectedMessage(): void {
   msgMenu.value = null
   if (!msg || !canForwardMessage(msg)) return
   forwardMsg.value = msg
-}
-
-async function jumpToReplyTarget(msgId: string): Promise<void> {
-  await chatStore.jumpToMessageById(msgId)
 }
 
 function isImagePath(path: string): boolean {
@@ -1698,7 +1687,7 @@ async function onDrop(event: DragEvent): Promise<void> {
         @contextmenu="openMessageMenu"
         @forward="forwardMsg = $event"
         @recall="recallMessage"
-        @reply-to="jumpToReplyTarget"
+        @reply-to="chatStore.jumpToMessageById"
         @participate-pk="sendPk"
         @resend="chatStore.resend"
       />
@@ -1725,7 +1714,7 @@ async function onDrop(event: DragEvent): Promise<void> {
     >
       <button v-if="canCopyMessage(msgMenu.msg)" @click="copySelectedMessage">{{ tr('复制') }}</button>
       <button v-if="canForwardMessage(msgMenu.msg)" @click="forwardSelectedMessage">{{ tr('转发') }}</button>
-      <button v-if="canQuoteMessage(msgMenu.msg) && isGroup && !msgMenu.msg.isMine" @click="quoteSelectedMessage">{{ tr('引用回复') }}</button>
+      <button v-if="canQuoteMessage(msgMenu.msg) && !msgMenu.msg.isMine" @click="quoteSelectedMessage">{{ tr('引用回复') }}</button>
       <button
         v-if="isRecallableKind(msgMenu.msg)"
         class="danger recall-action"

@@ -494,6 +494,72 @@ describe('ChatService PK', () => {
   })
 })
 
+describe('ChatService 单聊引用回复（决议 #321）', () => {
+  function setup(): { chat: ChatService; msgRepo: FakeMsgRepo; messenger: FakeMessenger } {
+    const msgRepo = new FakeMsgRepo()
+    const messenger = new FakeMessenger()
+    const chat = new ChatService({
+      selfId: 'node-self',
+      convRepo: new FakeConvRepo() as unknown as ConvRepo,
+      msgRepo: msgRepo as unknown as MsgRepo,
+      messenger: messenger as unknown as Messenger
+    })
+    return { chat, msgRepo, messenger }
+  }
+
+  it('发送时只在载荷和本地行携带源消息 ID', () => {
+    const { chat, msgRepo, messenger } = setup()
+    const view = chat.sendText('node-peer', '回复你', 'msg-source')
+
+    expect(messenger.sent[0].env.payload).toEqual({
+      kind: 'text',
+      text: '回复你',
+      replyTo: 'msg-source'
+    })
+    expect(msgRepo.inserted[0]).toMatchObject({ replyTo: 'msg-source' })
+    expect(view?.replyTo).toBe('msg-source')
+  })
+
+  it('不带引用时不写入 replyTo 字段，保持历史报文形态', () => {
+    const { chat, msgRepo, messenger } = setup()
+    chat.sendText('node-peer', '普通消息')
+
+    expect(messenger.sent[0].env.payload).toEqual({ kind: 'text', text: '普通消息' })
+    expect(msgRepo.inserted[0].replyTo).toBeUndefined()
+  })
+
+  it('收到引用消息时保存源 ID，展示元数据由本地会话解析', () => {
+    const { chat, msgRepo, messenger } = setup()
+    const messages: Array<{ id: string; replyTo?: string }> = []
+    chat.on('message', (msg: { id: string; replyTo?: string }) => messages.push(msg))
+
+    messenger.emit('incoming', {
+      v: 1,
+      type: 'msg',
+      id: 'msg-reply',
+      from: 'node-peer',
+      ts: Date.now(),
+      payload: { kind: 'text', text: '回复你', replyTo: 'msg-source' }
+    } satisfies Envelope<MsgPayload>)
+
+    expect(msgRepo.inserted[0]).toMatchObject({ replyTo: 'msg-source', content: '回复你' })
+    expect(messages[0].replyTo).toBe('msg-source')
+  })
+
+  it('重发引用消息时保留 replyTo，对端按原 id 去重', () => {
+    const { chat, msgRepo, messenger } = setup()
+    const view = chat.sendText('node-peer', '回复你', 'msg-source')!
+    msgRepo.rows.get(view.id)!.status = 'failed'
+
+    expect(chat.resend(view.id)).toBe(true)
+    expect(messenger.sent[1].env.payload).toEqual({
+      kind: 'text',
+      text: '回复你',
+      resend: true,
+      replyTo: 'msg-source'
+    })
+  })
+})
 
 it('屏幕协助每场一张本地卡片：原位更新、重复幂等，不计未读且删除后不复活', async () => {
   const msgRepo = new FakeMsgRepo(), convRepo = new FakeConvRepo(), messenger = new FakeMessenger()

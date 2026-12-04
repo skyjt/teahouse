@@ -314,6 +314,7 @@ try {
     isMine: false,
     kind: 'text',
     content: '回你一条',
+    replyTo: 'm-1',
     ts: 2000,
     status: 'sent'
   })
@@ -323,6 +324,10 @@ try {
   const quotedMsg = msgRepo.get('m-1')
   assert.equal(quotedMsg?.reply_to, null, '无引用消息的 reply_to 应为 null')
   msgRepo.insert({
+    id: 'g-source', convId: 'group:g-1', senderId: 'node-bob', isMine: false,
+    kind: 'text', content: '群内原文', ts: 2500, status: 'sent'
+  })
+  msgRepo.insert({
     id: 'm-reply',
     convId: 'group:g-1',
     senderId: 'me',
@@ -331,12 +336,12 @@ try {
     content: '我回复你',
     ts: 3000,
     status: 'sent',
-    replyTo: 'm-1'
+    replyTo: 'g-source'
   })
   const rowWithQuote = msgRepo.get('m-reply')
-  assert.equal(rowWithQuote?.reply_to, 'm-1', 'reply_to 列应存储引用消息ID')
+  assert.equal(rowWithQuote?.reply_to, 'g-source', 'reply_to 列应存储引用消息ID')
   const viewWithQuote = msgRowToView(rowWithQuote!)
-  assert.equal(viewWithQuote.replyTo, 'm-1')
+  assert.equal(viewWithQuote.replyTo, 'g-source')
   const conv = convRepo.get(convId)
   assert.equal(conv?.unread, 1)
   assert.equal(conv?.preview, '回你一条', '会话摘要应为最新一条')
@@ -798,6 +803,9 @@ try {
     assert.equal(maxSeqPrepareCount, 1, '备份导入应只 prepare 一次 MAX(seq) 取号语句')
     assert.equal(result.profileAvatarHash, avatarHash, '备份中的本机头像引用应恢复')
     assert.ok(result.imported >= 1, '备份导入应至少带入新增图片消息')
+    const restoredMessages = new MsgRepo(db2)
+    assert.equal(restoredMessages.get('m-2')?.reply_to, 'm-1', '单聊备份保留引用')
+    assert.equal(restoredMessages.get('m-reply')?.reply_to, 'g-source', '群聊备份保留引用')
     const importedMsg = db2.prepare('SELECT * FROM messages WHERE id = ?').get('m-img') as {
       sender_id: string
       is_mine: number

@@ -326,11 +326,11 @@ export interface MessageView {
   status: 'sending' | 'sent' | 'queued' | 'failed' | 'canceled' | 'recalled'
   /** 入站群消息是否 @ 到本机；用于本次事件的加强提醒 */
   mentioned?: boolean
-  /** 本条消息引用的源消息（仅群聊文本消息携带） */
+  /** 本条消息引用的源消息（单聊/群聊文本消息均可携带，决议 #321） */
   replyTo?: string
 }
 
-/** 被引用消息的元数据：发送者展示名 + 首行文本摘要 */
+/** 被引用消息的元数据：发送者展示名和单行文本预览 */
 export interface ReplyMeta {
   /** 源消息 id；接收方可用于查找原文或定位跳转 */
   id: string
@@ -846,8 +846,8 @@ export interface PantryApi {
   removeConversation(convId: string): Promise<void>
   /** 倒序游标分页；beforeSeq 传 null 取最新一页，返回按时间升序 */
   pageMessages(convId: string, beforeSeq: number | null, limit?: number): Promise<MessageView[]>
-  /** 发文本；超长（>800 字节）或空白返回 null */
-  sendText(peerNodeId: string, text: string): Promise<MessageView | null>
+  /** 发文本；超过 TEXT_TCP_LIMIT 或仅含空白时返回 null */
+  sendText(peerNodeId: string, text: string, replyTo?: string): Promise<MessageView | null>
   resendMessage(msgId: string): Promise<boolean>
   recallMessage(msgId: string): Promise<boolean>
   sendNudge(peerNodeId: string): Promise<NudgeResult>

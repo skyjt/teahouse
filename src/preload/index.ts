@@ -102,8 +102,8 @@ const api: PantryApi = {
     ipcRenderer.invoke(IpcChannels.convRemove, convId),
   pageMessages: (convId: string, beforeSeq: number | null, limit?: number): Promise<MessageView[]> =>
     ipcRenderer.invoke(IpcChannels.msgPage, convId, beforeSeq, limit),
-  sendText: (peerNodeId: string, text: string): Promise<MessageView | null> =>
-    ipcRenderer.invoke(IpcChannels.msgSend, peerNodeId, text),
+  sendText: (peerNodeId: string, text: string, replyTo?: string): Promise<MessageView | null> =>
+    ipcRenderer.invoke(IpcChannels.msgSend, peerNodeId, text, replyTo),
   resendMessage: (msgId: string): Promise<boolean> =>
     ipcRenderer.invoke(IpcChannels.msgResend, msgId),
   recallMessage: (msgId: string): Promise<boolean> =>

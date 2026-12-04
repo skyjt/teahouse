@@ -170,9 +170,10 @@ function validatePayload(type: string, payload: unknown, textLimit = TEXT_UDP_LI
         }
         return true
       }
-      const text = (m as { text?: unknown }).text
+      const { text, replyTo } = payload
       if (typeof text !== 'string' || text.length === 0) return false
       if (Buffer.byteLength(text, 'utf8') > textLimit) return false
+      if (replyTo !== undefined && (typeof replyTo !== 'string' || replyTo.length > LIMITS.id)) return false
       if (m.kind === 'group-text') {
         if (!isStr(m.groupId, LIMITS.id)) return false
         if (!isInt(m.groupRev) || m.groupRev! < 0) return false
@@ -180,14 +181,13 @@ function validatePayload(type: string, payload: unknown, textLimit = TEXT_UDP_LI
           if (!Array.isArray(m.mentions) || m.mentions.length > GROUP_MAX_MEMBERS) return false
           if (!m.mentions.every((id) => isStr(id, LIMITS.from))) return false
         }
-        // replyTo：只允许携带源消息 ID；拒绝不可信字段（决议 #reply）
-        if (m.replyTo !== undefined && (typeof m.replyTo !== 'string' || m.replyTo.length > LIMITS.id)) return false
-        if (!Object.keys(payload).every((key) =>
+        return Object.keys(payload).every((key) =>
           key === 'kind' || key === 'text' || key === 'groupId' || key === 'groupRev' ||
           key === 'mentions' || key === 'resend' || key === 'replyTo'
-        )) return false
+        )
       }
-      return true
+      // 单聊不接受群聊专属字段；其他未知扩展沿用 v1 兼容规则。
+      return !('groupId' in payload || 'groupRev' in payload || 'mentions' in payload)
     }
     case MSG_TYPES.group: {
       if (!isRecord(payload)) return false

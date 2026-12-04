@@ -38,7 +38,7 @@ const emit = defineEmits<{
   recall: [msg: MessageView]
   'participate-pk': [game: PkGame]
   resend: [msgId: string]
-  'reply-to': [msgId: string]
+  'reply-to': [convId: string, msgId: string]
 }>()
 
 const showSeparator = computed(() => shouldShowSeparator(props.msg.ts, props.prevTs))
@@ -82,26 +82,24 @@ watch(
   async ([replyTo, convId], _previous, onCleanup) => {
     historicalReply.value = undefined
     if (!replyTo) return
-    const activeReply = chatStore.getCachedMessage(convId, replyTo)
-    if (activeReply) {
-      historicalReply.value = activeReply
-      return
-    }
     let canceled = false
     onCleanup(() => {
       canceled = true
     })
-    const message = await chatStore.getMessageById(replyTo)
-    if (!canceled) historicalReply.value = message?.convId === convId ? message : null
+    const message = await chatStore.getConversationMessage(convId, replyTo)
+    if (!canceled) historicalReply.value = message
   },
   { immediate: true }
 )
 
+const replySource = computed(() => props.msg.replyTo
+  ? chatStore.getCachedMessage(props.msg.convId, props.msg.replyTo) ?? historicalReply.value
+  : null)
+
 const replyMeta = computed((): ReplyMeta => {
   const replyTo = props.msg.replyTo
   if (!replyTo) return { id: '', senderName: '', text: '' }
-  const replyMsg =
-    chatStore.getCachedMessage(props.msg.convId, replyTo) ?? historicalReply.value
+  const replyMsg = replySource.value
   if (!replyMsg) {
     return {
       id: replyTo,
@@ -204,7 +202,9 @@ const replyMeta = computed((): ReplyMeta => {
           <PantryIcon name="check" :size="12" /><span v-if="receiptExpanded">{{ receiptLabel }}</span>
         </button>
       </div>
-      <button type="button" v-if="props.msg.replyTo" class="reply-quote" @click.stop="$emit('reply-to', props.msg.replyTo)">
+      <button v-if="props.msg.replyTo" type="button" class="reply-quote"
+        :disabled="!replySource || replySource.status === 'recalled'"
+        @click.stop="$emit('reply-to', props.msg.convId, props.msg.replyTo)">
         <span class="reply-quote-label">{{ tr('引用') }}</span>
         <span class="reply-quote-sender" v-if="replyMeta.senderName">{{ replyMeta.senderName }}：</span>
         <span class="reply-quote-text">{{ replyMeta.text }}</span>
@@ -343,20 +343,20 @@ const replyMeta = computed((): ReplyMeta => {
   line-height: 1.4;
   color: var(--text-2);
   overflow: hidden;
-  cursor: pointer;
   user-select: none;
   display: flex;  /* 使用 flex 布局 */
   align-items: baseline;  /* 基线对齐 */
   gap: 4px;  /* 元素间距 */
 }
-.reply-quote:hover {
+.reply-quote:enabled:hover {
+  cursor: pointer;
   background: rgba(var(--primary-rgb), 0.12);
   border-left-color: rgba(var(--primary-rgb), 0.7);
 }
 .row.mine .reply-quote {
   border-left-color: rgba(var(--primary-rgb), 0.5);
 }
-.row.mine .reply-quote:hover {
+.row.mine .reply-quote:enabled:hover {
   border-left-color: rgba(var(--primary-rgb), 0.8);
 }
 .reply-quote-label {

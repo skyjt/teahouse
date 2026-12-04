@@ -21,6 +21,7 @@ interface MessageDump {
   kind: string
   content: string
   fileRef: string | null
+  replyTo?: string | null
   ts: number
   status: string
 }
@@ -291,7 +292,7 @@ export class PorterService {
     const rows = this.db
       .prepare(
         `SELECT id, conv_id AS convId, sender_id AS senderId, is_mine AS isMine, kind,
-                content, file_ref AS fileRef, ts, status
+                content, file_ref AS fileRef, reply_to AS replyTo, ts, status
          FROM messages ${clause} ORDER BY seq ASC`
       )
       .all(...params) as Array<Omit<MessageDump, 'isMine'> & { isMine: number }>
@@ -484,8 +485,8 @@ export class PorterService {
       ),
       messageExists: this.db.prepare('SELECT 1 FROM messages WHERE id = ?'),
       messageInsert: this.db.prepare(
-        `INSERT INTO messages (id, conv_id, sender_id, is_mine, kind, content, file_ref, ts, seq, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO messages (id, conv_id, sender_id, is_mine, kind, content, file_ref, reply_to, ts, seq, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ),
       messageFtsInsert: this.db.prepare('INSERT INTO messages_fts (msg_id, text) VALUES (?, ?)'),
       convBump: this.db.prepare('UPDATE conversations SET last_ts = MAX(last_ts, ?) WHERE id = ?'),
@@ -637,6 +638,8 @@ export class PorterService {
       kind,
       msg.content ?? '',
       msg.fileRef ?? null,
+      kind === 'text' && typeof msg.replyTo === 'string' && msg.replyTo.length > 0 && msg.replyTo.length <= LIMITS.id
+        ? msg.replyTo : null,
       msg.ts,
       seq,
       msg.status === 'recalled' ? 'recalled' : msg.status === 'canceled' ? 'canceled' : 'sent'

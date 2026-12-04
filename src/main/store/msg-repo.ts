@@ -31,7 +31,7 @@ export interface NewMessage {
   fileRef?: string
   ts: number
   status: 'sending' | 'sent' | 'queued' | 'failed' | 'canceled' | 'recalled'
-  /** 引用的源消息元数据（senderName + text），仅群聊文本消息可携带；存入 reply_to JSON */
+  /** 单聊或群聊文本引用的源消息 ID，原文和发送者在所属会话内解析 */
   replyTo?: string
 }
 

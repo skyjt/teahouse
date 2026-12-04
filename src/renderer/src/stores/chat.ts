@@ -297,27 +297,16 @@ export const useChatStore = defineStore('chat', {
       const list = this.messages[convId]
       return list ? messageCacheFor(convId, list).byId.get(msgId) : undefined
     },
-    async jumpToMessageById(msgId: string): Promise<void> {
+    async getConversationMessage(convId: string, msgId: string): Promise<MessageView | null> {
+      const source = this.getCachedMessage(convId, msgId) ?? await this.getMessageById(msgId)
+      return source?.convId === convId ? source : null
+    },
+    async jumpToMessageById(convId: string, msgId: string): Promise<void> {
+      if (this.activeConvId !== convId) return
       const run = ++navigationRun
-      this.hiddenConvId = null
-      const info = await this.getMessageById(msgId)
-      if (!info || run !== navigationRun) return
-      if (info.convId.startsWith('single:')) {
-        const conv = await window.pantry.openConversation(info.convId.slice(7))
-        if (!conv || run !== navigationRun) return
-      }
-      this.activeConvId = info.convId
-      const ctx = await window.pantry.getMessageContext(info.convId, info.seq)
-      if (run !== navigationRun || this.activeConvId !== info.convId) return
-      this.setConversationMessages(info.convId, ctx)
-      const conv = this.convs.find((c) => c.id === info.convId)
-      const tail = ctx[ctx.length - 1]
-      this.viewingHistory = !(conv && tail && tail.ts >= conv.lastTs)
-      this.highlightId = msgId
-      this.requestConversationScroll('target')
-      setTimeout(() => {
-        if (run === navigationRun && this.highlightId === msgId) this.highlightId = null
-      }, 2600)
+      const source = await this.getConversationMessage(convId, msgId)
+      if (!source || run !== navigationRun || this.activeConvId !== convId) return
+      await this.jumpToMessage(convId, source.seq, msgId)
     },
 
     async backToLatest(): Promise<void> {
@@ -492,7 +481,7 @@ export const useChatStore = defineStore('chat', {
       const view =
         conv.type === 'group'
           ? await window.pantry.sendGroupText(conv.peerId, text, mentions, replyTo)
-          : await window.pantry.sendText(conv.peerId, text)
+          : await window.pantry.sendText(conv.peerId, text, replyTo)
       return this.pushOwn(view)
     },
 

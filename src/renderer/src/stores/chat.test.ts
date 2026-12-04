@@ -647,14 +647,37 @@ describe('再次点击会话隐藏内容（#59）', () => {
     expect(window.pantry.pageMessages).not.toHaveBeenCalled()
   })
 
+  it.each(['single:node-bob', 'group:a'])('%s 引用只定位本会话的源消息', async (id) => {
+    const store = useChatStore()
+    store.activeConvId = id
+    store.convs = [conv(id)]
+    const source = msg('source', id, 7)
+    window.pantry.getMessageById = vi.fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(msg('other', 'group:other'))
+      .mockResolvedValueOnce(source)
+    window.pantry.getMessageContext = vi.fn().mockResolvedValue([source])
+
+    await store.jumpToMessageById(id, 'missing')
+    await store.jumpToMessageById(id, 'other')
+    expect(store.activeConvId).toBe(id)
+    expect(store.highlightId).toBeNull()
+    expect(window.pantry.getMessageContext).not.toHaveBeenCalled()
+    expect(window.pantry.openConversation).not.toHaveBeenCalled()
+
+    await store.jumpToMessageById(id, 'source')
+    expect(window.pantry.getMessageContext).toHaveBeenCalledWith(id, 7)
+    expect(store.highlightId).toBe('source')
+  })
+
   it('引用定位首阶段迟到时，也不能覆盖用户收起操作', async () => {
     const pending = deferred<MessageView | null>()
     window.pantry.getMessageById = vi.fn(() => pending.promise)
     const store = useChatStore()
     store.activeConvId = 'group:a'
-    const jumping = store.jumpToMessageById('source')
+    const jumping = store.jumpToMessageById('group:a', 'source')
     await store.toggleConv('group:a')
-    pending.resolve(msg('source'))
+    pending.resolve(msg('source', 'group:a'))
     await jumping
     expect(store.activeConvId).toBeNull()
     expect(window.pantry.openConversation).not.toHaveBeenCalled()

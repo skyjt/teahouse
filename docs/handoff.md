@@ -85,11 +85,13 @@
 
 > 当前补充：2026-09-05（**v0.54.2，决议 #292 群元数据跨版本补齐修复**）：发布前补测发现，漏掉中间版本时最新快照会被单操作校验误拒。现按版本差允许累积文本变化，并分别校验文本和结构权限；相邻版本夹带、高版本越权及未知结构组合仍拒绝。复用现有 `need/info`，协议 v0.51、SQLite v16、依赖与端口不变。
 
+> 当前补充：2026-10-17（**v0.66.0，决议 #321 单聊引用回复**）：群聊引用回复（#288）扩展到单聊。`msg(kind:"text")` 新增可选 `replyTo`，单聊文本拒绝群专属字段，忽略未知可选字段；接收侧在 `single:<from>` 会话内按 ID 查询源消息生成展示内容，`messages.reply_to` 仍只存源 ID；补发沿用原引用。右键「引用回复」不再限定群聊，但仍只对对方文本消息开放。协议 v0.52、SQLite v16 不变（`reply_to` 列早已全局），无迁移、无新端口，仓库版本 **0.65.0 → 0.66.0**。
+
 ## 0. 必读顺序（15 分钟上手）
 
 1. **[AGENTS.md](../AGENTS.md)** —— 9 条硬性红线（Electron 22.3.27 焊死、纯内网、分层铁律等），违反即错误；
 2. 本文 —— 状态、工作流、下一步；
-3. 设计四件套（按需细读）：[requirements.md](requirements.md)（功能与决议，已至 #305）→ [protocol.md](protocol.md)（主协议 v0.51）→ [ui-design.md](ui-design.md)（界面）→ [tech-design.md](tech-design.md)（选型/分层/库表）；英文当前规范从 [docs/en/README.md](en/README.md) 进入；内网通兼容专项见 [nwt-compat-design.md](nwt-compat-design.md)（**决议 #199：暂缓实现，仅设计待办**）；
+3. 设计四件套（按需细读）：[requirements.md](requirements.md)（功能与决议，已至 #321）→ [protocol.md](protocol.md)（主协议 v0.52）→ [ui-design.md](ui-design.md)（界面）→ [tech-design.md](tech-design.md)（选型/分层/库表）；英文当前规范从 [docs/en/README.md](en/README.md) 进入；内网通兼容专项见 [nwt-compat-design.md](nwt-compat-design.md)（**决议 #199：暂缓实现，仅设计待办**）；
 4. `git log --oneline` —— 提交历史就是完整开发史，每条 commit message 都是一份增量说明。
 
 > 当前补充：2026-09-06（**v0.55.0，决议 #303**）：独立图片窗口新增上一张 / 下一张按钮，按同一会话完整本地消息顺序浏览可用图片，首末边界置灰；保留窗口位置尺寸、原方向键平移与受管图片校验，切图重置图片与 OCR 状态。无线上协议、数据库迁移或依赖变化。
@@ -99,7 +101,7 @@
 ## 1. 项目状态一览
 
 纯内网、无服务器、基于 IP 的局域网 IM + 文件传输（Electron 22 / Vue 3 / better-sqlite3）。
-**v0.1–v0.4/P1 主链路已完成，当前代码版本 v0.56.1**。**内网通兼容：仅设计落档，代码未写，决议 #199 暂缓、不排近期**（对照 tech-design §12）。Windows / Debian / UOS 真实打包运行测试留给目标平台执行：
+**v0.1–v0.4/P1 主链路已完成，当前代码版本 v0.66.0**。**内网通兼容：仅设计落档，代码未写，决议 #199 暂缓、不排近期**（对照 tech-design §12）。Windows / Debian / UOS 真实打包运行测试留给目标平台执行：
 
 | 已交付 | 说明 |
 |---|---|

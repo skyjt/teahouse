@@ -45,8 +45,8 @@ describe('消息与文件视觉统一', () => {
   })
 
   it('历史引用按消息 ID 补载，缺失时显示可见提示', () => {
-    expect(messageSource).toContain('await chatStore.getMessageById(replyTo)')
-    expect(messageSource).toContain("message?.convId === convId ? message : null")
+    expect(messageSource).toContain('await chatStore.getConversationMessage(convId, replyTo)')
+    expect(messageSource).toContain("!replySource || replySource.status === 'recalled'")
     expect(messageSource).toContain("'原消息不可用'")
   })
 
