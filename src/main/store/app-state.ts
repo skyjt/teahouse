@@ -26,6 +26,8 @@ interface IdentityFile {
 }
 
 export interface ConfigFile {
+  nwtEnabled?: boolean
+  nwtTargets?: string[]
   nick: string
   company: string
   dept: string
@@ -384,7 +386,7 @@ export function loadAppState(
       udpPort,
       tcpPort,
       hideOnCapture: true,
-      autoLaunch: true,
+      autoLaunch: !appVersion.includes('-nwt.'),
       closeToTray: true,
       language: initialLanguage(false, undefined, systemLanguage),
       theme: 'light',

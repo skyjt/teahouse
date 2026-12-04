@@ -19,7 +19,10 @@ import {
   systemPreferences,
   type Tray
 } from 'electron'
-import { networkInterfaces } from 'node:os'
+import { hostname, networkInterfaces } from 'node:os'
+import { NwtSession } from './net/compat/nwt'
+import type { NwtResult } from '../shared/nwt'
+import { atomicWriteJson } from './util/atomic-write'
 import { isIPv4 } from 'node:net'
 import {
   accessSync,
@@ -225,6 +228,7 @@ protocol.registerSchemesAsPrivileged([
 app.commandLine.appendSwitch('no-proxy-server')
 
 // 已有用户的默认数据目录按「茶话间」派生（决议 #60）。
+const nwtTestBuild = app.getVersion().includes('-nwt.')
 app.setName('茶话间')
 // Windows 通知/任务栏归属名（决议 #66）：不设则 Win10/11 的 toast 顶部显示默认
 // "electron.app.Teahouse"；设为 appId，与 NSIS 安装的快捷方式 AUMID 一致，显示为「茶话间」。
@@ -233,12 +237,14 @@ if (process.platform === 'win32') app.setAppUserModelId('com.pantry.app')
 // 本机双实例联调：PANTRY_USER_DATA 隔离数据目录（同时绕开单实例锁），见 README「开发」
 if (process.env['PANTRY_USER_DATA']) {
   app.setPath('userData', resolve(process.env['PANTRY_USER_DATA']))
+} else if (nwtTestBuild) {
+  app.setPath('userData', join(app.getPath('appData'), 'Teahouse-NWT-Test'))
 }
 
 if (process.platform === 'linux') {
   // 先固定当前数据目录，再用桌面文件声明的 StartupWMClass 创建窗口。
   app.setPath('userData', app.getPath('userData'))
-  app.setName('teahouse')
+  app.setName(nwtTestBuild ? 'teahouse-nwt-test' : 'teahouse')
 }
 
 const gotLock = app.requestSingleInstanceLock()
@@ -325,6 +331,17 @@ if (!gotLock) {
   let pruneTimer: ReturnType<typeof setInterval> | null = null
   let avatarPruneTimer: ReturnType<typeof setTimeout> | null = null
   let appState: AppState | null = null
+  let nwtUpdate: NodeJS.Timeout | undefined
+  const nwt = new NwtSession({
+    identity: () => ({ nick: appState?.config.nick || 'Teahouse', host: hostname() }),
+    changed: () => {
+      if (nwtUpdate) return
+      nwtUpdate = setTimeout(() => {
+        nwtUpdate = undefined
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IpcEvents.nwtChanged)
+      }, 40)
+    }
+  })
   let rangeSync: RangeSync | null = null
   const remoteView = new RemoteViewWindows(() => mainWindow, () => {
     if (!appState || !remoteView.service) return
@@ -815,12 +832,13 @@ if (!gotLock) {
   }
 
   function applyAutoLaunch(enabled: boolean): boolean {
+    if (nwtTestBuild && process.platform !== 'linux') return false
     if (process.env['PANTRY_SMOKE']) return true
     if (!app.isPackaged) return true
     try {
       if (process.platform === 'linux') {
         const dir = join(app.getPath('home'), '.config', 'autostart')
-        const file = join(dir, 'pantry.desktop')
+        const file = join(dir, nwtTestBuild ? 'teahouse-nwt-test.desktop' : 'pantry.desktop')
         if (!enabled) {
           rmSync(file, { force: true })
           return true
@@ -829,7 +847,7 @@ if (!gotLock) {
         const content = [
           '[Desktop Entry]',
           'Type=Application',
-          'Name=茶话间',
+          nwtTestBuild ? 'Name=茶话间内网通测试版' : 'Name=茶话间',
           `Exec="${process.execPath}"`,
           'Terminal=false',
           'X-GNOME-Autostart-enabled=true',
@@ -955,6 +973,7 @@ if (!gotLock) {
   }
 
   function canAdvertiseUpdateSource(): boolean {
+    if (nwtTestBuild) return false
     if (
       !canServeUpdates({
         platform: process.platform,
@@ -1794,6 +1813,40 @@ if (!gotLock) {
     }
   })
 
+  ipcMain.handle(IpcChannels.nwtOfferFile, async (event, ip: unknown): Promise<NwtResult> => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
+    const selected = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'] })
+    if (selected.canceled || !selected.filePaths.length) return 'ok'
+    return nwt.offerFile(ip, selected.filePaths[0])
+  })
+  ipcMain.handle(IpcChannels.nwtSaveFile, (event, id: unknown) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
+    const owner = mainWindow
+    return nwt.saveFile(id, async name => {
+      const selected = await dialog.showSaveDialog(owner, { defaultPath: join(app.getPath('downloads'), name) })
+      return selected.canceled ? null : selected.filePath || null
+    })
+  })
+  ipcMain.handle(IpcChannels.nwtView, () => nwt.snapshot())
+  ipcMain.handle(IpcChannels.nwtEnable, async (_event, enabled: unknown): Promise<NwtResult> => {
+    if (!appState || typeof enabled !== 'boolean' || isQuitting) return 'disabled'
+    await nwt.setEnabled(enabled)
+    if (nwt.snapshot().running !== enabled) return 'network'
+    appState.config.nwtEnabled = enabled
+    atomicWriteJson(appState.configPath, appState.config)
+    return 'ok'
+  })
+  ipcMain.handle(IpcChannels.nwtTarget, (_event, ip: unknown, added: unknown): NwtResult => {
+    if (!appState || typeof added !== 'boolean' || isQuitting) return 'disabled'
+    const result = nwt.changeTarget(ip, added)
+    if (result === 'ok') {
+      appState.config.nwtTargets = nwt.snapshot().targets
+      atomicWriteJson(appState.configPath, appState.config)
+    }
+    return result
+  })
+  ipcMain.handle(IpcChannels.nwtRefresh, () => nwt.refresh())
+  ipcMain.handle(IpcChannels.nwtSend, (_event, ip: unknown, text: unknown) => nwt.send(ip, text))
   ipcMain.handle(IpcChannels.netState, currentNetState)
   ipcMain.handle(IpcChannels.transferImageFailed, (_event, transferId: unknown) => {
     if (typeof transferId === 'string' && transferId.length > 0 && transferId.length <= 64) {
@@ -3272,6 +3325,8 @@ if (!gotLock) {
       CAPS.avatarImages,
       CAPS.fileCabinet
     ], app.getPreferredSystemLanguages()[0] || app.getLocale())
+    nwt.replaceTargets(Array.isArray(appState.config.nwtTargets) ? appState.config.nwtTargets : [])
+    if (appState.config.nwtEnabled === true) void nwt.setEnabled(true)
     diagnostics.checkpoint('profile', 'ready')
     beginStage('language')
     await setLanguage(appState.config.language)
@@ -3422,6 +3477,7 @@ if (!gotLock) {
     event.preventDefault()
     if (diagnosticClosing) return
     diagnosticClosing = true
+    const nwtClosed = nwt.setEnabled(false)
     clearTimeout(earlyTimeout)
     remoteView.close()
     isQuitting = true
@@ -3450,7 +3506,7 @@ if (!gotLock) {
       console.error('[store] 退出落库失败：', err)
     }
     let timer: ReturnType<typeof setTimeout>
-    void Promise.race([diagnostics.close(), new Promise<void>(resolve => { timer = setTimeout(resolve, 2000) })])
+    void Promise.race([Promise.all([nwtClosed, diagnostics.close()]), new Promise<void>(resolve => { timer = setTimeout(resolve, 2000) })])
       .finally(() => { clearTimeout(timer); diagnosticQuit = true; app.quit() })
   })
 

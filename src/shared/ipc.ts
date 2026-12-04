@@ -1,3 +1,4 @@
+import type { NwtResult, NwtView } from './nwt'
 import type { Language, SystemMessage } from './i18n'
 import type { ScanRangeImportOutcome } from './cidr'
 // IPC 契约：main 与 renderer 之间唯一的对话词汇表（tech-design §4）。
@@ -8,6 +9,7 @@ import type { PkGame, PkRefView } from './pk'
 import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenImage, ScreenSample, ScreenRequestResult } from './remote-view'
 
 export const IpcChannels = {
+  nwtView: 'nwt:view', nwtEnable: 'nwt:enable', nwtTarget: 'nwt:target', nwtRefresh: 'nwt:refresh', nwtSend: 'nwt:send', nwtSaveFile: 'nwt:save-file', nwtOfferFile: 'nwt:offer-file',
   diagnosticsExport: 'diagnostics:export',
   diagnosticsCopy: 'diagnostics:copy',
   diagnosticsReveal: 'diagnostics:reveal',
@@ -143,6 +145,7 @@ export const IpcChannels = {
 
 /** main → renderer 的事件推送 */
 export const IpcEvents = {
+  nwtChanged: 'nwt:changed',
   screenState: 'screen:state',
   screenSample: 'screen:sample',
   screenImage: 'screen:image',
@@ -808,6 +811,14 @@ export interface CaptureFailureNotice {
 
 /** preload 经 contextBridge 暴露到 window.pantry 的 API 形状 */
 export interface PantryApi {
+  offerNwtFile(ip: string): Promise<NwtResult>
+  saveNwtFile(id: string): Promise<NwtResult>
+  getNwt(): Promise<NwtView>
+  setNwtEnabled(enabled: boolean): Promise<NwtResult>
+  setNwtTarget(ip: string, added: boolean): Promise<NwtResult>
+  refreshNwt(): Promise<void>
+  sendNwt(ip: string, text: string): Promise<NwtResult>
+  onNwtChanged(listener: () => void): () => void
   requestScreen(peerId: string, focusOnly?: boolean): Promise<ScreenRequestResult>
   getScreenSources(sessionId: string): Promise<ScreenSource[]>
   respondScreen(sessionId: string, accepted: boolean, sourceId?: string): Promise<boolean>

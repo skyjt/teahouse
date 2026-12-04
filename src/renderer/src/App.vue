@@ -42,6 +42,8 @@ import {
   teahouseLightThemeOverrides
 } from './ui/naive-theme'
 
+const NwtCompatPanel = defineAsyncComponent(() => import('./components/NwtCompatPanel.vue'))
+const nwtSelected = ref(false)
 const ContactDiscovery = defineAsyncComponent(() => import('./components/ContactDiscovery.vue'))
 
 type Tab = 'chat' | 'contacts' | 'cabinet'
@@ -123,6 +125,7 @@ const selectedPeer = computed<PeerView | null>(() =>
 )
 
 function onSelectPeer(peer: PeerView): void {
+  nwtSelected.value = false
   selectedPeerId.value = peer.nodeId
 }
 
@@ -286,11 +289,12 @@ function applyWindowTitle(next: SettingsView | null): void {
   document.title = nick ? `${nick}-🍵Teahouse` : tr('茶话间')
 }
 
+const showNwt = computed(() => tab.value === 'contacts' && nwtSelected.value && !history.value && !searchQuery.value.trim())
 const showContactDiscovery = computed(() =>
   tab.value === 'contacts' && !peersStore.peers.length && !history.value && !searchQuery.value.trim()
 )
 const displayedConversation = computed(() =>
-  tab.value === 'cabinet' || showContactDiscovery.value || (tab.value === 'contacts' && selectedPeer.value) ||
+  tab.value === 'cabinet' || showNwt.value || showContactDiscovery.value || (tab.value === 'contacts' && selectedPeer.value) ||
   showWizard.value || settingsWindowOpen.value || showGroupCreator.value || showScanConfirm.value
     ? null : chatStore.activeConv?.id ?? null
 )
@@ -737,6 +741,10 @@ onUnmounted(() => {
         @click="findEverywhere">
         <PantryIcon name="search" :size="16" /><span>{{ tr('在全部聊天中查找') }}</span><PantryIcon name="chevron-right" :size="14" />
       </button>
+      <button v-if="tab === 'contacts' && !searchQuery.trim()" class="history-shortcut" type="button" :aria-pressed="showNwt"
+        @click="nwtSelected = true; selectedPeerId = null">
+        {{ tr('内网通兼容测试') }} <PantryIcon name="chevron-right" :size="14" />
+      </button>
       <GroupCreator v-if="showGroupCreator" @created="showChat" @close="showGroupCreator = false" />
       <!-- <MassSender v-if="showMassSender" @close="showMassSender = false" /> 群发已停用（决议 #62） -->
       <SearchPanel
@@ -754,6 +762,7 @@ onUnmounted(() => {
 
     <main class="content">
       <CabinetPane v-if="tab === 'cabinet'" @chat="chatWith" />
+      <NwtCompatPanel v-else-if="showNwt" />
       <ContactDiscovery v-else-if="showContactDiscovery" :local-ip="info?.localIp" />
       <ProfileCard
         v-else-if="tab === 'contacts' && selectedPeer"
@@ -833,6 +842,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+
 .settings-scrim {
   position: fixed;
   inset: 0;

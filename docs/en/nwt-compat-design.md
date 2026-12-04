@@ -2,6 +2,37 @@
 
 > [简体中文](../nwt-compat-design.md) · **English**
 
+## Test branch results, December 4, 2026
+
+Branch `codex/nwt-compat-lab` covers a manually selected IPv4 peer. Two isolated VMs ran the official classic Neiwangtong 3.4.3055 client under Wine 11.23. Teahouse ran on Debian x64 on the same virtual switch. A physical UOS desktop and other Neiwangtong versions still need validation.
+
+| Case | Teahouse to Neiwangtong | Neiwangtong to Teahouse |
+| --- | --- | --- |
+| Chinese, English, punctuation and text emoticons | Displayed, including `:-) ^_^`, with an acknowledgement | Displayed with original text and acknowledged |
+| Regular file or PNG attachment | Use **Send a file or image**, then accept in the official client. Saved SHA-256 matched | Use the file button, then **Save as…** in Teahouse. Saved SHA-256 matched |
+| Inline picture | The panel offers the image as a file | The official image button displayed an unsupported-feature notice. The recipient received an upgrade message |
+| Unicode emoji | GBK validation keeps an unrepresentable draft in the composer | The official client sent `????` on the wire for `🙂👍` |
+| Built-in graphical emoticon | The panel offers text and attachments | The official emoticon button displayed an unsupported-feature notice for the IP Messenger peer |
+| Mixed group chat | Compatible contacts have individual conversations | The two official clients could form a group. The Teahouse contact appeared in the ordinary roster and was absent from both group membership pickers |
+
+Samples included text, a 434-byte PNG and a 196,614-byte binary with Chinese filenames. The binary saved at both destinations had SHA-256 `f6c6fa404ddcdec0465d1cf6851054abd7343fa4b1c2fd3d182ffc4cb2e9189e`. The official client appended a promotional link to the first reply in some sessions. The same suffix appeared on the wire.
+
+### Reproduce
+
+Install the amd64 test deb and open **茶话间内网通测试版** on UOS or Debian. The test package uses its own profile in `~/.config/Teahouse-NWT-Test`. Run the official client on a second computer with IP Messenger interoperability available. In Teahouse open Contacts → Neiwangtong compatibility test, enable it and add the second host's IPv4 address. In the official client open the Teahouse contact from the IP Messenger/FeiQ contact group.
+
+Send a distinct marker from each side, compare received text and try `🙂👍` separately. Send a file and a PNG from each device, open the saved PNG and compare the files with `sha256sum` or PowerShell `Get-FileHash -Algorithm SHA256`. Start pickup within ten minutes. The panel distinguishes the acknowledgement of an offer from transfer of its data. Try the native picture and emoticon buttons separately. For groups, compare the group member picker with the ordinary roster. Record both versions, the direction and the UI action for every result. The address list and switch survive a restart. Test conversations last for the current session.
+
+### Capture
+
+The official clients were `192.0.2.11` and `.12`, with Teahouse at `.30`. Capture a single deliberate action and verify its marker in the receiving UI or its SHA-256 on disk. The Wireshark filter `ip.addr == 192.0.2.11 && ip.addr == 192.0.2.30 && (udp.port == 2425 || tcp.port == 2425)` selects the mixed pair in the supplied trace.
+
+Plain UDP 2425 entry (1) elicits a GBK `1@shiyeline` answer (3). Private text (288) receives a receipt (33) containing the original decimal packet number. File offers (2097440) put metadata after the body delimiter. On acceptance the receiver opens TCP 2425 and sends GETFILEDATA (96) with hexadecimal offer number, file ID and offset. In this trace the two clients differ in whether they terminate the request with a NUL. Only synthetic lab traffic is included.
+
+[Official download](https://www.51nwt.com/down.htm) · [Vendor interoperability notes](https://51nwt.com/help/g2.htm) · [IP Messenger protocol](https://github.com/shirouzu/ipmsg/blob/master/prot-eng.txt)
+
+## July 2026 research and design
+
 > **Status: paused, design only.** Decisions #194–#196 define this isolated compatibility approach. Decision #199 pauses implementation and scheduling because protocol research and VM validation are substantial. No compatibility code should be added until the product decision is reopened.
 
 The [Chinese design](../nwt-compat-design.md) is the canonical research record, including packet evidence and unresolved product choices. This document translates the intended current architecture and resumption criteria.
