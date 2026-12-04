@@ -26,6 +26,23 @@ A requested `RECVMSG(33)` acknowledges the envelope by decimal packet number. Re
 
 The official toolbar emits fixed ordinary texts for inline pictures, graphical faces, folders and nudges. An exact match from an identified peer prompts the corresponding `SENDMSG | AUTORETOPT (8224)` feedback in the original sender's chat. The original notice is available in Teahouse. Repeats are suppressed, and automatic or broadcast messages cannot start a reply loop. Protocol tests also cover locked messages, unreadable encrypted content and repeat receipts. A native group message excluded by the official member picker never reaches the compatible endpoint.
 
+### Testing a fresh native client identity
+
+Two official 3.4.3055 clients shared an isolated LAN. Both listed an ordinary IP Messenger test peer and answered its presence announcement. Two other new peers used the observed vendor version string `1@shiyeline`. One also supplied a contact group and its own generated identifier. Neither received a presence reply. All three sent the same official client a marked direct message requesting a receipt. Only the ordinary IP Messenger peer received one.
+
+A separate native prototype generated fresh identifiers. Both official clients answered its discovery on UDP 9011. Over reliable ENet connections on UDP 9012 it exchanged application type `4` and received type `1000` (1480 bytes) and `1016` (34 bytes) from each client. The group creation picker listed only the other official client. The two official peers created a group and exchanged marked text in both directions. The subsequent invitation picker offered no additional members. Native user profile exchange, group membership and group message delivery remain unverified for the independent peer.
+
+Official client B changed only its display name from `NWT-B` to `NWT-Q`, then restored it. Within one second of each save, B sent A a 470-byte type `1003` message. A's group roster reflected the changes. Neither message contained the literal nickname. This gives a reference for profile update tests. Initial profile registration is still an open question.
+
+The standalone Linux probe generates a new identity for each run and sends a discovery request to one specified IPv4 address. On a development machine with `libenet-dev`, build from the repository root and substitute the local interface and official peer addresses in the example.
+
+```sh
+cc -std=c11 -O2 scripts/nwt-native-probe.c -o /tmp/nwt-native-probe -lenet
+/tmp/nwt-native-probe 192.0.2.30 192.0.2.11 90
+```
+
+Exit status `0` means that the probe observed a discovery reply, an ENet connection and application type `1000`. Status `2` means the observation interval ended before all three were recorded. Status `1` indicates an argument or runtime error. To check invitation eligibility, open the official group picker during the run. [Probe source](../../scripts/nwt-native-probe.c) · [ENet 1.3.18](https://github.com/lsalzman/enet/tree/v1.3.18)
+
 ### Manual test on UOS or Debian x64
 
 1. Install `Teahouse-0.67.0-nwt.2-linux-amd64.deb` and start **茶话间内网通测试版**. The test profile is `~/.config/Teahouse-NWT-Test`. Enable IP Messenger interoperability in the official client.
