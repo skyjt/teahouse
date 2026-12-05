@@ -1,5 +1,10 @@
 /** 本地英文文案；中文源模板即回退词典。 */
 const english: Record<string, string> = {
+  "请选择不超过 8 MiB 且可预览的图片。": "Choose a previewable image of 8 MiB or less.",
+  "这张图片未能显示": "This image could not be displayed",
+  "正在加载图片": "Loading image",
+  "内网通图片": "Neiwangtong image",
+  "[不支持的内容]": "[Unsupported content]",
   "对方发送了暂不支持的富媒体消息": "The peer sent an unsupported rich message",
   "已发送窗口震动": "Window nudge sent",
   "震动发送过于频繁，请稍后再试。": "You are sending nudges too quickly. Try again later.",

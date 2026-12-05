@@ -7,6 +7,7 @@ import { nwtErrors } from '../utils/nwt-feedback'
 import { formatBytes } from '../utils/format'
 import { isImeCompositionKey } from '../utils/ime'
 import CompatEmoji from './CompatEmoji.vue'
+import NwtInlineImage from './NwtInlineImage.vue'
 import { splitEmojiText } from '../utils/compat-emoji'
 import AvatarMark from './AvatarMark.vue'
 import PantryIcon from './PantryIcon.vue'
@@ -21,14 +22,41 @@ const showFaces = ref(false)
 const faces = ['😀', '😍', '👍', '🍎'] as const
 const busy = ref(false)
 const log = ref<HTMLElement | null>(null)
+const loadedImageReads = new Set<string>()
+let atBottom = true
+function onScroll(): void {
+  const el = log.value
+  if (el) atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 8
+}
+async function onImageLoaded(readId?: string): Promise<void> {
+  if (readId) { loadedImageReads.add(readId); read() }
+  if (!atBottom) return
+  await nextTick()
+  if (log.value && atBottom) log.value.scrollTop = log.value.scrollHeight
+}
 const key = computed(() => nwtKey(props.peer))
 const group = computed(() => isNwtGroup(props.peer) ? props.peer : undefined)
 const direct = computed(() => isNwtGroup(props.peer) ? undefined : props.peer)
 const waitingForMember = computed(() => group.value?.pendingInvitations !== undefined && group.value.members.length < 2)
 const messages = computed(() => props.view.messages.filter(m => nwtMessageKey(m) === key.value))
+type DisplayBubble = NwtMessage & { imageKey?: string; loadingImage?: boolean; imageReadId?: string }
+const bubbles = computed(() => messages.value.flatMap<DisplayBubble>(m => {
+  if (!m.parts?.length) return [m]
+  return m.parts.map((part, index) => ({
+    ...m, id: m.id + '/' + index,
+    text: part.kind === 'text' ? part.text : '',
+    imageKey: part.kind === 'image' && part.state === 'ready' ? part.key : undefined,
+    imageReadId: part.kind === 'image' && !m.text && m.state === 'received' && !group.value ? m.id : undefined,
+    loadingImage: part.kind === 'image' && part.state === 'loading',
+    notice: part.kind === 'image' && part.state === 'failed' ? 'native-image-unavailable'
+      : part.kind === 'unavailable' ? (part.image ? 'native-image-unavailable' : 'native-media') : undefined
+  }))
+}))
 const available = computed(() => props.view.running && props.peer.online && !direct.value?.nativeOnly &&
   (!group.value || group.value.state === 'joined' && !waitingForMember.value))
 const fileCap = computed(() => !!direct.value && (props.view.mode !== 'native' || direct.value.supportsFile))
+const imageCap = computed(() => fileCap.value || (props.view.mode === 'native' && !!group.value))
+const imageAction = computed(() => props.view.mode === 'native' ? '发送图片' : '发送图片附件')
 const nudgeCap = computed(() => props.view.mode === 'native' && direct.value?.supportsNudge === true)
 async function answer(accept: boolean): Promise<void> {
   if (group.value && !busy.value) {
@@ -43,10 +71,14 @@ const states: Record<NwtMessage['state'], string> = {
 const fileStates = { offered: '另存为…', saving: '正在接收', saved: '文件已保存', failed: '文件传输失败',
   waiting: '等待对端领取', served: '文件数据已发出', expired: '领取已过期', declining: '正在拒收', declined: '已拒收', cancelled: '已取消发送' } as const
 function read(): void {
-  if (document.visibilityState === 'visible' && document.hasFocus()) emit('read', key.value)
+  if (document.visibilityState !== 'visible' || !document.hasFocus()) return
+  emit('read', key.value)
+  for (const id of loadedImageReads) void api.readNwt(key.value, id)
+  loadedImageReads.clear()
 }
 watch(() => messages.value[messages.value.length - 1]?.id, async () => {
   await nextTick()
+  atBottom = true
   if (log.value) log.value.scrollTop = log.value.scrollHeight
   read()
 }, { immediate: true })
@@ -81,10 +113,12 @@ function onKey(event: KeyboardEvent): void {
       <div><div class="title"><h2>{{ peer.name }}</h2><span class="badge">{{ group ? tr('内网通群') : direct?.client === 'nwt' ? tr('内网通') : direct?.client === 'unknown' ? tr('手动地址') : 'IP Messenger' }}</span></div>
         <small>{{ peer.online ? tr('在线') : tr('离线') }} · {{ group ? group.members.map(m => m.name || m.id).join('、') : direct?.ip }}</small></div>
     </header>
-    <div ref="log" class="log" role="log" :aria-label="tr('兼容会话')">
-      <article v-for="m in messages" :key="m.id" :class="{ own: m.state !== 'received' }">
+    <div ref="log" class="log" role="log" @scroll.passive="onScroll" :aria-label="tr('兼容会话')">
+      <article v-for="m in bubbles" :key="m.id" :class="{ own: m.state !== 'received' }">
         <small>{{ new Date(m.at).toLocaleTimeString() }} · {{ group && m.sender ? m.sender : tr(states[m.state]) }}</small>
-        <details v-if="m.notice && m.text"><summary>{{ tr(nwtNoticeText[m.notice]) }}</summary><p>{{ m.text }}</p></details>
+        <NwtInlineImage v-if="m.imageKey" :image-key="m.imageKey" @loaded="onImageLoaded(m.imageReadId)" />
+        <p v-else-if="m.loadingImage" role="status">{{ tr('正在加载图片') }}</p>
+        <details v-else-if="m.notice && m.text"><summary>{{ tr(nwtNoticeText[m.notice]) }}</summary><p>{{ m.text }}</p></details>
         <p v-else-if="m.notice">{{ tr(nwtNoticeText[m.notice]) }}</p>
         <p v-else-if="m.text"><template v-for="(part, i) in splitEmojiText(m.text)" :key="i"><CompatEmoji v-if="part.emoji" :emoji="part.text" /><template v-else>{{ part.text }}</template></template></p>
         <div v-if="m.file" class="file">
@@ -119,7 +153,7 @@ function onKey(event: KeyboardEvent): void {
           <PantryIcon name="smile" size="action" /></button>
         <button v-if="fileCap" type="button" :aria-label="tr('发送文件')" :title="tr('发送文件')" :disabled="!available"
           @click="action(() => api.offerNwtFile(key))"><PantryIcon name="file" size="action" /></button>
-        <button v-if="fileCap" type="button" :aria-label="tr('发送图片附件')" :title="tr('发送图片附件')" :disabled="!available"
+        <button v-if="imageCap" type="button" :aria-label="tr(imageAction)" :title="tr(imageAction)" :disabled="!available"
           @click="action(() => api.offerNwtFile(key, 'image'))"><PantryIcon name="image" size="action" /></button>
         <button v-if="nudgeCap" type="button" :aria-label="tr('发送窗口震动')" :title="tr('发送窗口震动')" :disabled="!available"
           @click="action(() => api.nudgeNwt(key))"><PantryIcon name="nudge" size="action" /></button>
@@ -137,7 +171,7 @@ function onKey(event: KeyboardEvent): void {
   </section>
 </template>
 <style scoped>
-.nwt-chat { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; }
+.nwt-chat { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
 header, .composer { padding: 14px 20px; }
 header { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
 .avatar { width: 38px; height: 38px; }
@@ -147,6 +181,7 @@ h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
 small { color: var(--text-2); font-size: 12px; }
 .log { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 12px; overflow: auto; padding: 16px 20px; }
 article { align-self: flex-start; max-width: 85%; } article.own { align-self: flex-end; text-align: end; }
+article > small { display: block; }
 article p, .file { margin: 4px 0 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; }
 .file { flex-wrap: wrap; } .own p, .own .file { background: var(--bubble-out, var(--hover)); }
 .composer { border-top: 1px solid var(--line); }

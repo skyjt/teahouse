@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nwtKey } from '../../../shared/nwt'
+import { nwtKey, type NwtMessage } from '../../../shared/nwt'
 import { messageText } from '../utils/message-text'
 import { tr } from '../utils/i18n'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -15,6 +15,15 @@ import CompatEmoji from './CompatEmoji.vue'
 import GroupAvatar from './GroupAvatar.vue'
 import { isPlainEscape } from '../utils/escape'
 import { clampMenuPosition } from '../utils/menu-position'
+
+function nwtSummary(m?: NwtMessage): string | undefined {
+  if (!m?.parts?.length) return m?.file?.name || m?.text
+  return m.parts.map(part => {
+    if (part.kind === 'text') return part.text
+    if (part.kind === 'image' || part.image) return tr('[图片]')
+    return tr('[不支持的内容]')
+  }).join('')
+}
 
 const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
 const nwt = useNwtStore()
@@ -121,7 +130,7 @@ function confirmRemove(): void {
     <ul v-else class="conv-list" :aria-label="tr('最近会话')">
       <li v-for="conv in conversations" :key="conv.id">
         <NwtPeerRow v-if="conv.type === 'compat'" :peer="conv.peer" :active="nwt.activeKey === nwtKey(conv.peer)"
-          :notice="conv.last?.notice" :summary="conv.last?.file?.name || conv.last?.text" :unread="conv.unread" @open="ip => emit('compat', ip)" />
+          :notice="conv.last?.notice" :summary="nwtSummary(conv.last)" :unread="conv.unread" @open="ip => emit('compat', ip)" />
         <button v-else
           type="button"
           class="conv"

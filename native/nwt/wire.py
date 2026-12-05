@@ -11,6 +11,7 @@ from xml.sax.saxutils import escape
 
 ID = re.compile(r"[0-9a-fA-F]{32}\Z")
 MAX_TEXT = 4096
+IMAGE_REF = re.compile(r"([1-9][0-9]{0,19})\|([0-9a-fA-F]{32})\Z")
 # Stock faces identified in both directions with the 3.4.3055 picker.
 STOCK_FACES = {"1251": "😀", "1288": "😍", "1297": "👍", "1319": "🍎"}
 FACE_IDS = {value: key for key, value in STOCK_FACES.items()}
@@ -167,7 +168,7 @@ def fragments(text):
     return parts if len(parts) <= 128 else plain
 
 
-def text_doc(text, number, gid=None, receipt=False):
+def text_doc(text, number, gid=None, receipt=False, image=None):
     inner = {
         "app": "shiyeline",
         "dt": [{"txt": {"t": "normal", "v": text}}] if receipt else fragments(text),
@@ -176,6 +177,9 @@ def text_doc(text, number, gid=None, receipt=False):
         "type": "8" if receipt else "0",
         "ver": "6.0",
     }
+    if image:
+        fid, digest = image
+        inner["dt"] = [{"img": {"t": "feihu", "v": "%d|%s" % (fid, digest)}}]
     if receipt:
         inner["ft"] = {"s": "10"}
     if gid:
@@ -196,43 +200,63 @@ def text_doc(text, number, gid=None, receipt=False):
     return doc("X_SEND_MSG", body + fields(MSG_TIME=0, OFFLINE=0, HIDE_RECORD=0))
 
 
-def read_text(root):
-    value = root.findtext("MSG", "")
+def read_content(root):
+    """Keep the wire message as one unit and preserve the order of its display parts."""
+    unsupported = [{"kind": "unavailable"}]
     try:
-        inner = json.loads(value)
+        inner = json.loads(root.findtext("MSG", ""))
     except (ValueError, RecursionError):
-        return "unsupported", ""
+        return "unsupported", unsupported
     if not isinstance(inner, dict) or inner.get("app") != "shiyeline":
-        return "unsupported", ""
+        return "unsupported", unsupported
     kind = str(inner.get("type", ""))
-    if kind not in ("0", "1"):
-        return ("receipt" if kind == "8" else "unsupported"), ""
+    if kind == "8":
+        return "receipt", []
     items = inner.get("dt")
-    if not isinstance(items, list) or not items or len(items) > 256:
-        return "unsupported", ""
+    if kind not in ("0", "1") or not isinstance(items, list) or not 1 <= len(items) <= 256:
+        return "unsupported", unsupported
     parts = []
-    unsupported = False
+    text = []
+    total_text = 0
+    truncated = False
     for entry in items:
-        picture = entry.get("img") if isinstance(entry, dict) else None
-        if (
-            isinstance(picture, dict)
-            and picture.get("t") == "feihu"
-            and isinstance(picture.get("v"), str)
-            and picture["v"] in STOCK_FACES
-        ):
-            parts.append(STOCK_FACES[picture["v"]])
-            continue
         frag = entry.get("txt") if isinstance(entry, dict) else None
-        if not isinstance(frag, dict) or not isinstance(frag.get("v"), str) or frag.get("t") != "normal":
-            unsupported = True
+        pic = entry.get("img") if isinstance(entry, dict) else None
+        value = None
+        if isinstance(frag, dict) and frag.get("t") == "normal" and isinstance(frag.get("v"), str):
+            value = frag["v"]
+        elif isinstance(pic, dict) and pic.get("t") == "feihu" and isinstance(pic.get("v"), str):
+            value = STOCK_FACES.get(pic["v"])
+        if value is not None:
+            remaining = MAX_TEXT - total_text
+            kept = value[:remaining]
+            if kept:
+                text.append(kept)
+                total_text += len(kept)
+            if len(kept) < len(value) and not truncated:
+                if text:
+                    parts.append({"kind": "text", "text": "".join(text)})
+                    text.clear()
+                parts.append({"kind": "unavailable"})
+                truncated = True
             continue
-        parts.append(frag["v"])
-    text = "".join(parts)
-    if not text.strip() or len(text) > MAX_TEXT:
-        return "unsupported", ""
-    if unsupported:
-        return "unsupported", text
-    return ("requested" if kind == "1" else "text"), text
+        if text:
+            parts.append({"kind": "text", "text": "".join(text)})
+            text.clear()
+        match = (
+            IMAGE_REF.fullmatch(pic["v"])
+            if isinstance(pic, dict) and pic.get("t") == "feihu" and isinstance(pic.get("v"), str)
+            else None
+        )
+        if match and int(match[1]) < 2**64:
+            parts.append({"kind": "image", "fileId": int(match[1]), "key": match[2].lower()})
+        else:
+            parts.append({"kind": "unavailable", "image": isinstance(pic, dict)})
+    if text:
+        parts.append({"kind": "text", "text": "".join(text)})
+    if not parts:
+        return "unsupported", unsupported
+    return ("requested" if kind == "1" else "text"), parts
 
 
 def message_number(root):

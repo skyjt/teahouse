@@ -1832,14 +1832,15 @@ if (!gotLock) {
   ipcMain.handle(IpcChannels.nwtOfferFile, async (event, ip: unknown, kind: unknown): Promise<NwtResult> => {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
     const session = nwt
-    if (session instanceof NativeSession && !session.canOffer(ip)) return 'file-unavailable'
+    if (session instanceof NativeSession && !(kind === 'image' ? session.canSendImage(ip) : session.canOffer(ip))) return 'file-unavailable'
     if (session instanceof NwtSession && session.isNativeOnly(ip)) return 'native-only'
     if (kind !== undefined && kind !== 'image') return 'file-unavailable'
     const selected = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'],
       ...(kind === 'image' ? { filters: [{ name: tr('图片'), extensions: IMAGE_PICKER_EXTENSIONS }] } : {}) })
     if (selected.canceled || !selected.filePaths.length) return 'ok'
     const [path] = kind === 'image' ? filterImagePickerPaths(selected.filePaths) : selected.filePaths
-    return path && session === nwt ? session.offerFile(ip, path) : 'file-unavailable'
+    if (!path || session !== nwt) return 'file-unavailable'
+    return session instanceof NativeSession && kind === 'image' ? session.offerImage(ip, path) : session.offerFile(ip, path)
   })
   ipcMain.handle(IpcChannels.nwtCancelFile, (event, id: unknown) => {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
@@ -1885,6 +1886,8 @@ if (!gotLock) {
     if (mainWindow?.isFocused() && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt)
       nativeNwt.markRead(target, lastId)
   })
+  ipcMain.handle(IpcChannels.nwtImage, (event, key: unknown) =>
+    mainWindow && event.sender === mainWindow.webContents && nwt === nativeNwt ? nativeNwt.readImage(key) : null)
   ipcMain.handle(IpcChannels.nwtNudge, (event, target: unknown) =>
     mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt ? nativeNwt.nudge(target) : 'disabled')
   ipcMain.handle(IpcChannels.nwtEnable, (event, enabled: unknown) => changeNwt(async () => {

@@ -2,6 +2,16 @@
 
 > [简体中文](../nwt-compat-design.md) · **English**
 
+## Native rich messages in 0.67.0-nwt.5
+
+Official 3.4.3055 clients can interleave text, emoticons and multiple images in a single private or group message. Teahouse shows each image and its surrounding text in separate bubbles in the original order. The conversation preview uses “[Image]” at each image position. One incoming message adds one unread item. Opening the private chat handles a requested read receipt for that original message. Images have individual loading and failure states, so captions stay visible even when an image cannot be displayed.
+
+The official message includes a file ID and MD5 for each user-selected image. Teahouse retrieves it from the sending peer's advertised file port, checks the length, chunks and MD5, and validates the image format and dimensions before preview. Inline images are limited to 8 MiB each. The preview supports PNG, JPEG, GIF, WebP and BMP within Teahouse's image size limits. If an image cannot be retrieved, the sender gets a private suggestion to resend it as a file. Repeated failures are rate limited.
+
+Teahouse's **Send image** action sends one inline image in a native private or group chat. The recipient can view it inside the official conversation. **Send file** in private chat also accepts original files and larger images. Native groups have been verified for text, emoticons and inline images. Ordinary group file attachments are still unverified.
+
+The Debian x64 package was tested with two official 3.4.3055 clients running under Wine 11.23. An official group message containing three text runs and two images produced five bubbles and one unread item. A private mixed message generated one requested read receipt. Both official group recipients retrieved the exact image sent by Teahouse, and the private image transfer also matched its source. An 8,989,840-byte PNG sent by an official client left both captions visible around the failed image, and the sender received the private resend suggestion.
+
 ## Native interoperability in 0.67.0-nwt.4
 
 The Linux x64 test package uses native Neiwangtong on first launch. Classic 3.4.3055 shows Teahouse as a regular native contact with its own persistent ID and display name. The official group picker can select that contact. Each machine runs its own client. Only one compatibility transport runs at a time. Users can select IP Messenger / FeiQ manually in settings. The app remembers their choice across restarts.

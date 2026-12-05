@@ -1,10 +1,12 @@
 """Native interoperability regression tests. The transport test uses two loopback addresses."""
 
+import base64
 import hashlib
 import json
 import os
 import queue
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -12,13 +14,32 @@ import threading
 import time
 import unittest
 import uuid
+import zlib
+from collections import OrderedDict
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 RUNTIME = Path(__file__).resolve().parents[1] / "build/nwt-runtime"
 sys.path.insert(0, str(RUNTIME))
+from endpoint import Endpoint
 from groups import Groups
-from wire import doc, fields, parse_doc, read_text, text_doc
+from images import MAX_IMAGE, Images, download
+from files import packet, frame
+from wire import doc, fields, parse_doc, read_content, text_doc
 from wire_codec import decode_payload, encode_payload
+
+
+def fixture_png():
+    def chunk(kind, data):
+        return struct.pack("!I", len(data)) + kind + data + struct.pack("!I", zlib.crc32(kind + data))
+
+    rows = b"".join(b"\0" + os.urandom(1024 * 3) for _ in range(110))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack("!IIBBBBB", 1024, 110, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
 
 
 class Client:
@@ -162,6 +183,29 @@ class NativeTest(unittest.TestCase):
                 gid = client.take("group", state="invited", name="三人群")["id"]
                 self.assertEqual(client.request("groupAnswer", gid=gid, accept=True), "ok")
             self.assertEqual(len(a.take("group", id=gid, pendingInvitations=0)["members"]), 3)
+            image = fixture_png()
+            picture = folder / "原生图片 Native.png"
+            picture.write_bytes(image)
+            digest = hashlib.md5(image).hexdigest()
+            for target, recipients, expected_gid in (
+                ("nwt:" + b.uid, [b], None),
+                ("group:" + gid, [b, c], gid),
+            ):
+                self.assertEqual(
+                    a.request("sendImage", target=target, path=str(picture), key=digest, num="130"), "ok"
+                )
+                for receiver in recipients:
+                    m = receiver.take("message", gid=expected_gid, num="130", uid=a.uid)
+                    self.assertEqual(m["parts"], [{"kind": "image", "key": digest}])
+                    self.assertEqual(receiver.request("loadImage", uid=a.uid, key=digest), "ok")
+                    result = receiver.take("image", uid=a.uid, key=digest)
+                    self.assertEqual(base64.b64decode(result["data"]), image)
+            self.assertEqual(
+                a.request(
+                    "sendImage", target="nwt:" + b.uid, path=str(picture), key="f" * 32, num="140"
+                ),
+                "file-unavailable",
+            )
             c.close()
             a.take("offline", uid=c.uid)
             result = a.request("text", target="group:" + gid, num="538", text="发给在线成员")
@@ -179,17 +223,115 @@ class NativeTest(unittest.TestCase):
             cmd = 3011 if gid else 1004
             encoded = encode_payload(cmd, text_doc(message, "123", gid))
             root = parse_doc(*decode_payload(encoded))
-            self.assertEqual(read_text(root), ("text", message))
-        seen = parse_doc(1004, text_doc(message, "123", receipt=True).replace("&nbsp;", " ").encode())
-        self.assertEqual(read_text(seen)[0], "receipt")
-        rich = {
-            "app": "shiyeline",
-            "type": "0",
-            "dt": [{"txt": {"v": message, "t": "normal"}}, {"pic": {}}],
-        }
-        root = parse_doc(1004, doc("X_SEND_MSG", fields(MSG=json.dumps(rich))).encode())
-        self.assertEqual(read_text(root), ("unsupported", message))
+            self.assertEqual(read_content(root), ("text", [{"kind": "text", "text": message}]))
+        seen = parse_doc(1004, text_doc(message, "123", receipt=True).encode())
+        self.assertEqual(read_content(seen), ("receipt", []))
+        digest = "7b" * 16
+        items = [
+            {"txt": {"v": message, "t": "normal"}},
+            {"img": {"t": "feihu", "v": "1251"}},
+            {"img": {"t": "feihu", "v": "25387|" + digest}},
+            {"txt": {"v": "middle", "t": "normal"}},
+            {"img": {"t": "feihu", "v": "file:///tmp/photo.png"}},
+            {"unknown": {}},
+            {"img": {"t": "feihu", "v": "25388|" + digest}},
+            {"txt": {"v": " 尾\n", "t": "normal"}},
+        ]
+        parts = [
+            {"kind": "text", "text": message + "😀"},
+            {"kind": "image", "fileId": 25387, "key": digest},
+            {"kind": "text", "text": "middle"},
+            {"kind": "unavailable", "image": True},
+            {"kind": "unavailable", "image": False},
+            {"kind": "image", "fileId": 25388, "key": digest},
+            {"kind": "text", "text": " 尾\n"},
+        ]
+        for cmd, tag in ((1004, "X_SEND_MSG"), (3011, "X_QGROUP_SEND_MSG")):
+            rich = json.dumps({"app": "shiyeline", "type": "1", "dt": items})
+            body = fields(MSG_ID="19", QGROUP_ID="b" * 32, MSG=rich)
+            root = parse_doc(cmd, doc(tag, body).encode())
+            self.assertEqual(read_content(root), ("requested", parts))
+            endpoint = Endpoint.__new__(Endpoint)
+            endpoint.seen, endpoint.receipts, endpoint.feedback_at = OrderedDict(), OrderedDict(), {}
+            endpoint.groups, endpoint.images = Mock(), Mock()
+            endpoint.send_slot, endpoint.send_to = Mock(return_value=True), Mock(return_value=True)
+            sender = dict(uid="a" * 32, ip="127.0.0.2", filePort=9900, name="Sender")
+            wire = encode_payload(cmd, doc(tag, body))
+            with patch("endpoint.emit") as emit:
+                if cmd == 3011:
+                    endpoint.groups.permits.return_value = False
+                    endpoint.on_data(0, sender, wire)
+                    emit.assert_not_called()
+                    endpoint.images.offer.assert_not_called()
+                    endpoint.groups.permits.return_value = True
+                for _ in range(2):
+                    endpoint.on_data(0, sender, wire)
+                self.assertEqual(emit.call_count, 1)
+                self.assertEqual(len(emit.call_args[1]["parts"]), len(parts))
+                self.assertEqual(endpoint.images.offer.call_count, 2)
+                self.assertEqual(endpoint.send_slot.call_count, 2 if cmd == 1004 else 0)
+                self.assertEqual(len(endpoint.receipts), 1 if cmd == 1004 else 0)
+                endpoint.send_to.reset_mock()
+                for _ in range(2):
+                    endpoint.command(dict(op="read", uid=sender["uid"], nums=["19"]))
+                self.assertEqual(endpoint.send_to.call_count, 1 if cmd == 1004 else 0)
+        long = json.dumps(
+            {
+                "app": "shiyeline",
+                "type": "0",
+                "dt": [
+                    {"txt": {"t": "normal", "v": "a" * 4200}},
+                    {"img": {"t": "feihu", "v": "8|" + digest}},
+                ],
+            }
+        )
+        root = parse_doc(1004, doc("X_SEND_MSG", fields(MSG=long)).encode())
+        self.assertEqual(
+            read_content(root)[1],
+            [
+                {"kind": "text", "text": "a" * 4096},
+                {"kind": "unavailable"},
+                {"kind": "image", "fileId": 8, "key": digest},
+            ],
+        )
         self.assertIsNone(parse_doc(1004, b"<!DOCTYPE x><X_SEND_MSG/>"))
+
+    def test_images_use_only_the_sender_offer_and_validate_the_transfer(self):
+        uid, digest = "a" * 32, "9" * 32
+        finished = Mock()
+        images = Images("127.0.0.1", finished)
+        self.addCleanup(images.close)
+        with patch("images.download") as pull:
+            images.load(uid, digest, "127.0.0.2")
+            images.offer(uid, "127.0.0.2", 9013, {"key": digest, "fileId": 81})
+            images.load(uid, digest, "127.0.0.3")
+            pull.assert_not_called()
+            self.assertEqual(finished.call_count, 2)
+
+        # Limit, file ID and digest mismatch all leave the individual image unavailable.
+        for fid, size in ((82, 4), (81, MAX_IMAGE + 1), (81, 4)):
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                listener.listen(1)
+
+                def respond():
+                    peer, _ = listener.accept()
+                    with peer:
+                        frame(peer, 1, 500)
+                        peer.sendall(packet(2, 108, fid, size, 0))
+                        if size == 4 and fid == 81:
+                            frame(peer, 3, 108)
+                            part = packet(4, 104, 81, 4, 0)
+                            struct.pack_into("!I", part, 76, 4)
+                            part[100:] = b"oops"
+                            peer.sendall(part)
+
+                worker = threading.Thread(target=respond, daemon=True)
+                worker.start()
+                with self.assertRaises(ValueError):
+                    download("127.0.0.1", "127.0.0.1", listener.getsockname()[1], 81, digest)
+                worker.join(2)
+                self.assertFalse(worker.is_alive())
 
     def test_owner_restores_only_accepted_members(self):
         own, yes, no, other = (uuid.uuid4().hex for _ in range(4))

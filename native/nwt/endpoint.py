@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from native_transport import Transport
 from files import Files
+from images import Images, MAX_IMAGE
 from groups import Groups
 from wire import (
     TAGS,
@@ -27,7 +28,7 @@ from wire import (
     probe,
     profile,
     read_probe,
-    read_text,
+    read_content,
     text_doc,
     valid_id,
 )
@@ -59,6 +60,7 @@ class Endpoint:
         self.receipts = OrderedDict()
         self.groups = Groups(self.uid, conf.get("stateFile"), emit, self.send_to)
         self.files = Files(bind, emit, self.send_to)
+        self.images = Images(bind, self.image_complete)
         self.next_announce = 0
         self.next_heartbeat = 0
 
@@ -170,6 +172,7 @@ class Endpoint:
         s = self.slots.pop(slot, None)
         if s and s.get("uid") and self.slot_for(s["uid"]) is None:
             self.groups.disconnected(s["uid"])
+            self.files.forget_pictures(s["uid"])
             emit("offline", uid=s["uid"])
 
     def register(self, s):
@@ -216,6 +219,12 @@ class Endpoint:
             return
         self.feedback_at[key] = time.monotonic()
         self.send_to(s["uid"], 1004, text_doc(info, secrets_number()))
+
+    def image_complete(self, uid, digest, data):
+        emit("image", uid=uid, key=digest, data=data)
+        slot = self.slot_for(uid)
+        if not data and slot is not None:
+            self.feedback(self.slots[slot], "media", "消息中的图片未能显示，请用发送文件重发原图。")
 
     def on_data(self, slot, s, payload):
         card = read_probe(payload)
@@ -287,22 +296,28 @@ class Endpoint:
             stamp = hashlib.sha256(root.findtext("MSG", "").encode()).hexdigest()[:16]
             if not self.remember((uid, cmd, gid, num, stamp)):
                 return
-            kind, text = read_text(root)
             if root.findtext("HIDE_RECORD", "0") == "1":
                 self.feedback(s, "private", "本次密聊未建立，请改发普通消息。")
                 return
+            kind, parts = read_content(root)
             if kind == "receipt":
                 return
+            for part in parts:
+                if part["kind"] == "image":
+                    self.images.offer(uid, ip, s.get("filePort", 0), part)
+                    del part["fileId"]
+            text = "".join(p["text"] for p in parts if p["kind"] == "text")
+            missing = any(p["kind"] == "unavailable" for p in parts)
             if (
                 not gid
-                and kind in ("requested", "text")
+                and any(p["kind"] != "unavailable" for p in parts)
                 and (kind == "requested" or root.findtext("RECEIPT") == "1")
             ):
-                self.receipts[(uid, num)] = (text, kind == "requested")
+                self.receipts[(uid, num)] = (text or "[图片]", kind == "requested")
                 if len(self.receipts) > 256:
                     self.receipts.popitem(last=False)
-            if kind not in ("text", "requested"):
-                self.feedback(s, "media", "对方无法显示此类消息，请改用普通文字或发送图片文件。")
+            if missing:
+                self.feedback(s, "media", "消息中有内容无法显示，如需发送原图，请用发送文件。")
             emit(
                 "message",
                 uid=uid,
@@ -312,7 +327,7 @@ class Endpoint:
                 stamp=stamp,
                 name=s["name"],
                 text=text,
-                notice=None if kind in ("text", "requested") else "native-media",
+                parts=parts if any(p["kind"] != "text" for p in parts) else None,
             )
         elif cmd == 1005:
             num = message_number(root)
@@ -384,9 +399,20 @@ class Endpoint:
             self.feedback_at = {k: t for k, t in self.feedback_at.items() if now - t < 30}
             self.next_heartbeat = now + 5
         self.files.tick()
+        self.images.tick()
 
     def command(self, m):
         op = m.get("op")
+        if op in ("loadImage", "imageUnsupported"):
+            uid, digest = m.get("uid"), m.get("key")
+            if not valid_id(uid) or not valid_id(digest):
+                return "disabled"
+            slot = self.slot_for(uid)
+            if op == "loadImage":
+                self.images.load(uid, digest, self.slots[slot]["ip"] if slot is not None else None)
+            elif slot is not None and (uid, digest) in self.images.offers:
+                self.feedback(self.slots[slot], "media", "消息中的图片未能显示，请用发送文件重发原图。")
+            return "ok"
         if op == "configure":
             self.configure(m)
             nick = m.get("nick", self.nick)
@@ -432,15 +458,17 @@ class Endpoint:
         if op in ("save", "cancel", "decline"):
             return self.files.action(m.get("key"), op, m.get("path"))
         target = m.get("target", "")
-        if op == "text":
+        if op in ("text", "sendImage"):
             text = m.get("text", "")
             num = m.get("num", "")
-            if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT or "\0" in text:
+            if op == "text" and (
+                not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT or "\0" in text
+            ):
                 return "invalid-text"
             if not num.isascii() or not num.isdigit() or not 0 < int(num) < 2**64:
                 return "invalid-text"
-            if target.startswith("group:"):
-                gid = target[6:]
+            gid = target[6:] if target.startswith("group:") else None
+            if gid is not None:
                 g = self.groups.items.get(gid)
                 if not g or not self.groups.permits(gid, self.uid):
                     return "disabled"
@@ -448,15 +476,35 @@ class Endpoint:
                 reachable = [uid for uid in others if self.slot_for(uid) is not None]
                 if not reachable:
                     return "members-offline"
-                xml = text_doc(text, num, gid)
-                queued = sum(self.send_to(u, 3011, xml) for u in reachable)
-                if queued == len(others):
-                    return "ok"
-                return "partial-group" if queued else "network"
-            s = self.resolve(target)
-            if not s:
-                return "disabled"
-            return "ok" if self.send_to(s["uid"], 1004, text_doc(text, num)) else "network"
+            else:
+                s = self.resolve(target)
+                if not s:
+                    return "disabled"
+                others = reachable = [s["uid"]]
+            image = None
+            if op == "sendImage":
+                digest = m.get("key")
+                if not valid_id(digest) or not isinstance(m.get("path"), str):
+                    return "file-unavailable"
+                try:
+                    fid = self.files.picture(m["path"], digest, MAX_IMAGE)
+                except (ValueError, OSError):
+                    return "file-unavailable"
+                if fid is None:
+                    return "offer-limit"
+                image = (fid, digest)
+            xml = text_doc(text, num, gid, image=image)
+            delivered = [uid for uid in reachable if self.send_to(uid, 3011 if gid else 1004, xml)]
+            if image:
+                if delivered:
+                    self.files.pictures[fid]["peers"] = {
+                        uid: self.slots[self.slot_for(uid)]["ip"] for uid in delivered
+                    }
+                else:
+                    del self.files.pictures[fid]
+            if len(delivered) == len(others):
+                return "ok"
+            return "partial-group" if delivered else "network"
         s = self.resolve(target)
         if not s:
             return "disabled"
@@ -475,6 +523,7 @@ class Endpoint:
     def close(self):
         for slot in self.slots:
             self.send_slot(slot, 1017, doc("X_QUIT"))
+        self.images.close()
         self.files.close()
         self.net.close()
         self.discovery.close()

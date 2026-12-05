@@ -1,5 +1,7 @@
 """Single-file v1 transfers. Only a locally chosen file or destination enters this module."""
 
+import hashlib
+import io
 import os
 import ntpath
 import queue
@@ -22,9 +24,14 @@ def packet(kind, length, *values):
     return b
 
 
-def take(sock, size):
+def take(sock, size, deadline=None):
     data = bytearray()
     while len(data) < size:
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("transfer timed out")
+            sock.settimeout(min(left, 8))
         part = sock.recv(size - len(data))
         if not part:
             raise OSError("incomplete file frame")
@@ -32,11 +39,52 @@ def take(sock, size):
     return data
 
 
-def frame(sock, expected, exact=0):
-    total, ver, kind = struct.unpack("!III", take(sock, 12))
+def frame(sock, expected, exact=0, deadline=None):
+    total, ver, kind = struct.unpack("!III", take(sock, 12, deadline))
     if ver != 1 or kind != expected or not 52 <= total <= 0x80000 or (exact and total != exact):
         raise ValueError("invalid file frame")
-    return take(sock, total - 12)
+    return take(sock, total - 12, deadline)
+
+
+def offered_size(sock, fid, deadline=None):
+    sock.sendall(packet(1, 500, fid))
+    key, size, _mtime = struct.unpack_from("!QQQ", frame(sock, 2, 108, deadline), 40)
+    if key != fid:
+        raise ValueError("different file ID")
+    return size
+
+
+def receive_chunks(sock, fid, size, deadline=None):
+    sock.sendall(packet(3, 108, fid, 0))
+    done = 0
+    while done < size:
+        b = frame(sock, 4, deadline=deadline)
+        key, total, offset, count = struct.unpack_from("!QQQI", b, 40)
+        if (
+            (key, total, offset) != (fid, size, done)
+            or not 0 < count <= size - done
+            or count != len(b) - 88
+        ):
+            raise ValueError("invalid file chunk")
+        done += count
+        yield b[88:]
+
+
+def serve_stream(sock, stream, fid, size, mtime):
+    sock.sendall(packet(2, 108, fid, size, mtime))
+    key, offset = struct.unpack_from("!QQ", frame(sock, 3, 108), 40)
+    if key != fid or offset > size:
+        raise ValueError("invalid file range")
+    stream.seek(offset)
+    while offset < size:
+        part = stream.read(min(32768, size - offset))
+        if not part:
+            raise OSError("source shortened")
+        b = packet(4, 100 + len(part), fid, size, offset)
+        struct.pack_into("!I", b, 76, len(part))
+        b[100:] = part
+        sock.sendall(b)
+        offset += len(part)
 
 
 def number(value):
@@ -65,6 +113,7 @@ class Files:
         self.emit, self.signal = emit, signal
         self.bind = bind
         self.tasks, self.workers = {}, set()
+        self.pictures = {}
         self.lock = threading.RLock()
         self.events = queue.Queue()
         self.limit = threading.BoundedSemaphore(12)
@@ -176,6 +225,31 @@ class Files:
                 if f is not None:
                     f.close()
 
+    def picture(self, path, digest, limit):
+        # Keep the selected bytes immutable while multiple group members fetch their copies.
+        with self.lock:
+            if len(self.pictures) >= 128:
+                return None
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as f:
+                st = os.fstat(f.fileno())
+                if not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= limit:
+                    raise ValueError("inline image size")
+                if sum(len(p["data"]) for p in self.pictures.values()) + st.st_size > 4 * limit:
+                    return None
+                data = f.read(st.st_size + 1)
+            if len(data) != st.st_size or hashlib.md5(data).hexdigest() != digest:
+                raise ValueError("selected image changed")
+            fid = secrets.randbelow(2**31 - 1) + 1
+            while fid in self.pictures or any(t["fid"] == fid for t in self.tasks.values()):
+                fid = secrets.randbelow(2**31 - 1) + 1
+            self.pictures[fid] = dict(data=data, peers={}, expires=time.monotonic() + 600)
+            return fid
+
+    def forget_pictures(self, uid):
+        with self.lock:
+            for picture in self.pictures.values():
+                picture["peers"].pop(uid, None)
+
     def incoming(self, uid, ip, port, root):
         task, fid, size = (number(root.findtext(k, "")) for k in ("TASK_ID", "FILE_ID", "SIZE"))
         if task is None:
@@ -243,6 +317,19 @@ class Files:
             first = frame(sock, 1, 500)
             fid = struct.unpack_from("!Q", first, 40)[0]
             with self.lock:
+                picture = self.pictures.get(fid)
+                data = (
+                    picture["data"]
+                    if picture
+                    and ip in picture["peers"].values()
+                    and picture["expires"] > time.monotonic()
+                    else None
+                )
+            if data is not None:
+                with io.BytesIO(data) as stream:
+                    serve_stream(sock, stream, fid, len(data), 0)
+                return
+            with self.lock:
                 match = next(
                     (
                         x
@@ -263,23 +350,9 @@ class Files:
                 s = os.fstat(f.fileno())
                 if s.st_size != t["size"] or s.st_mtime_ns != t["mtime"]:
                     raise OSError("source changed")
-            size = t["size"]
-            sock.sendall(packet(2, 108, fid, size, max(0, int(s.st_mtime))))
-            key, offset = struct.unpack_from("!QQ", frame(sock, 3, 108), 40)
-            if key != fid or offset > size:
-                raise ValueError("invalid file range")
-            f.seek(offset)
-            while offset < size:
-                part = f.read(min(32768, size - offset))
-                if not part:
-                    raise OSError("source shortened")
-                b = packet(4, 100 + len(part), fid, size, offset)
-                struct.pack_into("!I", b, 76, len(part))
-                b[100:] = part
-                sock.sendall(b)
-                offset += len(part)
+            serve_stream(sock, f, fid, t["size"], max(0, int(s.st_mtime)))
             self.events.put((t, "served"))
-        except (OSError, ValueError, OverflowError):
+        except (OSError, ValueError, OverflowError, struct.error):
             if t:
                 self.events.put((t, "failed"))
         finally:
@@ -299,25 +372,13 @@ class Files:
                         return
                     t["sock"] = sock
                 sock.settimeout(20)
-                sock.sendall(packet(1, 500, t["fid"]))
-                fid, size, _mtime = struct.unpack_from("!QQQ", frame(sock, 2, 108), 40)
-                if fid != t["fid"] or size != t["size"]:
+                size = offered_size(sock, t["fid"])
+                if size != t["size"]:
                     raise ValueError("file metadata changed")
                 fd, temp = tempfile.mkstemp(prefix=".teahouse-nwt-", dir=str(Path(dest).parent))
                 with os.fdopen(fd, "wb") as output:
-                    sock.sendall(packet(3, 108, fid, 0))
-                    done = 0
-                    while done < size:
-                        b = frame(sock, 4)
-                        key, total, offset, count = struct.unpack_from("!QQQI", b, 40)
-                        if (
-                            (key, total, offset) != (fid, size, done)
-                            or not 0 < count <= size - done
-                            or count != len(b) - 88
-                        ):
-                            raise ValueError("invalid file chunk")
-                        output.write(b[88:])
-                        done += count
+                    for chunk in receive_chunks(sock, t["fid"], size):
+                        output.write(chunk)
                 with self.lock:
                     if self.tasks.get(t["key"]) is not t or self.closed:
                         return
@@ -363,13 +424,16 @@ class Files:
             for t in list(self.tasks.values()):
                 if t["expires"] < time.monotonic() and not t["sock"] and t["state"] != "saving":
                     self.end(t, "expired")
+            for fid in [fid for fid, p in self.pictures.items() if p["expires"] <= time.monotonic()]:
+                del self.pictures[fid]
             try:
                 sock, (ip, _) = self.server.accept()
             except BlockingIOError:
                 return
-            if not any(
+            permitted = any(
                 t["ip"] == ip and t["direction"] == "out" for t in self.tasks.values()
-            ) or not self.limit.acquire(False):
+            ) or any(ip in p["peers"].values() for p in self.pictures.values())
+            if not permitted or not self.limit.acquire(False):
                 sock.close()
                 return
             self.workers.add(sock)
@@ -378,6 +442,7 @@ class Files:
     def close(self):
         with self.lock:
             self.closed = True
+            self.pictures.clear()
             self.server.close()
             for t in list(self.tasks.values()):
                 self.end(t, "expired")
