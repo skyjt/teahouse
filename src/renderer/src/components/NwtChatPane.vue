@@ -24,9 +24,10 @@ const log = ref<HTMLElement | null>(null)
 const key = computed(() => nwtKey(props.peer))
 const group = computed(() => isNwtGroup(props.peer) ? props.peer : undefined)
 const direct = computed(() => isNwtGroup(props.peer) ? undefined : props.peer)
+const waitingForMember = computed(() => group.value?.pendingInvitations !== undefined && group.value.members.length < 2)
 const messages = computed(() => props.view.messages.filter(m => nwtMessageKey(m) === key.value))
 const available = computed(() => props.view.running && props.peer.online && !direct.value?.nativeOnly &&
-  (!group.value || group.value.state === 'joined'))
+  (!group.value || group.value.state === 'joined' && !waitingForMember.value))
 const fileCap = computed(() => !!direct.value && (props.view.mode !== 'native' || direct.value.supportsFile))
 const nudgeCap = computed(() => props.view.mode === 'native' && direct.value?.supportsNudge === true)
 async function answer(accept: boolean): Promise<void> {
@@ -56,7 +57,7 @@ async function action(run: () => Promise<NwtResult>): Promise<boolean> {
   try {
     const result = await run()
     if (result !== 'ok') notice.value = nwtErrors[result]
-    return result === 'ok'
+    return result === 'ok' || result === 'partial-group'
   } catch { notice.value = nwtErrors.network; return false }
 }
 async function send(): Promise<void> {
@@ -101,6 +102,9 @@ function onKey(event: KeyboardEvent): void {
       </article>
     </div>
     <div v-if="direct?.nativeOnly" class="composer" role="status">{{ tr(nwtErrors['native-only']) }}</div>
+    <div v-else-if="waitingForMember" class="composer" role="status">
+      {{ tr(group?.pendingInvitations ? '群邀请已发出，等待对方接受。' : '群内尚无其他成员。') }}
+    </div>
     <div v-else-if="group && group.state !== 'joined'" class="composer">
       <p>{{ tr(group.state === 'invited' ? '收到内网通群邀请' : '等待群主同步成员名单') }}</p>
       <template v-if="group.state === 'invited'">
@@ -123,7 +127,7 @@ function onKey(event: KeyboardEvent): void {
       <div v-if="showFaces && available" class="tools" :aria-label="tr('内网通表情')">
         <button v-for="face in faces" :key="face" type="button" :aria-label="face" @click="draft += face; showFaces = false"><CompatEmoji :emoji="face" /></button>
       </div>
-      <p v-if="group && !group.online">{{ tr('部分群成员离线') }}</p>
+      <p v-if="group?.offlineMembers">{{ tr(group.online ? '部分群成员离线' : '其他群成员均离线') }}</p>
       <NInput v-model:value="draft" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }"
         :disabled="!available" :aria-label="tr('输入消息')" :placeholder="tr('输入消息')" @compositionstart="composing = true" @compositionend="composing = false" @keydown="onKey" />
       <footer><small v-if="notice" role="status">{{ tr(notice) }}</small>

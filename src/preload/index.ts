@@ -72,6 +72,7 @@ const api: PantryApi = {
   readNwt: (target, lastId) => ipcRenderer.invoke(IpcChannels.nwtRead, target, lastId),
   nudgeNwt: target => ipcRenderer.invoke(IpcChannels.nwtNudge, target),
   respondNwtGroup: (gid, accept) => ipcRenderer.invoke(IpcChannels.nwtGroupAnswer, gid, accept),
+  createNwtGroup: (name, invitees) => ipcRenderer.invoke(IpcChannels.nwtGroupCreate, name, invitees),
   getNwt: () => ipcRenderer.invoke(IpcChannels.nwtView),
   setNwtEnabled: enabled => ipcRenderer.invoke(IpcChannels.nwtEnable, enabled),
   setNwtTarget: (ip, add) => ipcRenderer.invoke(IpcChannels.nwtTarget, ip, add),

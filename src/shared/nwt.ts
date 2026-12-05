@@ -11,6 +11,7 @@ export interface NwtPeer {
   uid?: string
   supportsFile?: boolean
   supportsNudge?: boolean
+  supportsGroup?: boolean
 }
 
 export interface NwtGroup {
@@ -20,6 +21,9 @@ export interface NwtGroup {
   owner: string
   members: { id: string; name: string }[]
   state: 'invited' | 'waiting' | 'joined' | 'left'
+  /** Present on groups created by this client. Pending contacts are not members yet. */
+  pendingInvitations?: number
+  offlineMembers?: number
   online: boolean
   seen: number
 }
@@ -70,7 +74,7 @@ export interface NwtView {
   messages: NwtMessage[]
 }
 
-export type NwtResult = 'ok' | 'invalid-target' | 'too-many' | 'disabled' | 'native-only' | 'invalid-text' | 'encoding' | 'network' | 'file-port-busy' | 'file-unavailable' | 'offer-limit' | 'members-offline' | 'partial-group' | 'rate-limited'
+export type NwtResult = 'ok' | 'invalid-target' | 'too-many' | 'disabled' | 'native-only' | 'invalid-text' | 'encoding' | 'network' | 'file-port-busy' | 'file-unavailable' | 'offer-limit' | 'members-offline' | 'partial-group' | 'group-unavailable' | 'group-limit' | 'rate-limited'
 
 /** Capabilities of the classic client’s IP Messenger transport, independently of its native protocol. */
 export const nwtCapabilities = {

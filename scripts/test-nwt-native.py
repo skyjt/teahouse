@@ -107,6 +107,17 @@ class NativeTest(unittest.TestCase):
             self.addCleanup(b.close)
             self.assertTrue(a.take("peer", uid=b.uid)["file"])
             self.assertTrue(b.take("peer", uid=a.uid)["file"])
+            self.assertEqual(a.request("groupCreate", name="中英 <&> Group", invitees=[b.uid]), "ok")
+            incoming = b.take("group", state="invited", name="中英 <&> Group")
+            gid = incoming["id"]
+            self.assertEqual(b.request("groupAnswer", gid=gid, accept=True), "ok")
+            self.assertEqual(len(b.take("group", id=gid, state="joined")["members"]), 2)
+            for sender, receiver in ((a, b), (b, a)):
+                msg = "群回信 Group reply 👍"
+                self.assertEqual(
+                    sender.request("text", target="group:" + gid, num="524", text=msg), "ok"
+                )
+                self.assertEqual(receiver.take("message", uid=sender.uid, gid=gid)["text"], msg)
             for sender, receiver in ((a, b), (b, a)):
                 target = "nwt:" + receiver.uid
                 message = "中文 English 🍵 <&> literal &nbsp;\n换行"
@@ -143,6 +154,25 @@ class NativeTest(unittest.TestCase):
                 a.request("text", target="group:" + uuid.uuid4().hex, num="1", text="test"), "disabled"
             )
 
+            c = Client("127.0.0.3", "127.0.0.1", discovery, enet, folder)
+            self.addCleanup(c.close)
+            a.take("peer", uid=c.uid)
+            self.assertEqual(a.request("groupCreate", name="三人群", invitees=[b.uid, c.uid]), "ok")
+            for client in (b, c):
+                gid = client.take("group", state="invited", name="三人群")["id"]
+                self.assertEqual(client.request("groupAnswer", gid=gid, accept=True), "ok")
+            self.assertEqual(len(a.take("group", id=gid, pendingInvitations=0)["members"]), 3)
+            c.close()
+            a.take("offline", uid=c.uid)
+            result = a.request("text", target="group:" + gid, num="538", text="发给在线成员")
+            self.assertEqual(result, "partial-group")
+            self.assertEqual(b.take("message", gid=gid, uid=a.uid)["text"], "发给在线成员")
+            b.close()
+            a.take("offline", uid=b.uid)
+            self.assertEqual(
+                a.request("text", target="group:" + gid, num="539", text="离线"), "members-offline"
+            )
+
     def test_receipt_and_mixed_content(self):
         message = "中文 and English <&> 🍵😀😍👍🍎\n"
         for gid in (None, uuid.uuid4().hex):
@@ -160,6 +190,45 @@ class NativeTest(unittest.TestCase):
         root = parse_doc(1004, doc("X_SEND_MSG", fields(MSG=json.dumps(rich))).encode())
         self.assertEqual(read_text(root), ("unsupported", message))
         self.assertIsNone(parse_doc(1004, b"<!DOCTYPE x><X_SEND_MSG/>"))
+
+    def test_owner_restores_only_accepted_members(self):
+        own, yes, no, other = (uuid.uuid4().hex for _ in range(4))
+        calls = []
+
+        def send(user, cmd, body):
+            calls.append((user, cmd, body))
+            return True
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "groups.json"
+            groups = Groups(own, path, lambda *args, **kwargs: None, send)
+            self.assertEqual(groups.create("项目小组", [yes, no], "群主"), "ok")
+            gid = next(iter(groups.items))
+            accept = parse_doc(
+                3001, doc("X_QGROUP_INVITE_RSP", fields(QGROUP_ID=gid, ACTION=1)).encode()
+            )
+            refuse = parse_doc(
+                3001, doc("X_QGROUP_INVITE_RSP", fields(QGROUP_ID=gid, ACTION=2)).encode()
+            )
+            groups.receive(3001, accept, other, "未知联系人")
+            groups.receive(3001, refuse, no, "拒绝者")
+            self.assertFalse(groups.permits(gid, other))
+            self.assertFalse(groups.permits(gid, no))
+            groups.receive(3001, accept, yes, "同事")
+            self.assertTrue(groups.permits(gid, yes))
+            self.assertIn((yes, 3003), [c[:2] for c in calls])
+            self.assertNotIn((no, 3003), [c[:2] for c in calls])
+            version = groups.items[gid]["version"]
+            groups.receive(3001, accept, yes, "同事")
+            self.assertEqual(groups.items[gid]["version"], version)
+            groups = Groups(own, path, lambda *args, **kwargs: None, send)
+            self.assertTrue(groups.permits(gid, yes))
+            self.assertEqual(groups.items[gid]["pending"], [])
+            groups.receive(
+                3009, parse_doc(3009, doc("X_QGROUP_EXIT", fields(QGROUP_ID=gid)).encode()), yes
+            )
+            self.assertFalse(groups.permits(gid, yes))
+            self.assertGreater(groups.items[gid]["version"], version)
 
     def test_group_invitation_owner_roster_and_restart(self):
         own, owner, other, gid = (uuid.uuid4().hex for _ in range(4))

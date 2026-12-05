@@ -189,7 +189,7 @@ class Endpoint:
         s["uid"] = uid
         self.publish_peer(s)
         if first:
-            self.groups.synchronize(uid)
+            self.groups.connected(uid)
 
     def publish_peer(self, s):
         emit(
@@ -332,7 +332,7 @@ class Endpoint:
             self.send_slot(slot, 1015, doc("X_OPERATE_RECV_FOLDER", fields(TASK_ID=task, OP=3)))
             self.feedback(s, "folder", "对方无法接收文件夹，请压缩后用发送文件重发。")
         elif 3000 <= cmd <= 3010:
-            self.groups.receive(cmd, root, uid)
+            self.groups.receive(cmd, root, uid, s["name"])
 
     def tick(self):
         now = time.monotonic()
@@ -418,6 +418,17 @@ class Endpoint:
             return "ok"
         if op == "groupAnswer":
             return self.groups.respond(m.get("gid"), m.get("accept") is True, self.nick)
+        if op == "groupCreate":
+            invitees = m.get("invitees")
+            if not isinstance(invitees, list) or not 1 <= len(invitees) <= 32:
+                return "group-unavailable"
+            for uid in invitees:
+                if not valid_id(uid):
+                    return "group-unavailable"
+                slot = self.slot_for(uid)
+                if slot is None or not self.slots[slot].get("groupChat"):
+                    return "group-unavailable"
+            return self.groups.create(m.get("name"), invitees, self.nick)
         if op in ("save", "cancel", "decline"):
             return self.files.action(m.get("key"), op, m.get("path"))
         target = m.get("target", "")
@@ -434,10 +445,11 @@ class Endpoint:
                 if not g or not self.groups.permits(gid, self.uid):
                     return "disabled"
                 others = [u for u in g["members"] if u != self.uid]
-                if not others or any(self.slot_for(u) is None for u in others):
+                reachable = [uid for uid in others if self.slot_for(uid) is not None]
+                if not reachable:
                     return "members-offline"
                 xml = text_doc(text, num, gid)
-                queued = sum(self.send_to(u, 3011, xml) for u in others)
+                queued = sum(self.send_to(u, 3011, xml) for u in reachable)
                 if queued == len(others):
                     return "ok"
                 return "partial-group" if queued else "network"

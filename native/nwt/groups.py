@@ -1,14 +1,38 @@
-"""Incoming invitations and owner-issued rosters for groups this endpoint was invited to."""
+"""Native group invitations, membership and owner-issued rosters."""
 
 import json
 import os
 import time
+import uuid
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
 from wire import doc, fields, valid_id
 
 LIMIT = 128
+
+
+def group_info(g):
+    info = fields(
+        QGROUP_ID=g["id"],
+        QGROUP_NAME=g["name"],
+        QGROUP_MASTER=g["owner"],
+        QGROUP_INTR=g.get("intro", ""),
+        QGROUP_ANN=g.get("announcement", ""),
+        QGROUP_INFO_VER=g["infoVersion"],
+        QGROUP_USER_VER=g["version"],
+        QGROUP_ALLOW_OTHER_ADD=g.get("allowAdd", "0"),
+        QGROUP_PHOTO_MD5=g.get("photo", ""),
+    )
+    return "<INFO>" + info.replace("</QGROUP_INFO_VER>", "</GROUP_INFO_VER>") + "</INFO>"
+
+
+def group_users(g):
+    return (
+        "<USER>"
+        + "".join("<ID name=" + quoteattr(n) + ">" + u + "</ID>" for u, n in g["members"].items())
+        + "</USER>"
+    )
 
 
 class Groups:
@@ -27,6 +51,8 @@ class Groups:
                     for g in saved["groups"][:LIMIT]:
                         if self.valid_saved(g):
                             self.items[g["id"]] = g
+                            if g["owner"] == self.uid and g["state"] == "joined":
+                                self.current.add(g["id"])
             except (OSError, ValueError, TypeError, AttributeError):
                 pass
 
@@ -34,6 +60,7 @@ class Groups:
         if not isinstance(g, dict) or not valid_id(g.get("id")) or not valid_id(g.get("owner")):
             return False
         members = g.get("members")
+        pending = g.get("pending", [])
         return (
             g.get("state") in ("invited", "joined", "waiting", "left")
             and isinstance(g.get("name"), str)
@@ -42,8 +69,62 @@ class Groups:
             and isinstance(members, dict)
             and len(members) <= 256
             and all(valid_id(uid) and isinstance(name, str) for uid, name in members.items())
+            and isinstance(pending, list)
+            and len(pending) <= 32
+            and all(valid_id(uid) and uid not in members for uid in pending)
             and (g["state"] != "joined" or self.uid in members and g["owner"] in members)
         )
+
+    def create(self, name, invitees, nick):
+        if len(self.items) >= LIMIT:
+            return "group-limit"
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or len(name) > 64
+            or any(ord(c) < 32 for c in name)
+        ):
+            return "group-unavailable"
+        if (
+            not isinstance(invitees, list)
+            or not 1 <= len(invitees) <= 32
+            or not all(valid_id(u) for u in invitees)
+        ):
+            return "group-unavailable"
+        if self.uid in invitees or len(set(invitees)) != len(invitees):
+            return "group-unavailable"
+        gid = uuid.uuid4().hex
+        g = dict(
+            id=gid,
+            owner=self.uid,
+            name=name.strip(),
+            members={self.uid: nick},
+            pending=list(invitees),
+            state="joined",
+            version=1,
+            infoVersion=1,
+        )
+        self.items[gid] = g
+        self.current.add(gid)
+        self.changed(g)
+        for uid in invitees:
+            self.send(uid, 3000, doc("X_QGROUP_INVITE", group_info(g)))
+        return "ok"
+
+    def push_members(self, g, recipients):
+        payload = doc("X_QGROUP_PUSH_USER", group_info(g) + group_users(g))
+        for uid in recipients:
+            if uid != self.uid:
+                self.send(uid, 3003, payload)
+
+    def connected(self, uid):
+        self.synchronize(uid)
+        for g in self.items.values():
+            if g["owner"] == self.uid and g["state"] == "joined":
+                if uid in g.get("pending", []):
+                    self.send(uid, 3000, doc("X_QGROUP_INVITE", group_info(g)))
+                elif uid in g["members"]:
+                    self.push_members(g, [uid])
 
     def synchronize(self, owner):
         now = time.monotonic()
@@ -73,6 +154,8 @@ class Groups:
         if event["state"] == "joined" and g["id"] not in self.current:
             event["state"] = "waiting"
         event["members"] = [{"id": u, "name": n} for u, n in g["members"].items()]
+        if g["owner"] == self.uid:
+            event["pendingInvitations"] = len(g.get("pending", []))
         self.emit("group", **event)
 
     def changed(self, g):
@@ -105,9 +188,13 @@ class Groups:
         # While loading a known roster or waiting for the user's decision, postpone its query.
         known_requester = g and (sender == g["owner"] or sender in g["members"])
         if (
-            known_requester
+            g
             and g["state"] != "left"
-            and (gid not in self.current or g["state"] != "joined")
+            and (
+                known_requester
+                and (gid not in self.current or g["state"] != "joined")
+                or sender in g.get("pending", [])
+            )
         ):
             if len(self.deferred) < 256:
                 self.deferred.add((cmd, gid, sender))
@@ -115,30 +202,13 @@ class Groups:
         active = self.permits(gid, sender)
         body = fields(RET=20 if active else 10, QGROUP_ID=gid)
         if active:
-            info = fields(
-                QGROUP_ID=gid,
-                QGROUP_NAME=g["name"],
-                QGROUP_MASTER=g["owner"],
-                QGROUP_INTR=g.get("intro", ""),
-                QGROUP_ANN=g.get("announcement", ""),
-                QGROUP_INFO_VER=g["infoVersion"],
-                QGROUP_USER_VER=g["version"],
-                QGROUP_ALLOW_OTHER_ADD=g.get("allowAdd", "0"),
-                QGROUP_PHOTO_MD5=g.get("photo", ""),
-            )
-            body += "<INFO>" + info.replace("</QGROUP_INFO_VER>", "</GROUP_INFO_VER>") + "</INFO>"
+            body += group_info(g)
             if cmd == 3006:
-                body += (
-                    "<USER>"
-                    + "".join(
-                        "<ID name=" + quoteattr(n) + ">" + u + "</ID>" for u, n in g["members"].items()
-                    )
-                    + "</USER>"
-                )
+                body += group_users(g)
         tag = "X_QGROUP_REQ_INFO_RSP" if cmd == 3004 else "X_QGROUP_REQ_USER_RSP"
         self.send(sender, cmd + 1, doc(tag, body))
 
-    def receive(self, cmd, root, sender):
+    def receive(self, cmd, root, sender, sender_name=""):
         info = root.find("INFO")
         gid = (
             info.findtext("QGROUP_ID", "") if info is not None else root.findtext("QGROUP_ID", "")
@@ -148,6 +218,24 @@ class Groups:
         g = self.items.get(gid)
         if cmd in (3004, 3006):
             self.reply(cmd, gid, sender)
+            return
+        if cmd == 3001:
+            action = root.findtext("ACTION")
+            if (
+                not g
+                or g["owner"] != self.uid
+                or sender not in g.get("pending", [])
+                or action not in ("1", "2")
+            ):
+                return
+            g["pending"].remove(sender)
+            if action == "1":
+                g["members"][sender] = (sender_name or root.findtext("USER_NAME") or sender)[:128]
+                g["version"] += 1
+                g["infoVersion"] += 1
+            self.changed(g)
+            if action == "1":
+                self.push_members(g, g["members"])
             return
         if (
             cmd == 3007
@@ -170,6 +258,10 @@ class Groups:
         if cmd == 3009:
             if g and g["state"] == "joined" and sender != g["owner"] and sender in g["members"]:
                 del g["members"][sender]
+                if g["owner"] == self.uid:
+                    g["version"] += 1
+                    g["infoVersion"] += 1
+                    self.push_members(g, g["members"])
                 self.changed(g)
             return
         if info is None or cmd not in (3000, 3002, 3003, 3005, 3007):
@@ -184,6 +276,15 @@ class Groups:
         if not g and (len(self.items) >= LIMIT or cmd not in (3000, 3003)):
             return
         if g and cmd == 3000 and g["state"] in ("joined", "waiting"):
+            if g.get("acceptedName"):
+                self.send(
+                    owner,
+                    3001,
+                    doc(
+                        "X_QGROUP_INVITE_RSP",
+                        fields(QGROUP_ID=gid, USER_NAME=g["acceptedName"], ACTION=1),
+                    ),
+                )
             return
         try:
             version = int(info.findtext("QGROUP_USER_VER", "0"))
@@ -264,6 +365,8 @@ class Groups:
             self.send(g["owner"], 3006, doc("X_QGROUP_REQ_USER", fields(QGROUP_ID=gid)))
         if accept:
             g["state"] = "joined" if self.uid in g["members"] else "waiting"
+            if g.get("explicit"):
+                g["acceptedName"] = nick
         else:
             g.update(state="left", members={})
         self.changed(g)
