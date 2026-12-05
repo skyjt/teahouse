@@ -28,7 +28,9 @@ async function evaluate(expression) {
       const reply = JSON.parse(event.data)
       if (reply.id !== id) return
       socket.removeEventListener('message', receive)
-      if (reply.error || reply.result.exceptionDetails) reject(Error(JSON.stringify(reply.error || reply.result.exceptionDetails)))
+      // Electron can replace its startup document while the first readiness poll is pending.
+      if (reply.error?.code === -32000 && /context was destroyed|cannot find context/i.test(reply.error.message)) resolve(undefined)
+      else if (reply.error || reply.result.exceptionDetails) reject(Error(JSON.stringify(reply.error || reply.result.exceptionDetails)))
       else resolve(reply.result.result.value)
     }
     socket.addEventListener('message', receive)
@@ -55,6 +57,7 @@ try {
   socket = new WebSocket(page.webSocketDebuggerUrl)
   await once(socket, 'open')
   await until(() => evaluate('window.pantry?.getNwt().then(v => v.running)'), 'Native protocol did not start')
+  console.log('Packaged native receiver is ready')
   peer = spawn(join(runtime, 'python/bin/python3.11'), ['-I', '-B', 'scripts/test-nwt-native.py', '--desktop-peer', profile], {
     env: { ...process.env, NWT_TEST_RUNTIME: runtime }, stdio: ['ignore', 'ignore', 'inherit']
   })
