@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - codex/nwt-compat-lab
     tags:
       - "v*"
 
@@ -393,9 +394,17 @@ jobs:
             release/Teahouse-*-win-ia32-portable.exe
             release/SHA256SUMS-win7-ia32.txt
 
-  macos-arm64:
-    name: macOS arm64（Apple Silicon）
-    runs-on: macos-15
+  macos:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: 拉取源码
         uses: actions/checkout@v4
@@ -417,8 +426,8 @@ jobs:
           path: |
             ${{ env.ELECTRON_CACHE }}
             ${{ env.ELECTRON_BUILDER_CACHE }}
-          key: downloads-v1-${{ github.job }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: downloads-v1-${{ github.job }}-
+          key: downloads-v1-${{ github.job }}-${{ matrix.arch }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: downloads-v1-${{ github.job }}-${{ matrix.arch }}-
 
       - name: 安装 npm 依赖
         run: npm ci
@@ -433,8 +442,8 @@ jobs:
           npm run build
           npx --no-install cross-env PANTRY_SMOKE=1 electron .
 
-      - name: 构建 macOS arm64 产物
-        run: npx --no-install electron-builder --mac --publish never
+      - name: 构建 macOS 安装包
+        run: npx --no-install electron-builder --mac --${{ matrix.arch }} --publish never
 
       - name: 生成 SHA-256 清单
         shell: bash
@@ -442,24 +451,24 @@ jobs:
           set -euo pipefail
           cd release
           shopt -s nullglob
-          files=(Teahouse-*-mac-arm64.dmg Teahouse-*-mac-arm64.zip)
+          files=(Teahouse-*-mac-${{ matrix.arch }}.dmg Teahouse-*-mac-${{ matrix.arch }}.zip)
           if [ "${#files[@]}" -lt 2 ]; then
             ls -la
             echo "macOS 产物数量不足，期望 dmg 与 zip 各一个。" >&2
             exit 1
           fi
-          shasum -a 256 "${files[@]}" > SHA256SUMS-mac-arm64.txt
+          shasum -a 256 "${files[@]}" > SHA256SUMS-mac-${{ matrix.arch }}.txt
 
       - name: 上传 macOS 产物
         uses: actions/upload-artifact@v4
         with:
-          name: pantry-mac-arm64
+          name: pantry-mac-${{ matrix.arch }}
           if-no-files-found: error
           compression-level: 0
           path: |
-            release/Teahouse-*-mac-arm64.dmg
-            release/Teahouse-*-mac-arm64.zip
-            release/SHA256SUMS-mac-arm64.txt
+            release/Teahouse-*-mac-${{ matrix.arch }}.dmg
+            release/Teahouse-*-mac-${{ matrix.arch }}.zip
+            release/SHA256SUMS-mac-${{ matrix.arch }}.txt
 
   publish-github-release:
     name: 发布 GitHub Release
@@ -474,7 +483,7 @@ jobs:
       - linux-debian10-uos20-arm64
       - windows7-x64
       - windows7-ia32
-      - macos-arm64
+      - macos
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     steps:
       - name: 拉取源码（获取完整提交历史与 tag）
