@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nwtKey } from '../../shared/nwt'
 import { tr, language } from './utils/i18n'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { darkTheme, dateZhCN, dateEnUS, enUS, NButton, NConfigProvider, NInput, zhCN } from 'naive-ui'
@@ -95,7 +96,7 @@ function onGlobalBlur(): void {
   })
 }
 function showLocatedChat(): void {
-  nwt.activeIp = ''
+  nwt.activeKey = ''
   tab.value = 'chat'
   selectedPeerId.value = null
   chatPane.value?.revealMessages()
@@ -146,7 +147,7 @@ function openNwtChat(ip: string): void {
 }
 
 function showChat(): void {
-  nwt.activeIp = ''
+  nwt.activeKey = ''
   history.value = null
   globalFocused.value = false
   selectedPeerId.value = null
@@ -306,7 +307,7 @@ function applyWindowTitle(next: SettingsView | null): void {
   document.title = nick ? `${nick}-🍵Teahouse` : tr('茶话间')
 }
 
-const nwtChat = computed(() => tab.value === 'chat' && !history.value ? nwt.byIp.get(nwt.activeIp) : undefined)
+const nwtChat = computed(() => tab.value === 'chat' && !history.value ? nwt.byKey.get(nwt.activeKey) : undefined)
 const unread = computed(() => chatStore.totalUnread + nwt.totalUnread)
 const showNwt = computed(() => tab.value === 'contacts' && nwtSelected.value && !history.value && !searchQuery.value.trim())
 const showContactDiscovery = computed(() =>
@@ -776,14 +777,14 @@ onUnmounted(() => {
         @located="showLocatedChat"
       />
       <CabinetList v-else-if="tab === 'cabinet'" />
-      <ConvList v-else-if="tab === 'chat'" @compat="openNwtChat" @native="nwt.activeIp = ''" />
+      <ConvList v-else-if="tab === 'chat'" @compat="openNwtChat" @native="nwt.activeKey = ''" />
       <PeerList v-else ref="contactsList" @compat="openNwtChat" @select="onSelectPeer" @chat="chatWith" />
       </div>
     </aside>
 
     <main class="content">
       <CabinetPane v-if="tab === 'cabinet'" @chat="chatWith" />
-      <NwtChatPane v-else-if="nwtChat" :key="nwtChat.ip" :peer="nwtChat" :view="nwt.view" @read="nwt.markRead" :send-key="settings?.sendKey" />
+      <NwtChatPane v-else-if="nwtChat" :key="nwtKey(nwtChat)" :peer="nwtChat" :view="nwt.view" @read="nwt.markRead" :send-key="settings?.sendKey" />
       <NwtCompatPanel v-else-if="showNwt" :view="nwt.view" @changed="nwt.reload" />
       <ContactDiscovery v-else-if="showContactDiscovery" :local-ip="info?.localIp" />
       <ProfileCard

@@ -1,19 +1,43 @@
-/** IPC views for the IP Messenger compatible session. */
+export type NwtMode = 'native' | 'ipmsg'
 export interface NwtPeer {
   ip: string
-  client: 'nwt' | 'ipmsg'
+  client: 'nwt' | 'ipmsg' | 'unknown'
   name: string
   group: string
   online: boolean
   seen: number
   /** Native discovery is fresh but the IP Messenger chat channel has not answered. */
   nativeOnly?: true
+  uid?: string
+  supportsFile?: boolean
+  supportsNudge?: boolean
 }
 
+export interface NwtGroup {
+  kind: 'group'
+  id: string
+  name: string
+  owner: string
+  members: { id: string; name: string }[]
+  state: 'invited' | 'waiting' | 'joined' | 'left'
+  online: boolean
+  seen: number
+}
+
+export type NwtContact = NwtPeer | NwtGroup
+export function isNwtGroup(contact: NwtContact): contact is NwtGroup { return 'kind' in contact }
+export function nwtKey(contact: NwtContact): string {
+  if (isNwtGroup(contact)) return 'group:' + contact.id
+  return contact.uid ? 'nwt:' + contact.uid : contact.ip
+}
+export function nwtMessageKey(message: NwtMessage): string { return message.conversation ?? message.ip }
+
 export type NwtNotice = 'image' | 'face' | 'nudge' | 'folder' | 'attachment' | 'protected'
-  | 'group-invite' | 'remote-help' | 'shared-files' | 'private-mode' | 'screenshot'
+  | 'outgoing-nudge' | 'native-media' | 'group-invite' | 'remote-help' | 'shared-files' | 'private-mode' | 'screenshot'
 
 export const nwtNoticeText: Record<NwtNotice, string> = {
+  'outgoing-nudge': '已发送窗口震动',
+  'native-media': '对方发送了暂不支持的富媒体消息',
   image: '对方尝试发送内联图片', face: '对方尝试发送图形表情', nudge: '对方发来一次窗口震动',
   folder: '对方尝试发送文件夹', attachment: '已拒收不支持的附件', protected: '无法读取加密或加锁的消息',
   'group-invite': '对方尝试邀请你加入内网通群', 'remote-help': '对方尝试发起远程协助',
@@ -25,12 +49,19 @@ export interface NwtMessage {
   ip: string
   text: string
   at: number
+  conversation?: string
+  sender?: string
+  wireNumber?: string
   notice?: NwtNotice
   file?: { name: string; size: number; state: 'offered' | 'saving' | 'saved' | 'failed' | 'waiting' | 'served' | 'expired' | 'declining' | 'declined' | 'cancelled' }
-  state: 'received' | 'pending' | 'acknowledged' | 'unconfirmed' | 'failed'
+  state: 'received' | 'sent' | 'partial' | 'pending' | 'acknowledged' | 'unconfirmed' | 'failed'
 }
 
 export interface NwtView {
+  mode?: NwtMode
+  nativeAvailable?: boolean
+  groups?: NwtGroup[]
+  groupStorageError?: boolean
   targets: string[]
   running: boolean
   error: '' | 'port-busy' | 'network'
@@ -39,7 +70,7 @@ export interface NwtView {
   messages: NwtMessage[]
 }
 
-export type NwtResult = 'ok' | 'invalid-target' | 'too-many' | 'disabled' | 'native-only' | 'invalid-text' | 'encoding' | 'network' | 'file-port-busy' | 'file-unavailable' | 'offer-limit'
+export type NwtResult = 'ok' | 'invalid-target' | 'too-many' | 'disabled' | 'native-only' | 'invalid-text' | 'encoding' | 'network' | 'file-port-busy' | 'file-unavailable' | 'offer-limit' | 'members-offline' | 'partial-group' | 'rate-limited'
 
 /** Capabilities of the classic client’s IP Messenger transport, independently of its native protocol. */
 export const nwtCapabilities = {

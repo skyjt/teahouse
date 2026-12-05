@@ -21,6 +21,8 @@ export function vendorNotice(text: string): NwtNotice | undefined { return vendo
 
 // Plain GBK text, readable in the sender's own chat. AUTORETOPT prevents auto-reply loops.
 export const senderFeedback: Record<NwtNotice, string> = {
+  'outgoing-nudge': '已发送窗口震动。',
+  'native-media': '请改用普通文字或发送图片文件。',
   image: '对方没有收到图片内容，请点“发送文件”选择原图重发。',
   face: '对方没有收到图形表情，请改发文字表情，或点“发送文件”发送表情图片。',
   nudge: '对方已收到你的振屏提示。',

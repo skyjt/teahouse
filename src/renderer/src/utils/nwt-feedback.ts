@@ -1,6 +1,9 @@
 import type { NwtResult } from '../../../shared/nwt'
 
 export const nwtErrors: Record<Exclude<NwtResult, 'ok'>, string> = {
+  'partial-group': '消息只向部分群成员发出。',
+  'members-offline': '有群成员尚未在线，消息仍在输入框中。',
+  'rate-limited': '震动发送过于频繁，请稍后再试。',
   'native-only': '已发现内网通设备，尚未收到飞鸽/飞秋互通应答。请检查对方的互通设置。',
   'file-port-busy': '发送附件需要使用 TCP 2425，该端口已被占用。',
   'file-unavailable': '无法读取或发送所选文件。', 'offer-limit': '等待领取的附件已达上限，请稍后再试。',

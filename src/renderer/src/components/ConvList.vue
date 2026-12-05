@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nwtKey } from '../../../shared/nwt'
 import { messageText } from '../utils/message-text'
 import { tr } from '../utils/i18n'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -119,7 +120,7 @@ function confirmRemove(): void {
     </div>
     <ul v-else class="conv-list" :aria-label="tr('最近会话')">
       <li v-for="conv in conversations" :key="conv.id">
-        <NwtPeerRow v-if="conv.type === 'compat'" :peer="conv.peer" :active="nwt.activeIp === conv.peer.ip"
+        <NwtPeerRow v-if="conv.type === 'compat'" :peer="conv.peer" :active="nwt.activeKey === nwtKey(conv.peer)"
           :notice="conv.last?.notice" :summary="conv.last?.file?.name || conv.last?.text" :unread="conv.unread" @open="ip => emit('compat', ip)" />
         <button v-else
           type="button"

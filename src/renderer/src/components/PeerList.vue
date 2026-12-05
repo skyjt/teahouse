@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nwtKey } from '../../../shared/nwt'
 import { tr, language } from '../utils/i18n'
 import { computed, defineAsyncComponent, ref } from 'vue'
 import type { PeerView } from '../../../shared/ipc'
@@ -165,7 +166,7 @@ function displayName(peer: PeerView): string {
           </template>
         </button>
       </li>
-      <li v-for="peer in nwt.contacts" :key="'compat:' + peer.ip">
+      <li v-for="peer in nwt.contacts" :key="'compat:' + nwtKey(peer)">
         <NwtPeerRow :peer="peer" @open="ip => emit('compat', ip)" />
       </li>
     </ul>

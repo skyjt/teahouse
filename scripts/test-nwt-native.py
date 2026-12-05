@@ -1,0 +1,268 @@
+"""Native interoperability regression tests. The transport test uses two loopback addresses."""
+
+import hashlib
+import json
+import os
+import queue
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import uuid
+from pathlib import Path
+
+RUNTIME = Path(__file__).resolve().parents[1] / "build/nwt-runtime"
+sys.path.insert(0, str(RUNTIME))
+from groups import Groups
+from wire import doc, fields, parse_doc, read_text, text_doc
+from wire_codec import decode_payload, encode_payload
+
+
+class Client:
+    def __init__(self, address, other, discovery, enet, folder):
+        self.uid = uuid.uuid4().hex
+        self.process = subprocess.Popen(
+            [sys.executable, "-I", "-B", "-u", str(RUNTIME / "endpoint.py")],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.events = queue.Queue()
+        self.history = []
+        self.sequence = 0
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
+        self.write(
+            dict(
+                uid=self.uid,
+                nick="茶话间 " + address,
+                stateFile=str(folder / self.uid),
+                bind=address,
+                interfaces=[dict(address=address, netmask="255.0.0.0")],
+                targets=[other],
+                discoveryPort=discovery,
+                enetPort=enet,
+            )
+        )
+        self.take("ready")
+
+    def read(self):
+        for line in self.process.stdout:
+            self.events.put(json.loads(line))
+        self.events.put({"event": "closed"})
+
+    def write(self, data):
+        self.process.stdin.write(json.dumps(data) + "\n")
+        self.process.stdin.flush()
+
+    def take(self, event, **fields):
+        until = time.monotonic() + 10
+        while True:
+            for i, e in enumerate(self.history):
+                if e["event"] == event and all(e.get(k) == v for k, v in fields.items()):
+                    return self.history.pop(i)
+            try:
+                e = self.events.get(timeout=max(0, until - time.monotonic()))
+            except queue.Empty:
+                raise AssertionError(("missing event", event, fields, self.history))
+            if e["event"] == "closed":
+                raise AssertionError(("endpoint exited", self.process.poll(), self.history))
+            self.history.append(e)
+
+    def request(self, operation, **fields):
+        self.sequence += 1
+        self.write(dict(req=self.sequence, op=operation, **fields))
+        return self.take("reply", req=self.sequence)["result"]
+
+    def close(self):
+        if self.process.poll() is None:
+            self.write({"op": "stop"})
+        try:
+            self.process.wait(3)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        self.process.stdin.close()
+        self.reader.join(1)
+        self.process.stdout.close()
+
+
+class NativeTest(unittest.TestCase):
+    def test_contacts_text_nudges_and_user_selected_files(self):
+        with tempfile.TemporaryDirectory() as d, socket.socket(type=socket.SOCK_DGRAM) as s:
+            folder = Path(d)
+            # Reserve distinct random ports, then release them for both ENet hosts.
+            s.bind(("127.0.0.1", 0))
+            discovery = s.getsockname()[1]
+            with socket.socket(type=socket.SOCK_DGRAM) as t:
+                t.bind(("127.0.0.1", 0))
+                enet = t.getsockname()[1]
+            s.close()
+            a = Client("127.0.0.1", "127.0.0.2", discovery, enet, folder)
+            self.addCleanup(a.close)
+            b = Client("127.0.0.2", "127.0.0.1", discovery, enet, folder)
+            self.addCleanup(b.close)
+            self.assertTrue(a.take("peer", uid=b.uid)["file"])
+            self.assertTrue(b.take("peer", uid=a.uid)["file"])
+            for sender, receiver in ((a, b), (b, a)):
+                target = "nwt:" + receiver.uid
+                message = "中文 English 🍵 <&> literal &nbsp;\n换行"
+                self.assertEqual(
+                    sender.request("text", target=target, num="9000000000000123", text=message), "ok"
+                )
+                self.assertEqual(receiver.take("message", uid=sender.uid)["text"], message)
+                sender.take("ack", uid=receiver.uid, num="9000000000000123")
+                self.assertEqual(sender.request("nudge", target=target), "ok")
+                receiver.take("nudge", uid=sender.uid)
+            for name, data in [("中文图片.png", os.urandom(171711)), ("empty.bin", b"")]:
+                src = folder / name
+                src.write_bytes(data)
+                self.assertEqual(a.request("offer", target="nwt:" + b.uid, path=str(src)), "ok")
+                out = a.take("file", direction="out")
+                inc = b.take("file", direction="in")
+                self.assertEqual(inc["name"], name)
+                dest = folder / ("received-" + name)
+                self.assertEqual(b.request("save", key=inc["key"], path=str(dest)), "ok")
+                b.take("fileState", key=inc["key"], state="saved")
+                a.take("fileState", key=out["key"], state="served")
+                self.assertEqual(
+                    hashlib.sha256(dest.read_bytes()).digest(), hashlib.sha256(data).digest()
+                )
+            for op, expected in (("decline", "declined"), ("cancel", "cancelled")):
+                self.assertEqual(b.request("offer", target="nwt:" + a.uid, path=str(src)), "ok")
+                out = b.take("file", direction="out")
+                inc = a.take("file", direction="in")
+                actor, key = (a, inc["key"]) if op == "decline" else (b, out["key"])
+                self.assertEqual(actor.request(op, key=key), "ok")
+                a.take("fileState", key=inc["key"], state=expected)
+                b.take("fileState", key=out["key"], state=expected)
+            self.assertEqual(
+                a.request("text", target="group:" + uuid.uuid4().hex, num="1", text="test"), "disabled"
+            )
+
+    def test_receipt_and_mixed_content(self):
+        message = "中文 and English <&> 🍵😀😍👍🍎\n"
+        for gid in (None, uuid.uuid4().hex):
+            cmd = 3011 if gid else 1004
+            encoded = encode_payload(cmd, text_doc(message, "123", gid))
+            root = parse_doc(*decode_payload(encoded))
+            self.assertEqual(read_text(root), ("text", message))
+        seen = parse_doc(1004, text_doc(message, "123", receipt=True).replace("&nbsp;", " ").encode())
+        self.assertEqual(read_text(seen)[0], "receipt")
+        rich = {
+            "app": "shiyeline",
+            "type": "0",
+            "dt": [{"txt": {"v": message, "t": "normal"}}, {"pic": {}}],
+        }
+        root = parse_doc(1004, doc("X_SEND_MSG", fields(MSG=json.dumps(rich))).encode())
+        self.assertEqual(read_text(root), ("unsupported", message))
+        self.assertIsNone(parse_doc(1004, b"<!DOCTYPE x><X_SEND_MSG/>"))
+
+    def test_group_invitation_owner_roster_and_restart(self):
+        own, owner, other, gid = (uuid.uuid4().hex for _ in range(4))
+        calls = []
+
+        def signal(who, cmd, body):
+            calls.append((who, cmd, body))
+            return True
+
+        info = (
+            "<INFO>"
+            + fields(
+                QGROUP_ID=gid,
+                QGROUP_MASTER=owner,
+                QGROUP_NAME="讨论组",
+                QGROUP_USER_VER=2,
+                QGROUP_INFO_VER=1,
+            )
+            + "</INFO>"
+        )
+        roster = '<USER><ID name="Owner">' + owner + '</ID><ID name="Teahouse">' + own + "</ID></USER>"
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "group.json"
+
+            def load():
+                return Groups(own, state, lambda *a, **kw: None, signal)
+
+            g = load()
+            invite = parse_doc(3000, doc("X_QGROUP_INVITE", info).encode())
+            members = parse_doc(3003, doc("X_QGROUP_PUSH_USER", info + roster).encode())
+            g.receive(3003, members, other)
+            self.assertNotIn(gid, g.items)
+            g.receive(3000, invite, owner)
+            self.assertEqual(g.items[gid]["state"], "invited")
+            self.assertFalse(g.permits(gid, owner))
+            self.assertEqual(g.respond(gid, True, "Tea"), "ok")
+            self.assertIn((owner, 3001), [c[:2] for c in calls])
+            self.assertEqual(g.items[gid]["state"], "waiting")
+            g.receive(3003, members, owner)
+            self.assertTrue(g.permits(gid, owner))
+            self.assertFalse(g.permits(gid, other))
+            query = parse_doc(3006, doc("X_QGROUP_REQ_USER", fields(QGROUP_ID=gid)).encode())
+            g.receive(3006, query, other)
+            self.assertIn("<RET>10</RET>", calls[-1][2])
+            self.assertNotIn("<USER>", calls[-1][2])
+            g.receive(3006, query, owner)
+            self.assertIn("<RET>20</RET>", calls[-1][2])
+            g = load()
+            self.assertFalse(g.permits(gid, owner))
+            previous = len(calls)
+            g.receive(
+                3004, parse_doc(3004, doc("X_QGROUP_REQ_INFO", fields(QGROUP_ID=gid)).encode()), owner
+            )
+            self.assertEqual(len(calls), previous)
+            g.synchronize(owner)
+            self.assertEqual(calls[-1][:2], (owner, 3006))
+            g.receive(
+                3007,
+                parse_doc(
+                    3007,
+                    doc("X_QGROUP_REQ_USER_RSP", fields(RET=20, QGROUP_ID=gid) + info + roster).encode(),
+                ),
+                owner,
+            )
+            self.assertTrue(g.permits(gid, owner))
+            g.receive(
+                3008, parse_doc(3008, doc("X_QGROUP_DISMISS", fields(QGROUP_ID=gid)).encode()), other
+            )
+            self.assertTrue(g.permits(gid, owner))
+            g.receive(
+                3008, parse_doc(3008, doc("X_QGROUP_DISMISS", fields(QGROUP_ID=gid)).encode()), owner
+            )
+            self.assertFalse(g.permits(gid, owner))
+            g = Groups(own, None, lambda *a, **kw: None, signal)
+            g.receive(3003, members, owner)
+            self.assertEqual(g.respond(gid, True, "Tea"), "ok")
+            newer = info.replace("QGROUP_USER_VER>2<", "QGROUP_USER_VER>3<")
+            gone = doc(
+                "X_QGROUP_REQ_USER_RSP",
+                fields(RET=12, QGROUP_ID=gid) + newer + "<USER><ID>" + owner + "</ID></USER>",
+            )
+            g.receive(3007, parse_doc(3007, gone.encode()), owner)
+            self.assertEqual(g.items[gid]["state"], "left")
+            g.receive(3003, members, owner)
+            self.assertEqual(g.items[gid]["state"], "left")
+            reinvite = doc(
+                "X_QGROUP_PUSH_USER", newer.replace("QGROUP_USER_VER>3<", "QGROUP_USER_VER>4<") + roster
+            )
+            new_members = parse_doc(3003, reinvite.encode())
+            g.receive(3003, new_members, other)
+            self.assertEqual(g.items[gid]["state"], "left")
+            g.receive(3003, new_members, owner)
+            self.assertEqual(g.items[gid]["state"], "invited")
+            self.assertFalse(g.permits(gid, owner))
+            self.assertEqual(g.respond(gid, True, "Tea"), "ok")
+            self.assertTrue(g.permits(gid, owner))
+            g = Groups(own, None, lambda *a, **kw: None, signal)
+            g.receive(3003, members, owner)
+            self.assertFalse(g.permits(gid, owner))
+            self.assertEqual(g.respond(gid, False, "Tea"), "ok")
+            self.assertEqual(calls[-1][:2], (owner, 3009))
+            self.assertFalse(g.permits(gid, owner))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

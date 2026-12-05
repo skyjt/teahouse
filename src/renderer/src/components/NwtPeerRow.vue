@@ -1,19 +1,19 @@
 <script setup lang="ts">
-import { nwtNoticeText, type NwtNotice, type NwtPeer } from '../../../shared/nwt'
+import { isNwtGroup, nwtKey, nwtNoticeText, type NwtNotice, type NwtContact } from '../../../shared/nwt'
 import AvatarMark from './AvatarMark.vue'
 import { tr } from '../utils/i18n'
 
-defineProps<{ peer: NwtPeer; active?: boolean; summary?: string; notice?: NwtNotice; unread?: number }>()
+defineProps<{ peer: NwtContact; active?: boolean; summary?: string; notice?: NwtNotice; unread?: number }>()
 defineEmits<{ open: [ip: string] }>()
 </script>
 
 <template>
   <button type="button" class="nwt-row" :class="{ active }" :aria-current="active ? 'true' : undefined"
-    @click="$emit('open', peer.ip)">
+    @click="$emit('open', nwtKey(peer))">
     <AvatarMark class="avatar" :name="peer.name" :avatar="-1" :presence="peer.online ? 'online' : 'offline'" />
     <span class="details">
-      <span class="line"><strong>{{ peer.name }}</strong><small class="source">{{ peer.client === 'nwt' ? tr('内网通') : 'IP Messenger' }}</small></span>
-      <span class="sub">{{ notice ? tr(nwtNoticeText[notice]) : summary || peer.ip }}</span>
+      <span class="line"><strong>{{ peer.name }}</strong><small class="source">{{ isNwtGroup(peer) ? tr('内网通群') : peer.client === 'nwt' ? tr('内网通') : peer.client === 'unknown' ? tr('手动地址') : 'IP Messenger' }}</small></span>
+      <span class="sub">{{ notice ? tr(nwtNoticeText[notice]) : summary || (isNwtGroup(peer) ? (peer.state === 'invited' ? tr('群邀请') : tr('{0} 位成员', { 0: peer.members.length })) : peer.ip) }}</span>
     </span>
     <small v-if="unread" class="unread" :aria-label="tr('未读')">{{ unread > 99 ? '99+' : unread }}</small>
   </button>

@@ -9,10 +9,11 @@ module.exports = {
   appId: 'com.pantry.nwt-test',
   extraMetadata: { homepage: 'https://github.com/skyjt/teahouse' },
   productName: 'TeahouseNwtTest',
+  extraResources: [{ from: 'build/nwt-runtime', to: 'nwt', filter: ['*.py', 'enet.so', 'ENet-LICENSE'] }],
   linux: {
     ...base.linux, executableName: executable,
     desktop: { ...base.linux.desktop, Name: '茶话间内网通测试版', StartupWMClass: executable }
   },
-  deb: { ...base.deb, packageName: executable },
+  deb: { ...base.deb, packageName: executable, depends: [...base.deb.depends, 'python3 (>= 3.7)'] },
   afterPack: ({ appOutDir }) => execFileSync('chmod', ['-R', 'a+rX', appOutDir])
 }

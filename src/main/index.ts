@@ -21,6 +21,7 @@ import {
 } from 'electron'
 import { hostname, networkInterfaces } from 'node:os'
 import { NwtSession } from './net/compat/nwt'
+import { NativeSession } from './net/compat/native-session'
 import type { NwtResult } from '../shared/nwt'
 import { atomicWriteJson } from './util/atomic-write'
 import { isIPv4 } from 'node:net'
@@ -332,17 +333,30 @@ if (!gotLock) {
   let avatarPruneTimer: ReturnType<typeof setTimeout> | null = null
   let appState: AppState | null = null
   let nwtUpdate: NodeJS.Timeout | undefined
-  const nwt = new NwtSession({
-    onNudge: shakeMainWindowForNudge,
-    identity: () => ({ nick: appState?.config.nick || 'Teahouse', host: hostname() }),
-    changed: () => {
-      if (nwtUpdate) return
-      nwtUpdate = setTimeout(() => {
-        nwtUpdate = undefined
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IpcEvents.nwtChanged)
-      }, 40)
-    }
+  const nativeAvailable = nwtTestBuild && process.platform === 'linux'
+  function nwtChanged(): void {
+    if (nwtUpdate) return
+    nwtUpdate = setTimeout(() => {
+      nwtUpdate = undefined
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IpcEvents.nwtChanged)
+    }, 40)
+  }
+  const legacyNwt = new NwtSession({
+    onNudge: shakeMainWindowForNudge, changed: nwtChanged,
+    identity: () => ({ nick: appState?.config.nick || 'Teahouse', host: hostname() })
   })
+  const nativeNwt = new NativeSession({
+    root: app.isPackaged ? join(process.resourcesPath, 'nwt') : join(app.getAppPath(), 'build/nwt-runtime'),
+    groupFile: join(app.getPath('userData'), 'nwt-groups.json'),
+    identity: () => ({ nick: appState?.config.nick || 'Teahouse', uid: (appState?.nodeId || '').replace(/-/g, '') }),
+    onNudge: shakeMainWindowForNudge, changed: nwtChanged
+  })
+  let nwt: NativeSession | NwtSession = legacyNwt
+  let nwtChanging = Promise.resolve<NwtResult>('ok')
+  function changeNwt(run: () => Promise<NwtResult>): Promise<NwtResult> {
+    nwtChanging = nwtChanging.then(run, run)
+    return nwtChanging
+  }
   let rangeSync: RangeSync | null = null
   const remoteView = new RemoteViewWindows(() => mainWindow, () => {
     if (!appState || !remoteView.service) return
@@ -1817,13 +1831,15 @@ if (!gotLock) {
 
   ipcMain.handle(IpcChannels.nwtOfferFile, async (event, ip: unknown, kind: unknown): Promise<NwtResult> => {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
-    if (nwt.isNativeOnly(ip)) return 'native-only'
+    const session = nwt
+    if (session instanceof NativeSession && !session.canOffer(ip)) return 'file-unavailable'
+    if (session instanceof NwtSession && session.isNativeOnly(ip)) return 'native-only'
     if (kind !== undefined && kind !== 'image') return 'file-unavailable'
     const selected = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'],
       ...(kind === 'image' ? { filters: [{ name: tr('图片'), extensions: IMAGE_PICKER_EXTENSIONS }] } : {}) })
     if (selected.canceled || !selected.filePaths.length) return 'ok'
     const [path] = kind === 'image' ? filterImagePickerPaths(selected.filePaths) : selected.filePaths
-    return path ? nwt.offerFile(ip, path) : 'file-unavailable'
+    return path && session === nwt ? session.offerFile(ip, path) : 'file-unavailable'
   })
   ipcMain.handle(IpcChannels.nwtCancelFile, (event, id: unknown) => {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
@@ -1841,15 +1857,41 @@ if (!gotLock) {
       return selected.canceled ? null : selected.filePath || null
     })
   })
-  ipcMain.handle(IpcChannels.nwtView, () => nwt.snapshot())
-  ipcMain.handle(IpcChannels.nwtEnable, async (_event, enabled: unknown): Promise<NwtResult> => {
-    if (!appState || typeof enabled !== 'boolean' || isQuitting) return 'disabled'
+  ipcMain.handle(IpcChannels.nwtView, () => ({ ...nwt.snapshot(), mode: nwt === nativeNwt ? 'native' : 'ipmsg', nativeAvailable }))
+  ipcMain.handle(IpcChannels.nwtMode, (event, mode: unknown) => changeNwt(async () => {
+    if (!appState || !mainWindow || event.sender !== mainWindow.webContents || isQuitting || !nativeAvailable ||
+        (mode !== 'native' && mode !== 'ipmsg')) return 'disabled'
+    const next = mode === 'native' ? nativeNwt : legacyNwt
+    if (nwt !== next) {
+      await nwt.setEnabled(false)
+      if (isQuitting) return 'disabled'
+      nwt = next
+      nwt.replaceTargets(appState.config.nwtTargets ?? [])
+    }
+    appState.config.nwtMode = mode
+    atomicWriteJson(appState.configPath, appState.config)
+    const enable = appState.config.nwtEnabled ?? nwtTestBuild
+    await nwt.setEnabled(enable)
+    nwtChanged()
+    return nwt.snapshot().running === enable ? 'ok' : 'network'
+  }))
+  ipcMain.handle(IpcChannels.nwtGroupAnswer, (event, gid: unknown, accept: unknown) =>
+    mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt && typeof gid === 'string' && typeof accept === 'boolean'
+      ? nativeNwt.answer(gid, accept) : 'disabled')
+  ipcMain.handle(IpcChannels.nwtRead, (event, target: unknown, lastId: unknown) => {
+    if (mainWindow?.isFocused() && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt)
+      nativeNwt.markRead(target, lastId)
+  })
+  ipcMain.handle(IpcChannels.nwtNudge, (event, target: unknown) =>
+    mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt ? nativeNwt.nudge(target) : 'disabled')
+  ipcMain.handle(IpcChannels.nwtEnable, (event, enabled: unknown) => changeNwt(async () => {
+    if (!appState || !mainWindow || event.sender !== mainWindow.webContents || typeof enabled !== 'boolean' || isQuitting) return 'disabled'
     await nwt.setEnabled(enabled)
     if (nwt.snapshot().running !== enabled) return 'network'
     appState.config.nwtEnabled = enabled
     atomicWriteJson(appState.configPath, appState.config)
     return 'ok'
-  })
+  }))
   ipcMain.handle(IpcChannels.nwtTarget, (_event, ip: unknown, added: unknown): NwtResult => {
     if (!appState || typeof added !== 'boolean' || isQuitting) return 'disabled'
     const result = nwt.changeTarget(ip, added)
@@ -3340,6 +3382,7 @@ if (!gotLock) {
       CAPS.avatarImages,
       CAPS.fileCabinet
     ], app.getPreferredSystemLanguages()[0] || app.getLocale())
+    nwt = nativeAvailable && appState.config.nwtMode !== 'ipmsg' ? nativeNwt : legacyNwt
     nwt.replaceTargets(Array.isArray(appState.config.nwtTargets) ? appState.config.nwtTargets : [])
     if (!process.env.PANTRY_SMOKE && (appState.config.nwtEnabled ?? nwtTestBuild)) void nwt.setEnabled(true)
     diagnostics.checkpoint('profile', 'ready')

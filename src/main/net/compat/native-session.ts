@@ -1,0 +1,272 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { randomInt } from 'node:crypto'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import type { NwtGroup, NwtMessage, NwtPeer, NwtResult, NwtView } from '../../../shared/nwt'
+import { consumeNudgeLimit } from '../../services/nudge-limit'
+import { activeLanInterfaces, type LanInterface } from './lan'
+import { validNwtTarget } from './nwt'
+
+interface Options {
+  root: string
+  groupFile: string
+  identity: () => { nick: string; uid: string }
+  changed: () => void
+  onNudge: () => void
+  interfaces?: () => LanInterface[]
+}
+type FileState = NonNullable<NwtMessage['file']>['state']
+const fileStates = new Set<FileState>(['offered', 'saving', 'saved', 'failed', 'waiting', 'served', 'expired', 'declined', 'cancelled'])
+const id = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9]{32}$/.test(s)
+const identityKey = (uid: string): string => 'nwt:' + uid
+
+/** Supervises the bundled ENet endpoint. Only selected paths cross this private pipe. */
+export class NativeSession {
+  private child?: ChildProcessWithoutNullStreams
+  private groupStorageError = false
+  private running = false
+  private error: NwtView['error'] = ''
+  private lifecycle = Promise.resolve()
+  private refreshTimer?: NodeJS.Timeout
+  private sequence = 0
+  private counter = BigInt(Date.now()) * 1048576n + BigInt(randomInt(1048576))
+  private requests = new Map<number, (result: NwtResult) => void>()
+  private peers = new Map<string, NwtPeer>()
+  private groups = new Map<string, NwtGroup>()
+  private targets = new Set<string>()
+  private messages: NwtMessage[] = []
+  private acks = new Map<string, NodeJS.Timeout>()
+  private incomingNudges = new Map<string, number[]>()
+  private outgoingNudges = new Map<string, number[]>()
+
+  constructor(private readonly opts: Options) {}
+
+  snapshot(): NwtView {
+    const own = this.opts.identity().uid
+    const groups = [...this.groups.values()].map(g => ({ ...g, online: this.running && (g.state === 'joined'
+      ? g.members.every(m => m.id === own || this.peers.get(m.id)?.online) : !!this.peers.get(g.owner)?.online) }))
+    return { mode: 'native', groupStorageError: this.groupStorageError, running: this.running, error: this.error, targets: [...this.targets],
+      peers: [...this.peers.values()], groups, messages: this.messages }
+  }
+
+  private config() {
+    return { ...this.opts.identity(), targets: [...this.targets], interfaces: (this.opts.interfaces ?? activeLanInterfaces)() }
+  }
+
+  setEnabled(enable: boolean): Promise<void> {
+    this.lifecycle = this.lifecycle.then(() => enable ? this.start() : this.stop())
+    return this.lifecycle
+  }
+
+  private start(): Promise<void> {
+    if (this.child) return Promise.resolve()
+    this.error = ''
+    const child = spawn('python3', ['-I', '-B', '-u', join(this.opts.root, 'endpoint.py')], { stdio: 'pipe' })
+    this.child = child
+    child.stderr.resume()
+    child.stdin.on('error', () => {})
+    return new Promise(resolve => {
+      const startup = setTimeout(() => child.kill(), 6500)
+      const settled = () => { clearTimeout(startup); resolve() }
+      createInterface({ input: child.stdout }).on('line', line => {
+        if (this.child !== child || line.length > 262144) return
+        try {
+          const e = JSON.parse(line)
+          if (e.event === 'ready') {
+            this.running = true
+            this.refreshTimer = setInterval(() => this.refresh(), 45000)
+            this.refreshTimer.unref()
+            settled()
+          } else if (e.event === 'error') {
+            this.error = e.reason === 'port-busy' ? 'port-busy' : 'network'
+          } else this.event(e)
+          this.opts.changed()
+        } catch { /* Ignore an incomplete helper event. */ }
+      })
+      const closed = () => {
+        if (child !== this.child) return
+        this.child = undefined
+        this.running = false
+        this.error ||= 'network'
+        clearInterval(this.refreshTimer)
+        for (const p of this.peers.values()) p.online = false
+        for (const m of this.messages) {
+          if (m.state === 'pending') m.state = 'unconfirmed'
+          if (m.file && ['offered', 'waiting', 'saving', 'failed'].includes(m.file.state)) m.file.state = 'expired'
+        }
+        for (const t of this.acks.values()) clearTimeout(t)
+        this.acks.clear()
+        for (const finish of this.requests.values()) finish('disabled')
+        settled()
+        this.opts.changed()
+      }
+      child.once('error', closed)
+      child.once('close', closed)
+      child.stdin.write(JSON.stringify({ ...this.config(), stateFile: this.opts.groupFile }) + '\n')
+    })
+  }
+
+  private async stop(): Promise<void> {
+    const child = this.child
+    if (child) await new Promise<void>(resolve => {
+      const timer = setTimeout(() => child.kill('SIGKILL'), 1500)
+      child.once('close', () => { clearTimeout(timer); resolve() })
+      child.stdin.end('{"op":"stop"}\n')
+    })
+    this.error = ''
+    this.opts.changed()
+  }
+
+  private write(op: string, data: object): boolean {
+    if (!this.running || !this.child?.stdin.writable || this.child.stdin.writableLength > 262144) return false
+    this.child.stdin.write(JSON.stringify({ op, ...data }) + '\n')
+    return true
+  }
+
+  private request(op: string, data: object): Promise<NwtResult> {
+    if (!this.running || this.requests.size >= 128) return Promise.resolve('disabled')
+    return new Promise(resolve => {
+      const req = ++this.sequence
+      const timer = setTimeout(() => finish('network'), 6000)
+      const finish = (result: NwtResult) => { clearTimeout(timer); this.requests.delete(req); resolve(result) }
+      this.requests.set(req, finish)
+      if (!this.write(op, { ...data, req })) finish('network')
+    })
+  }
+
+  private add(m: NwtMessage): void {
+    this.messages.push(m)
+    if (this.messages.length > 256) {
+      const old = this.messages.findIndex(x => !this.acks.has(x.id) && !['waiting', 'saving', 'offered'].includes(x.file?.state ?? ''))
+      if (old >= 0) this.messages.splice(old, 1)
+    }
+  }
+
+  private event(e: Record<string, unknown>): void {
+    if (e.event === 'reply' && typeof e.req === 'number' && typeof e.result === 'string') {
+      this.requests.get(e.req)?.(e.result as NwtResult)
+      return
+    }
+    if (e.event === 'groupStorageError') { this.groupStorageError = true; return }
+    if (e.event === 'group' && id(e.id) && id(e.owner) && typeof e.name === 'string' && Array.isArray(e.members)
+        && ['invited','waiting','joined','left'].includes(String(e.state))) {
+      this.groups.set(e.id, { kind: 'group', id: e.id, owner: e.owner, name: e.name, online: false, seen: Date.now(),
+        state: e.state as NwtGroup['state'], members: e.members.filter(m => m && id(m.id) && typeof m.name === 'string') })
+      return
+    }
+    if (e.event === 'fileState' && fileStates.has(e.state as FileState)) {
+      const m = this.messages.find(x => x.id === e.key)
+      if (m?.file) m.file.state = e.state as FileState
+      return
+    }
+    if (!id(e.uid)) return
+    const at = Date.now(), uid = e.uid, conversation = identityKey(uid)
+    let p = this.peers.get(uid)
+    if ((e.event === 'discovered' || e.event === 'peer') && validNwtTarget(e.ip)) {
+      if (!p) {
+        if (this.peers.size >= 512) {
+          const inactive = [...this.peers].find(([,x]) => !x.online && !this.messages.some(m => m.conversation === identityKey(x.uid!)))
+          if (!inactive) return
+          this.peers.delete(inactive[0])
+        }
+        p = { uid, ip: e.ip, name: e.ip, client: 'nwt', group: '', online: false, seen: at }
+        this.peers.set(uid, p)
+      }
+      if (e.event === 'peer' && typeof e.name === 'string') Object.assign(p, { ip: e.ip, name: e.name, online: true, supportsFile: e.file === true, supportsNudge: e.nudge === true })
+      p.seen = at
+      return
+    }
+    if (!p) return
+    if (e.event === 'offline') { p.online = false; return }
+    if (e.event === 'ack' && typeof e.num === 'string') {
+      const key = conversation + '/' + e.num, m = this.messages.find(x => x.id === key)
+      if (m && (m.state === 'pending' || m.state === 'unconfirmed')) m.state = 'acknowledged'
+      clearTimeout(this.acks.get(key)); this.acks.delete(key)
+    } else if (e.event === 'message' && typeof e.num === 'string' && typeof e.text === 'string') {
+      this.add({ id: 'in/' + (e.gid || '') + '/' + uid + '/' + e.num + '/' + e.stamp, wireNumber: e.num, ip: p.ip, at, sender: p.name, state: 'received', text: e.text,
+        conversation: id(e.gid) ? 'group:' + e.gid : conversation, ...(e.notice === 'native-media' ? { notice: e.notice } : {}) })
+    } else if (e.event === 'nudge' && consumeNudgeLimit(this.incomingNudges, uid, at).ok) {
+      this.add({ id: 'shake/' + (++this.counter), ip: p.ip, conversation, at, text: '', notice: 'nudge', state: 'received' })
+      this.opts.onNudge()
+    } else if (e.event === 'file' && typeof e.key === 'string' && typeof e.name === 'string' && typeof e.size === 'number'
+        && !this.messages.some(x => x.id === e.key) && (e.state === 'offered' || e.state === 'waiting')) {
+      this.add({ id: e.key, ip: p.ip, at, conversation, text: '', state: e.direction === 'in' ? 'received' : 'sent',
+        file: { name: e.name, size: e.size, state: e.state } })
+    }
+  }
+
+  refresh(): void { this.write('configure', this.config()) }
+  probe(ip: string): void { if (validNwtTarget(ip)) this.write('probe', { ip }) }
+  replaceTargets(items: string[]): void {
+    this.targets = new Set(items.filter(validNwtTarget).slice(0,32))
+    this.refresh()
+    this.opts.changed()
+  }
+  changeTarget(ip: unknown, add: boolean): NwtResult {
+    if (!validNwtTarget(ip) || ip.startsWith('127.') || this.config().interfaces.some(n => n.address === ip)) return 'invalid-target'
+    if (add && !this.targets.has(ip) && this.targets.size >= 32) return 'too-many'
+    if (add) this.targets.add(ip)
+    else this.targets.delete(ip)
+    this.refresh(); this.opts.changed()
+    return 'ok'
+  }
+  private contact(target: unknown): NwtPeer | undefined {
+    if (typeof target !== 'string') return
+    return target.startsWith('nwt:') ? this.peers.get(target.slice(4)) : [...this.peers.values()].find(p => p.ip === target)
+  }
+
+  canOffer(target: unknown): boolean { const p = this.contact(target); return !!(this.running && p?.online && p.supportsFile) }
+  offerFile(target: unknown, path: string): Promise<NwtResult> {
+    return this.canOffer(target) ? this.request('offer', { target, path }) : Promise.resolve('file-unavailable')
+  }
+  async saveFile(key: unknown, choose: (name: string) => Promise<string | null>): Promise<NwtResult> {
+    const file = this.messages.find(m => m.id === key && m.state === 'received')?.file
+    if (!this.running || !file || !['offered','failed'].includes(file.state)) return 'file-unavailable'
+    const path = await choose(file.name)
+    return path ? this.request('save', { key, path }) : 'ok'
+  }
+  declineFile(key: unknown): Promise<NwtResult> { return this.request('decline', { key }) }
+  cancelFile(key: unknown): Promise<NwtResult> { return this.request('cancel', { key }) }
+  answer(gid: unknown, accept: boolean): Promise<NwtResult> { return this.request('groupAnswer', { gid, accept }) }
+  async nudge(target: unknown): Promise<NwtResult> {
+    const p = this.contact(target)
+    if (!p?.online || !p.uid || !p.supportsNudge) return 'disabled'
+    if (!consumeNudgeLimit(this.outgoingNudges, p.uid, Date.now()).ok) return 'rate-limited'
+    const result = await this.request('nudge', { target })
+    if (result === 'ok') {
+      this.add({ id: 'out/shake/' + (++this.counter), conversation: identityKey(p.uid), ip: p.ip,
+        at: Date.now(), state: 'sent', text: '', notice: 'outgoing-nudge' })
+      this.opts.changed()
+    }
+    return result
+  }
+
+  markRead(target: unknown, lastId: unknown): void {
+    if (typeof target !== 'string' || !target.startsWith('nwt:')) return
+    const last = this.messages.findIndex(m => m.id === lastId && m.conversation === target)
+    if (last < 0) return
+    const uid = target.slice(4)
+    const nums = this.messages.slice(0,last + 1).flatMap(m => m.conversation === target && m.wireNumber ? [m.wireNumber] : [])
+    if (nums.length) this.write('read', { uid, nums })
+  }
+
+  async send(target: unknown, text: unknown): Promise<NwtResult> {
+    if (typeof target !== 'string' || !this.running) return 'disabled'
+    if (typeof text !== 'string' || !text.trim() || text.includes('\0') || [...text].length > 4096) return 'invalid-text'
+    const group = target.startsWith('group:') ? this.groups.get(target.slice(6)) : undefined
+    const peer = this.contact(target)
+    if (!(group?.state === 'joined' || peer?.online)) return 'disabled'
+    const conversation = group ? target : identityKey(peer!.uid!), num = String(++this.counter), key = conversation + '/' + num
+    const m: NwtMessage = { id: key, at: Date.now(), ip: peer?.ip ?? '', conversation, text, state: 'pending' }
+    this.add(m)
+    const result = await this.request('text', { target, text, num })
+    if (result === 'partial-group') m.state = 'partial'
+    else if (result !== 'ok') this.messages = this.messages.filter(x => x !== m)
+    else if (group) m.state = 'sent'
+    else if (m.state === 'pending') this.acks.set(key, setTimeout(() => {
+      m.state = 'unconfirmed'; this.acks.delete(key); this.opts.changed()
+    }, 8000))
+    this.opts.changed()
+    return result
+  }
+}

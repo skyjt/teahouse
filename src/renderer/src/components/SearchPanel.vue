@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nwtKey } from '../../../shared/nwt'
 import { tr } from '../utils/i18n'
 import { messageText } from '../utils/message-text'
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
@@ -102,7 +103,7 @@ async function openHit(convId: string, seq: number, msgId: string): Promise<void
     <div v-else class="results">
       <template v-if="nwtResults.length">
         <div class="sec">{{ tr('兼容联系人') }}</div>
-        <NwtPeerRow v-for="peer in nwtResults" :key="peer.ip" :peer="peer" @open="ip => emit('compat', ip)" />
+        <NwtPeerRow v-for="peer in nwtResults" :key="nwtKey(peer)" :peer="peer" @open="ip => emit('compat', ip)" />
       </template>
       <template v-if="result.peers.length > 0">
         <div class="sec">{{ tr('联系人') }}</div>

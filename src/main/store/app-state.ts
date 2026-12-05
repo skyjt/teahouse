@@ -1,3 +1,4 @@
+import type { NwtMode } from '../../shared/nwt'
 import { initialLanguage, isLanguage } from '../../i18n'
 import type { Language } from '../../shared/i18n'
 import { previewCidrImport, type ScanRangeImportOutcome } from '../../shared/cidr'
@@ -27,6 +28,7 @@ interface IdentityFile {
 
 export interface ConfigFile {
   nwtEnabled?: boolean
+  nwtMode?: NwtMode
   nwtTargets?: string[]
   nick: string
   company: string

@@ -2,6 +2,23 @@
 
 > [简体中文](../nwt-compat-design.md) · **English**
 
+## Native interoperability in 0.67.0-nwt.4
+
+The Linux x64 test package defaults to native Neiwangtong. Classic 3.4.3055 shows Teahouse as a regular native contact with its own persistent ID and display name. The official group picker can select that contact. Each machine runs its own client. The compatibility settings also offer the older IP Messenger / FeiQ transport.
+
+| Operation | Behavior |
+| --- | --- |
+| Discovery and identity | UDP 9011 discovers local contacts. A reliable UDP 9012 session exchanges profiles and confirms the contact ID. Contact lists, search, recent conversations and chat show a Neiwangtong or group badge. |
+| Private chat and nudges | Both clients can send Chinese, English, line breaks, Unicode and window nudges. Delivery acknowledgments and requested read receipts are separate. Opening and viewing a conversation triggers its read receipt. |
+| Emoticons | Four classic faces map to 😀 😍 👍 🍎 in both directions. Teahouse renders local assets and the official client renders its own artwork. Other Unicode characters use the recipient's fonts. |
+| Files and images | Users can offer a regular file or image attachment in private chat, choose a destination, decline an offer or cancel an outgoing one. Teahouse uses only the basename of a Windows path. Inline images and custom stickers can be resent as files. |
+| Official groups | A group owner can create the group or invite the contact. After local acceptance, members can exchange text and the four supported faces. Group membership persists and is checked with the owner after reconnect. Sending checks the availability of the group members. |
+| Other operations | Group attachments, group nudges and creating an official group from Teahouse remain open. The group composer displays text and emoticons. Unsupported rich messages preserve recognized text and generate a private fallback notice. Folder offers receive a native refusal. |
+
+Two isolated Wine 11.23 VMs ran official 3.4.3055 clients alongside a Debian x64 Teahouse node. Tests covered the official group picker and member list, text in both directions in private and group chat, nudges, stock emoticons and the official read-receipt display. A 91,111-byte file with a Chinese filename from the official client and a PNG from Teahouse matched their source SHA-256 digests at the recipient. With IP Messenger / FeiQ disabled, official client B acknowledged a private message and created a three-person group with client A and Teahouse. After a full application restart, Teahouse recovered the three-member roster from the owner, sent to the same group and received group replies from both A and B. A separate test blocked TCP/UDP 2425 on the Teahouse node. Physical UOS and other official client versions still need field testing.
+
+Run `npm run test:nwt:native` for the two-client ENet transport, transfer, refusal, cancellation, membership and reconnect checks. Run `npm run dist:nwt:uos` to build the test package. The build pins and verifies ENet and the protocol codec. The installed client uses the system Python 3 and the packaged library. Recent chat content lives in memory. Group membership is saved in the test client's own profile. [Protocol research revision](https://github.com/skyjt/nwt-reverse/tree/a9fb033aeb49a262ab1d33eb895ece7fe581d466)
+
 ## Test branch results, December 4, 2026
 
 Version `0.67.0-nwt.3` on `codex/nwt-compat-lab` interoperates directly with the classic Neiwangtong 3.4.3055 client. Two isolated Wine 11.23 VMs ran official clients and a third Debian amd64 node ran Teahouse on the same virtual switch. Physical UOS systems and other Neiwangtong versions still need validation.

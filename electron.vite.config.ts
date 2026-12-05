@@ -17,6 +17,12 @@ export default defineConfig({
     build: {
       target: 'chrome108',
       manifest: true,
+      // Keep the native contact keys shared by the main window and lazy chat panes
+      // outside the App.vue facade so all five window entry points stay independent.
+      rollupOptions: { output: { onlyExplicitManualChunks: true, manualChunks(id) {
+        if (id.endsWith('/src/shared/nwt.ts')) return 'nwt-views'
+        if (id.includes('/components/CompatEmoji.vue') || id.endsWith('/src/shared/compat-emoji.ts')) return 'emoji-view'
+      } } },
       minify: 'esbuild',
       assetsInlineLimit(file) {
         // 单色品牌图标独立输出，避免 SVG 缩小后内联导致主窗静态 JS 超预算。

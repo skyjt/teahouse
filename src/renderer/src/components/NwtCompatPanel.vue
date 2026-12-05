@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { NButton, NInput, NSwitch } from 'naive-ui'
-import type { NwtResult, NwtView } from '../../../shared/nwt'
+import { NButton, NInput, NSelect, NSwitch } from 'naive-ui'
+import type { NwtMode, NwtResult, NwtView } from '../../../shared/nwt'
 import { nwtErrors } from '../utils/nwt-feedback'
 import { tr } from '../utils/i18n'
 
@@ -34,9 +34,16 @@ async function add(): Promise<void> {
       <NSwitch :value="view.running" :disabled="busy" :aria-label="tr('开启内网通兼容模式')"
         @update:value="v => update(() => api.setNwtEnabled(v))" />
     </header>
+    <label v-if="view.nativeAvailable">{{ tr('互通协议') }}
+      <NSelect :value="view.mode" :disabled="busy" :aria-label="tr('互通协议')"
+        :options="[{ label: tr('内网通原生协议'), value: 'native' }, { label: tr('飞鸽/飞秋互通'), value: 'ipmsg' }]"
+        @update:value="(v: NwtMode) => update(() => api.setNwtMode(v))" />
+    </label>
     <p>{{ view.running ? tr('在本机网段自动发现，当前在线 {0} 人。', { 0: online }) : tr('兼容模式已关闭') }}</p>
-    <p v-if="view.error === 'port-busy'" role="alert">{{ tr('UDP 2425 已被占用。请在两台电脑上分别运行茶话间和内网通，再开启兼容模式。') }}</p>
+    <p v-if="view.error && view.mode === 'native'" role="alert">{{ tr(view.error === 'port-busy' ? '内网通原生端口已被占用（UDP 9011/9012）。' : '内网通原生会话启动失败。') }}</p>
+    <p v-else-if="view.error === 'port-busy'" role="alert">{{ tr('UDP 2425 已被占用。请在两台电脑上分别运行茶话间和内网通，再开启兼容模式。') }}</p>
     <p v-else-if="view.error" role="alert">{{ tr('无法监听 UDP 2425。') }}</p>
+    <p v-if="view.groupStorageError" role="alert">{{ tr('群成员记录未能写入磁盘，重启后可能需要再次接受邀请。') }}</p>
     <p v-if="view.nativeDiscoveryError" role="status">{{ tr('UDP 9011 原生发现暂不可用，飞鸽/飞秋互通仍在运行。') }}</p>
     <NButton :disabled="busy || !view.running" @click="update(() => api.refreshNwt())">{{ tr('刷新') }}</NButton>
     <h3>{{ tr('手动地址') }}</h3>

@@ -1,32 +1,36 @@
 import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
-import type { NwtMessage, NwtPeer, NwtView } from '../../../shared/nwt'
+import { nwtKey, nwtMessageKey, isNwtGroup, type NwtContact, type NwtMessage, type NwtView } from '../../../shared/nwt'
 
 /** One subscription supplies contact discovery, recent chats, search and the open conversation. */
 export const useNwtStore = defineStore('nwt', () => {
   const view = shallowRef<NwtView>({ targets: [], running: false, error: '', peers: [], messages: [] })
-  const activeIp = ref('')
+  const activeKey = ref('')
   const opened = ref<Record<string, number>>({})
   const lastRead = ref<Record<string, string>>({})
   const contacts = computed(() => {
-    const map = new Map(view.value.peers.map(p => [p.ip, p]))
+    const contacts: NwtContact[] = [...view.value.peers, ...(view.value.groups ?? []).filter(g => g.state !== 'left')]
+    const known = new Set(view.value.peers.map(p => p.ip))
     for (const ip of view.value.targets) {
-      if (!map.has(ip)) map.set(ip, { ip, name: ip, client: 'ipmsg', group: '', online: false, seen: 0 })
+      if (!known.has(ip)) contacts.push({ ip, name: ip, client: view.value.mode === 'native' ? 'unknown' : 'ipmsg', group: '', online: false, seen: 0 })
     }
-    return [...map.values()].sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name))
+    return contacts.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name))
   })
-  const byIp = computed(() => new Map(contacts.value.map(p => [p.ip, p])))
+  const byKey = computed(() => new Map(contacts.value.map(p => [nwtKey(p), p])))
   const recent = computed(() => {
     const last = new Map<string, NwtMessage>()
     const unread = new Map<string, number>()
     for (const m of view.value.messages) {
-      last.set(m.ip, m)
-      if (m.state === 'received') unread.set(m.ip, m.id === lastRead.value[m.ip] ? 0 : (unread.get(m.ip) ?? 0) + 1)
+      const key = nwtMessageKey(m)
+      last.set(key, m)
+      if (m.state === 'received') unread.set(key, m.id === lastRead.value[key] ? 0 : (unread.get(key) ?? 0) + 1)
     }
-    return contacts.value.filter(p => opened.value[p.ip] || last.has(p.ip)).map(peer => ({
-      type: 'compat' as const, id: 'compat:' + peer.ip, peer, pinned: false,
-      lastTs: last.get(peer.ip)?.at ?? opened.value[peer.ip], last: last.get(peer.ip), unread: unread.get(peer.ip) ?? 0
-    }))
+    return contacts.value.flatMap(peer => {
+      const key = nwtKey(peer)
+      if (!opened.value[key] && !last.has(key) && !isNwtGroup(peer)) return []
+      return [{ type: 'compat' as const, id: 'compat:' + key, peer, pinned: false,
+        lastTs: last.get(key)?.at ?? opened.value[key] ?? peer.seen, last: last.get(key), unread: unread.get(key) ?? 0 }]
+    })
   })
   const totalUnread = computed(() => recent.value.reduce((n, conversation) => n + conversation.unread, 0))
   let generation = 0
@@ -36,7 +40,7 @@ export const useNwtStore = defineStore('nwt', () => {
     const next = await window.pantry.getNwt()
     if (run !== generation) return
     view.value = next
-    if (activeIp.value && !byIp.value.has(activeIp.value)) activeIp.value = ''
+    if (activeKey.value && !byKey.value.has(activeKey.value)) activeKey.value = ''
   }
   function start(): void {
     if (unsubscribe) return
@@ -45,20 +49,28 @@ export const useNwtStore = defineStore('nwt', () => {
   }
   function stop(): void { generation++; unsubscribe?.(); unsubscribe = undefined }
   function open(ip: string): void {
-    if (!byIp.value.has(ip)) return
+    if (!byKey.value.has(ip)) return
     opened.value[ip] ??= Date.now()
-    activeIp.value = ip
+    activeKey.value = ip
   }
   function markRead(ip: string): void {
     const messages = view.value.messages
     for (let index = messages.length - 1; index >= 0; index--) {
       const m = messages[index]
-      if (m.ip === ip && m.state === 'received') { lastRead.value[ip] = m.id; break }
+      if (nwtMessageKey(m) === ip && m.state === 'received') {
+        if (lastRead.value[ip] !== m.id && view.value.mode === 'native') void window.pantry.readNwt(ip, m.id)
+        lastRead.value[ip] = m.id
+        break
+      }
     }
   }
-  function match(query: string): NwtPeer[] {
+  function match(query: string): NwtContact[] {
     const q = query.trim().toLowerCase()
-    return contacts.value.filter(p => [p.name, p.ip, p.group, p.client === 'nwt' ? '内网通 neiwangtong nwt' : 'IP Messenger'].some(v => v.toLowerCase().includes(q)))
+    return contacts.value.filter(p => {
+      const terms = isNwtGroup(p) ? [p.name, '内网通群 neiwangtong nwt group', ...p.members.map(m => m.name)]
+        : [p.name, p.ip, p.group, p.client === 'nwt' ? '内网通 neiwangtong nwt' : p.client === 'unknown' ? '' : 'IP Messenger']
+      return terms.some(v => v.toLowerCase().includes(q))
+    })
   }
-  return { view, activeIp, contacts, byIp, recent, totalUnread, markRead, match, start, stop, open, reload }
+  return { view, activeKey, contacts, byKey, recent, totalUnread, markRead, match, start, stop, open, reload }
 })
