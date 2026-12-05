@@ -19,7 +19,7 @@ from collections import OrderedDict
 from unittest.mock import Mock, patch
 from pathlib import Path
 
-RUNTIME = Path(__file__).resolve().parents[1] / "build/nwt-runtime"
+RUNTIME = Path(os.environ.get("NWT_TEST_RUNTIME", Path(__file__).resolve().parents[1] / "build/nwt-runtime"))
 sys.path.insert(0, str(RUNTIME))
 from endpoint import Endpoint
 from groups import Groups

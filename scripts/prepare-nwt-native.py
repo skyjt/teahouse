@@ -146,6 +146,7 @@ def compile_enet(src, out, arch):
             str(src / "win32.c"),
             "/link",
             "/DEF:" + str(exports),
+            "/IMPLIB:" + str(src / "transport.lib"),
             "/OUT:" + str(out / "enet.dll"),
             "ws2_32.lib",
             "winmm.lib",
@@ -230,6 +231,13 @@ def main():
             ],
             check=True,
         )
+        if os.environ.get("NWT_PACKAGE_TESTS") == "1":
+            subprocess.run(
+                [str(python), "-I", "-B", str(ROOT / "scripts/test-nwt-native.py")],
+                env={**os.environ, "NWT_TEST_RUNTIME": str(out)},
+                timeout=180,
+                check=True,
+            )
 
 
 if __name__ == "__main__":

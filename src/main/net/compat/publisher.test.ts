@@ -32,9 +32,16 @@ async function pull(port: number, ip: string, number: string, offset = 0): Promi
   socket.write(request.subarray(0, 5))
   socket.write(request.subarray(5))
   const chunks: Buffer[] = []
-  try { for await (const chunk of socket) chunks.push(chunk) }
-  catch (err) { if (!['ECONNRESET', 'EPIPE'].includes((err as NodeJS.ErrnoException).code || '')) throw err }
+  for await (const chunk of socket) chunks.push(chunk)
   return Buffer.concat(chunks)
+}
+
+async function expectRefused(port: number, ip: string, number: string) {
+  try {
+    expect(await pull(port, ip, number)).toHaveLength(0)
+  } catch (err) {
+    if (!['ECONNRESET', 'ECONNABORTED', 'EPIPE'].includes((err as NodeJS.ErrnoException).code || '')) throw err
+  }
 }
 
 it('serves the exact binary to the intended peer once, only for the advertised packet', async () => {
@@ -45,11 +52,11 @@ it('serves the exact binary to the intended peer once, only for the advertised p
   await expect.poll(() => packets.some(p => !!(p.command & IPMSG.file))).toBe(true)
   const packet = packets.find(p => p.command & IPMSG.file)!
   expect(packet.group).toMatch(/^0:中英文\.png:6:/)
-  expect(await pull(port, '127.0.0.3', packet.number)).toHaveLength(0)
-  expect(await pull(port, '127.0.0.2', '99')).toHaveLength(0)
+  await expectRefused(port, '127.0.0.3', packet.number)
+  await expectRefused(port, '127.0.0.2', '99')
   expect(await pull(port, '127.0.0.2', packet.number)).toEqual(await readFile(file))
   await expect.poll(() => session.snapshot().messages[0].file?.state).toBe('served')
-  expect(await pull(port, '127.0.0.2', packet.number)).toHaveLength(0)
+  await expectRefused(port, '127.0.0.2', packet.number)
 })
 
 it('revokes a removed target’s offer and supports an empty attachment', async () => {
@@ -65,7 +72,7 @@ it('revokes a removed target’s offer and supports an empty attachment', async 
   await expect.poll(() => packets.filter(p => p.command & IPMSG.file).length).toBe(2)
   const second = packets.filter(p => p.command & IPMSG.file)[1]
   session.changeTarget('127.0.0.2', false)
-  expect(await pull(port, '127.0.0.2', second.number)).toHaveLength(0)
+  await expectRefused(port, '127.0.0.2', second.number)
 })
 
 
@@ -82,6 +89,6 @@ it('revokes only the original outgoing file on either official rejection format 
       : `1:93:peer:host:97:${number}\0`
     peer.send(Buffer.from(frame), port, '127.0.0.1')
     await expect.poll(() => session.snapshot().messages[index].file?.state).toBe('declined')
-    expect(await pull(port, '127.0.0.2', number)).toHaveLength(0)
+    await expectRefused(port, '127.0.0.2', number)
   }
 })

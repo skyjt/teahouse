@@ -125,6 +125,9 @@ class Endpoint:
                 data, (ip, port) = self.discovery.recvfrom(1024)
             except BlockingIOError:
                 return
+            except ConnectionResetError:
+                # Winsock reports a probe to an offline UDP peer on the next receive.
+                continue
             if not self.allowed(ip):
                 continue
             card = read_probe(data)

@@ -14,6 +14,7 @@ permissions:
 
 env:
   CI: "true"
+  NWT_PACKAGE_TESTS: "1"
   NO_UPDATE_NOTIFIER: "1"
   ELECTRON_MIRROR: "https://github.com/electron/electron/releases/download/"
   ELECTRON_BUILDER_BINARIES_MIRROR: "https://github.com/electron-userland/electron-builder-binaries/releases/download/"
@@ -432,6 +433,11 @@ jobs:
       - name: 安装 npm 依赖
         run: npm ci
 
+      - name: 为本机协议测试配置三个回环地址
+        run: |
+          sudo ifconfig lo0 alias 127.0.0.2 255.255.255.255
+          sudo ifconfig lo0 alias 127.0.0.3 255.255.255.255
+
       - name: 五连验证
         shell: bash
         run: |
@@ -469,6 +475,30 @@ jobs:
             release/Teahouse-*-mac-${{ matrix.arch }}.dmg
             release/Teahouse-*-mac-${{ matrix.arch }}.zip
             release/SHA256SUMS-mac-${{ matrix.arch }}.txt
+
+  publish-nwt-test:
+    name: 发布内网通兼容测试包
+    if: github.ref == 'refs/heads/codex/nwt-compat-lab' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[nwt-release]'))
+    needs: [linux-debian10-uos20-x64, linux-debian10-uos20-arm64, windows7-x64, windows7-ia32, macos]
+    runs-on: ubuntu-22.04
+    concurrency:
+      group: publish-nwt-test
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pantry-*
+          path: artifacts
+          merge-multiple: true
+      - name: 核对六个架构的校验清单并发布独立预发行版
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-nwt-test.sh artifacts
 
   publish-github-release:
     name: 发布 GitHub Release
