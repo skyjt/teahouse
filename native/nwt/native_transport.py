@@ -1,12 +1,14 @@
 """Normal reliable ENet channel, bounded by the host limits in transport.c."""
 
 import ctypes as c
+import sys
 from pathlib import Path
 
 
 class Transport:
     def __init__(self, ip, port):
-        self.lib = c.CDLL(str(Path(__file__).resolve().parent / "enet.so"))
+        library = {"win32": "enet.dll", "darwin": "enet.dylib"}.get(sys.platform, "enet.so")
+        self.lib = c.CDLL(str(Path(__file__).resolve().parent / library))
         ptr, integer, ushort, size = c.c_void_p, c.c_int, c.c_uint16, c.c_size_t
 
         def signature(name, result, *args):

@@ -2,7 +2,7 @@
   "name": "pantry",
   "productName": "茶话间",
   "desktopName": "pantry.desktop",
-  "version": "0.67.0-nwt.5",
+  "version": "0.67.0-nwt.6",
   "description": "茶话间（Teahouse）—— 纯内网、基于 IP 的局域网即时通讯与文件传输工具",
   "license": "GPL-3.0-only",
   "private": true,
@@ -40,14 +40,14 @@
     "dist:win": "npm run build && cross-env NO_UPDATE_NOTIFIER=1 electron-builder --win --x64 --publish never",
     "dist:win:ia32": "npm run build && cross-env NO_UPDATE_NOTIFIER=1 electron-builder --win --ia32 --publish never",
     "test:nwt:native": "python3 scripts/prepare-nwt-native.py && python3 -B scripts/test-nwt-native.py",
-    "dist:nwt:uos": "python3 scripts/prepare-nwt-native.py && node scripts/check-native-glibc.cjs build/nwt-runtime/enet.so && npm run build && node scripts/check-native-glibc.cjs node_modules/better-sqlite3/build/Release/better_sqlite3.node && cross-env NO_UPDATE_NOTIFIER=1 USE_HARD_LINKS=false electron-builder --config build/nwt-uos.cjs --linux deb:x64 --publish never",
+    "dist:nwt:uos": "npm run build && cross-env NO_UPDATE_NOTIFIER=1 USE_HARD_LINKS=false electron-builder --linux deb:x64 --publish never",
     "dist:linux": "npm run build && cross-env NO_UPDATE_NOTIFIER=1 USE_HARD_LINKS=false electron-builder --linux deb:x64 AppImage:x64 --publish never",
     "dist:linux:arm64": "bash scripts/rebuild-linux-native.sh arm64 && npm run build && cross-env NO_UPDATE_NOTIFIER=1 USE_HARD_LINKS=false electron-builder --linux deb:arm64 AppImage:arm64 --publish never",
     "dist:mac": "npm run build && cross-env NO_UPDATE_NOTIFIER=1 electron-builder --mac --publish never"
   },
   "build": {
-    "appId": "com.pantry.app",
-    "productName": "Teahouse",
+    "appId": "com.pantry.nwt-test",
+    "productName": "TeahouseNwtTest",
     "electronVersion": "22.3.27",
     "npmRebuild": false,
     "asar": true,
@@ -87,7 +87,7 @@
       "allowToChangeInstallationDirectory": true,
       "deleteAppDataOnUninstall": false,
       "artifactName": "Teahouse-${version}-win-${arch}-setup.${ext}",
-      "shortcutName": "茶话间"
+      "shortcutName": "茶话间内网通测试版"
     },
     "portable": {
       "artifactName": "Teahouse-${version}-win-${arch}-portable.${ext}"
@@ -102,9 +102,10 @@
       "category": "Network",
       "artifactName": "Teahouse-${version}-${os}-${arch}.${ext}",
       "desktop": {
-        "StartupWMClass": "teahouse",
-        "Name": "茶话间"
-      }
+        "StartupWMClass": "teahouse-nwt-test",
+        "Name": "茶话间内网通测试版"
+      },
+      "executableName": "teahouse-nwt-test"
     },
     "deb": {
       "compression": "gz",
@@ -117,28 +118,19 @@
         "xdg-utils",
         "libatspi2.0-0",
         "libuuid1"
-      ]
+      ],
+      "packageName": "teahouse-nwt-test"
     },
     "mac": {
       "icon": "build/icons/pantry-logo-icon.icns",
       "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "arm64"
-          ]
-        }
+        "dmg",
+        "zip"
       ],
       "artifactName": "Teahouse-${version}-${os}-${arch}.${ext}",
       "extendInfo": {
-        "CFBundleDisplayName": "Teahouse",
-        "CFBundleName": "Teahouse"
+        "CFBundleDisplayName": "Teahouse NWT Test",
+        "CFBundleName": "TeahouseNwtTest"
       },
       "extraResources": [
         {
@@ -164,7 +156,11 @@
         "from": "build/licenses/navigation-icons.txt",
         "to": "licenses/navigation-icons.txt"
       }
-    ]
+    ],
+    "extraMetadata": {
+      "homepage": "https://github.com/skyjt/teahouse"
+    },
+    "afterPack": "scripts/pack-nwt-runtime.cjs"
   },
   "devDependencies": {
     "@electron/rebuild": "3.6.0",

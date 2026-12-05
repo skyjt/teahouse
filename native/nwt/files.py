@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from wire import doc, fields
 
+READ_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+
 
 def packet(kind, length, *values):
     b = bytearray(length)
@@ -187,7 +189,7 @@ class Files:
             name = os.path.basename(path)
             if not filename(name):
                 return "file-unavailable"
-            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            fd = os.open(path, READ_FLAGS)
             try:
                 f = os.fdopen(fd, "rb")
             except (ValueError, OSError):
@@ -230,7 +232,7 @@ class Files:
         with self.lock:
             if len(self.pictures) >= 128:
                 return None
-            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as f:
+            with os.fdopen(os.open(path, READ_FLAGS), "rb") as f:
                 st = os.fstat(f.fileno())
                 if not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= limit:
                     raise ValueError("inline image size")

@@ -8,7 +8,8 @@
 
 ENetHost *nwt_open(const char *ip, uint16_t port) {
     ENetAddress address;
-    if (enet_address_set_host_ip(&address, ip) < 0 || enet_initialize() < 0) return NULL;
+    if (enet_initialize() < 0) return NULL;
+    if (enet_address_set_host_ip(&address, ip) < 0) { enet_deinitialize(); return NULL; }
     address.port = port;
     ENetHost *host = enet_host_create(&address, PEERS, 1, 0, 0);
     if (!host) { enet_deinitialize(); return NULL; }

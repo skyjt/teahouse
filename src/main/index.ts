@@ -233,7 +233,7 @@ const nwtTestBuild = app.getVersion().includes('-nwt.')
 app.setName('茶话间')
 // Windows 通知/任务栏归属名（决议 #66）：不设则 Win10/11 的 toast 顶部显示默认
 // "electron.app.Teahouse"；设为 appId，与 NSIS 安装的快捷方式 AUMID 一致，显示为「茶话间」。
-if (process.platform === 'win32') app.setAppUserModelId('com.pantry.app')
+if (process.platform === 'win32') app.setAppUserModelId(nwtTestBuild ? 'com.pantry.nwt-test' : 'com.pantry.app')
 
 // 本机双实例联调：PANTRY_USER_DATA 隔离数据目录（同时绕开单实例锁），见 README「开发」
 if (process.env['PANTRY_USER_DATA']) {
@@ -333,7 +333,7 @@ if (!gotLock) {
   let avatarPruneTimer: ReturnType<typeof setTimeout> | null = null
   let appState: AppState | null = null
   let nwtUpdate: NodeJS.Timeout | undefined
-  const nativeAvailable = nwtTestBuild && process.platform === 'linux'
+  const nativeAvailable = nwtTestBuild && ['linux', 'darwin', 'win32'].includes(process.platform)
   function nwtChanged(): void {
     if (nwtUpdate) return
     nwtUpdate = setTimeout(() => {
@@ -345,8 +345,10 @@ if (!gotLock) {
     onNudge: shakeMainWindowForNudge, changed: nwtChanged,
     identity: () => ({ nick: appState?.config.nick || 'Teahouse', host: hostname() })
   })
+  const nwtRoot = app.isPackaged ? join(process.resourcesPath, 'nwt') : join(app.getAppPath(), 'build/nwt-runtime')
   const nativeNwt = new NativeSession({
-    root: app.isPackaged ? join(process.resourcesPath, 'nwt') : join(app.getAppPath(), 'build/nwt-runtime'),
+    root: nwtRoot,
+    python: app.isPackaged ? join(nwtRoot, 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3.11') : undefined,
     groupFile: join(app.getPath('userData'), 'nwt-groups.json'),
     identity: () => ({ nick: appState?.config.nick || 'Teahouse', uid: (appState?.nodeId || '').replace(/-/g, '') }),
     onNudge: shakeMainWindowForNudge, changed: nwtChanged

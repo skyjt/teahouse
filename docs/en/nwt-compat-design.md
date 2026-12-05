@@ -2,6 +2,10 @@
 
 > [简体中文](../nwt-compat-design.md) · **English**
 
+## Cross-platform test packages in 0.67.0-nwt.6
+
+Linux, macOS and Windows test builds default to the same native Neiwangtong protocol. Each installer includes the Python interpreter and ENet library for its CPU architecture so native discovery can start offline. The test and stable editions use separate data directories. Windows has 32-bit and 64-bit installer and portable editions. Debian / UOS has amd64 and arm64 DEB and AppImage packages. macOS has disk images and ZIP archives. Before signing or archiving, the build starts the packaged endpoint, checks its command response and verifies that it exits cleanly.
+
 ## Native rich messages in 0.67.0-nwt.5
 
 Official 3.4.3055 clients can interleave text, emoticons and multiple images in a single private or group message. Teahouse shows each image and its surrounding text in separate bubbles in the original order. The conversation preview uses “[Image]” at each image position. One incoming message adds one unread item. Opening the private chat handles a requested read receipt for that original message. Images have individual loading and failure states, so captions stay visible even when an image cannot be displayed.

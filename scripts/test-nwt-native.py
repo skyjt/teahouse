@@ -112,6 +112,17 @@ class Client:
 
 
 class NativeTest(unittest.TestCase):
+    def test_classic_wire_vectors(self):
+        for cmd, value, hex_packet in (
+            (1004, "<A/>", "0000000c000003ec3c412f3e"),
+            (1018, "hello Teahouse!", "00000017000003faa8195fcb9439faac61686f75736521"),
+            (3011, "群聊 test <&>", "0000001700000bc3f7712b7c3b3faaa6657374203c263e"),
+        ):
+            packet = bytes.fromhex(hex_packet)
+            self.assertEqual(encode_payload(cmd, value), packet)
+            self.assertEqual(decode_payload(packet), (cmd, value.encode()))
+        self.assertIsNone(decode_payload(packet[:-1]))
+
     def test_contacts_text_nudges_and_user_selected_files(self):
         with tempfile.TemporaryDirectory() as d, socket.socket(type=socket.SOCK_DGRAM) as s:
             folder = Path(d)

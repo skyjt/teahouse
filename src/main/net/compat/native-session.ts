@@ -12,6 +12,7 @@ import { validNwtTarget } from './nwt'
 
 interface Options {
   root: string
+  python?: string
   groupFile: string
   identity: () => { nick: string; uid: string }
   changed: () => void
@@ -73,7 +74,8 @@ export class NativeSession {
   private start(): Promise<void> {
     if (this.child) return Promise.resolve()
     this.error = ''
-    const child = spawn('python3', ['-I', '-B', '-u', join(this.opts.root, 'endpoint.py')], { stdio: 'pipe' })
+    const python = this.opts.python ?? (process.platform === 'win32' ? 'python' : 'python3')
+    const child = spawn(python, ['-I', '-B', '-u', join(this.opts.root, 'endpoint.py')], { stdio: 'pipe', windowsHide: true })
     this.child = child
     child.stderr.resume()
     child.stdin.on('error', () => {})

@@ -1,10 +1,12 @@
 """Private native-contact endpoint for the Teahouse test client. Commands arrive on its parent pipe."""
 
+import errno
 import hashlib
 import ipaddress
 import json
 import os
-import select
+import queue
+import threading
 import socket
 import struct
 import sys
@@ -533,36 +535,54 @@ def secrets_number():
     return uuid.uuid4().int & ((1 << 62) - 1) or 1
 
 
+def read_commands(commands):
+    # Windows select() accepts sockets only. Read the parent pipe off the network thread.
+    pending = b""
+    try:
+        while True:
+            chunk = os.read(0, 65536)
+            if not chunk:
+                return
+            pending += chunk
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
+                if len(line) > 262144:
+                    return
+                commands.put(line)
+            if len(pending) > 262144:
+                return
+    finally:
+        commands.put(None)
+
+
 def run():
-    init = sys.stdin.buffer.readline(65536)
-    conf = json.loads(init)
-    endpoint = Endpoint(conf)
+    commands = queue.Queue(maxsize=32)
+    threading.Thread(target=read_commands, args=(commands,), daemon=True).start()
+    init = commands.get()
+    if not init or len(init) > 65536:
+        return
+    endpoint = Endpoint(json.loads(init))
     try:
         emit("ready")
         for group in endpoint.groups.items.values():
             endpoint.groups.publish(group)
-        pending = b""
         while True:
             endpoint.tick()
-            if not select.select([0], [], [], 0.018)[0]:
+            try:
+                line = commands.get(timeout=0.018)
+            except queue.Empty:
                 continue
-            chunk = os.read(0, 65536)
-            if not chunk:
-                break
-            pending += chunk
-            if len(pending) > 262144:
-                break
-            while b"\n" in pending:
-                line, pending = pending.split(b"\n", 1)
-                m = json.loads(line)
-                if m.get("op") == "stop":
-                    return
-                try:
-                    result = endpoint.command(m)
-                except (OSError, ValueError, KeyError, TypeError):
-                    result = "file-unavailable" if m.get("op") in ("offer", "save") else "network"
-                if "req" in m:
-                    emit("reply", req=m["req"], result=result)
+            if line is None:
+                return
+            m = json.loads(line)
+            if m.get("op") == "stop":
+                return
+            try:
+                result = endpoint.command(m)
+            except (OSError, ValueError, KeyError, TypeError):
+                result = "file-unavailable" if m.get("op") in ("offer", "save") else "network"
+            if "req" in m:
+                emit("reply", req=m["req"], result=result)
     finally:
         endpoint.close()
 
@@ -574,6 +594,8 @@ if __name__ == "__main__":
         emit(
             "error",
             reason=(
-                "port-busy" if getattr(e, "errno", None) == 98 or str(e) == "enet-bind" else "network"
+                "port-busy"
+                if getattr(e, "errno", None) in (errno.EADDRINUSE, 10048) or str(e) == "enet-bind"
+                else "network"
             ),
         )
