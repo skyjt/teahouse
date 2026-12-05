@@ -42,7 +42,7 @@ async function evaluate(expression) {
 const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, 100000)
 try {
   await writeFile(join(profile, 'config.json'), JSON.stringify({ nick: 'Mac QA', setupDone: true,
-    language: 'zh-CN', notifications: false, nwtMode: 'native', nwtEnabled: true, nwtTargets: ['127.0.0.2'] }))
+    language: 'zh-CN', notifications: false, nwtMode: 'native', nwtEnabled: true, nwtTargets: ['127.0.0.1'] }))
   app = spawn(executable, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], {
     env: { ...process.env, PANTRY_USER_DATA: profile }, stdio: ['ignore', 'ignore', 'inherit']
@@ -56,7 +56,7 @@ try {
   }, 'The packaged desktop did not open')
   socket = new WebSocket(page.webSocketDebuggerUrl)
   await once(socket, 'open')
-  await until(() => evaluate('window.pantry?.getNwt().then(v => v.running)'), 'Native protocol did not start')
+  await until(() => evaluate("window.pantry?.getNwt().then(v => v.mode === 'native' && v.running)"), 'Native protocol did not start')
   console.log('Packaged native receiver is ready')
   peer = spawn(join(runtime, 'python/bin/python3.11'), ['-I', '-B', 'scripts/test-nwt-native.py', '--desktop-peer', profile], {
     env: { ...process.env, NWT_TEST_RUNTIME: runtime }, stdio: ['ignore', 'ignore', 'inherit']
@@ -80,6 +80,16 @@ try {
   })()`), 'Clipboard images did not decode in the packaged chat')
   assert.deepEqual(bubbles, ['截图前 before', [7, 5], '截图后 after', [1920, 1500]])
   console.log('Packaged desktop displayed the Windows clipboard sample and a PNG larger than 8 MiB in message order.')
+} catch (error) {
+  if (socket?.readyState === WebSocket.OPEN) {
+    console.error('Clipboard test window', await evaluate(`(async () => {
+      const v = await window.pantry?.getNwt()
+      return { mode: v?.mode, running: v?.running, error: v?.error, targets: v?.targets,
+        peers: v?.peers.map(p => [p.name, p.online]), parts: v?.messages.map(m => m.parts),
+        contacts: [...document.querySelectorAll('button.nwt-row')].map(b => b.innerText) }
+    })()`))
+  }
+  throw error
 } finally {
   clearTimeout(watchdog)
   socket?.close()

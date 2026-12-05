@@ -526,18 +526,20 @@ class NativeTest(unittest.TestCase):
 
 
 def send_desktop_fixtures(folder):
-    # The installed desktop process listens on 127.0.0.1:9012; the fixture has its own endpoints.
-    sender = Endpoint(dict(uid="bc" * 16, nick="Clipboard QA", bind="127.0.0.2",
+    # Distinct ports on the same loopback address keep the wildcard desktop socket's reply
+    # address consistent on both macOS and Linux.
+    sender = Endpoint(dict(uid="bc" * 16, nick="Clipboard QA", bind="127.0.0.1",
                            discoveryPort=39011, enetPort=39012, interfaces=[], targets=["127.0.0.1"]))
     until = time.monotonic() + 85
     sent = False
     try:
-        sender.net.connect("127.0.0.1", 9012)
+        sender.beacon("127.0.0.1", port=9011)
         while time.monotonic() < until:
             sender.tick()
             peer = next((s for s in sender.slots.values() if s.get("uid")), None)
             if peer and not sent:
                 uid = peer["uid"]
+                print("Desktop peer completed the native handshake", file=sys.stderr, flush=True)
                 for num, data in enumerate((CLIPBOARD_PNG, fixture_png(1920, 1500)), 1):
                     path = folder / ("clipboard-%d.png" % num)
                     path.write_bytes(data)
@@ -553,6 +555,7 @@ def send_desktop_fixtures(folder):
                     if not sender.send_to(uid, 1004, message):
                         raise RuntimeError("Could not send clipboard fixture")
                 sent = True
+                print("Desktop peer sent both clipboard fixtures", file=sys.stderr, flush=True)
             if sent and not peer:
                 return
             time.sleep(0.01)
