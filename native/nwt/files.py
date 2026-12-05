@@ -409,6 +409,7 @@ class Files:
                     self.state(t, "failed")
                 else:
                     if state == "saved":
+                        # Classic needs a displayable status to close the sender's transfer row.
                         self.signal(
                             t["uid"],
                             1012,
@@ -418,7 +419,7 @@ class Files:
                                     TASK_ID=t["task"],
                                     TOTAL_SIZE=t["size"],
                                     RECVD_SIZE=t["size"],
-                                    SPEED="",
+                                    SPEED="已完成",
                                 ),
                             ),
                         )

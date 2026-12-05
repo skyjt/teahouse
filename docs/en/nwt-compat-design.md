@@ -2,6 +2,10 @@
 
 > [简体中文](../nwt-compat-design.md) · **English**
 
+## Private file completion in 0.67.0-nwt.8
+
+After saving a file, Teahouse sends its total size, the number of bytes saved and a readable completion status. The official 3.4.3055 sender removes the pending transfer and records success in the conversation. A Debian x64 desktop and the official client under Wine verified that behavior and matched the contents of files transferred in both directions. The official sender also displayed the recipient's refusal when Teahouse declined a file.
+
 ## Windows clipboard screenshots in 0.67.0-nwt.7
 
 Classic 3.4.3055 converts the test Windows clipboard bitmap to PNG. The receiver downloads it from the sender's advertised TCP port. Teahouse previews images up to 32 MiB, 8192 pixels per side, and 32 million pixels in total. The native helper verifies the length and MD5 before passing the image to the desktop in chunks. A transient network failure gets one retry. Failure bubbles show the cause and, for connection failures, the advertised port. The surrounding text and other images keep their original order.

@@ -18,13 +18,14 @@ import zlib
 from collections import OrderedDict
 from unittest.mock import Mock, patch
 from pathlib import Path
+from xml.etree import ElementTree
 
 RUNTIME = Path(os.environ.get("NWT_TEST_RUNTIME", Path(__file__).resolve().parents[1] / "build/nwt-runtime"))
 sys.path.insert(0, str(RUNTIME))
 from endpoint import Endpoint
 from groups import Groups
 from images import MAX_IMAGE, ImageFailure, Images, download
-from files import packet, frame, serve_stream
+from files import Files, packet, frame, serve_stream
 from wire import doc, fields, parse_doc, read_content, text_doc
 from wire_codec import decode_payload, encode_payload
 
@@ -242,6 +243,26 @@ class NativeTest(unittest.TestCase):
             self.assertEqual(
                 a.request("text", target="group:" + gid, num="539", text="离线"), "members-offline"
             )
+
+    def test_saved_file_reports_completion_to_the_classic_sender(self):
+        signal = Mock()
+        files = Files("127.0.0.1", Mock(), signal)
+        self.addCleanup(files.close)
+        for size in (0, 92800):
+            with self.subTest(size=size):
+                task = files.create("a" * 32, "127.0.0.1", 1, 11341, "原厂.txt", size, "in")
+                files.tasks[task["key"]] = task
+                files.events.put((task, "saved"))
+                files.tick()
+                signal.assert_called_once()
+                uid, command, body = signal.call_args.args
+                self.assertEqual((uid, command), (task["uid"], 1012))
+                root = ElementTree.fromstring(body)
+                self.assertEqual(root.tag, "X_PROGRESS_RECV_FILE")
+                self.assertEqual({item.tag: item.text for item in root}, {
+                    "TASK_ID": "1", "TOTAL_SIZE": str(size), "RECVD_SIZE": str(size), "SPEED": "已完成",
+                })
+                signal.reset_mock()
 
     def test_receipt_and_mixed_content(self):
         message = "中文 and English <&> 🍵😀😍👍🍎\n"
