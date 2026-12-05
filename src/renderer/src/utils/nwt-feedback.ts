@@ -8,7 +8,7 @@ export const nwtErrors: Record<Exclude<NwtResult, 'ok'>, string> = {
   'rate-limited': '震动发送过于频繁，请稍后再试。',
   'native-only': '已发现内网通设备，尚未收到飞鸽/飞秋互通应答。请检查对方的互通设置。',
   'file-port-busy': '发送附件需要使用 TCP 2425，该端口已被占用。',
-  'image-unavailable': '请选择不超过 8 MiB 且可预览的图片。',
+  'image-unavailable': '请选择不超过 32 MiB 且可预览的图片。',
   'file-unavailable': '无法读取或发送所选文件。', 'offer-limit': '等待领取的附件已达上限，请稍后再试。',
   'invalid-target': '请输入对端电脑的单播 IPv4 地址。', 'too-many': '最多可添加 32 个测试地址。',
   disabled: '请先开启兼容模式。', 'invalid-text': '请输入 1 至 4096 字节的文字。',

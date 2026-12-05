@@ -25,18 +25,24 @@ async function start() {
   const commands: Record<string, unknown>[] = []
   child.stdin.on('data', chunk => commands.push(JSON.parse(chunk.toString())))
   const event = (data: object) => child.stdout.write(JSON.stringify(data) + '\n')
+  function image(key: string, bytes: Buffer) {
+    for (let offset = 0; offset < bytes.length; offset += 49152) {
+      event({ event: 'imageChunk', uid, key, size: bytes.length, offset, data: bytes.subarray(offset, offset + 49152).toString('base64') })
+    }
+    event({ event: 'image', uid, key, size: bytes.length })
+  }
   const opening = session.setEnabled(true)
   await Promise.resolve()
   event({ event: 'ready' })
   await opening
   event({ event: 'peer', uid, ip: '192.0.2.1', name: 'NWT' })
   cleanup = () => child.emit('close')
-  return { session, event, commands, close: cleanup }
+  return { session, event, image, commands, close: cleanup }
 }
 
 describe('native inline pictures', () => {
   it('keeps one message and one load for repeated images, including after delivery', async () => {
-    const { session, event, commands } = await start()
+    const { session, event, image, commands } = await start()
     const digest = md5(png), key = uid + '/' + digest
     const parts = [{ kind: 'text', text: '中 A' }, { kind: 'image', key: digest }, { kind: 'image', key: digest }]
     const incoming = (num: string) => event({ event: 'message', uid, gid: null, num, stamp: num, text: '中 A', parts })
@@ -45,7 +51,7 @@ describe('native inline pictures', () => {
     expect(m.parts?.map(p => p.kind)).toEqual(['text', 'image', 'image'])
     expect(m.parts?.[1]).toEqual({ kind: 'image', state: 'loading', key })
     expect(session.readImage(key)).toBeNull()
-    event({ event: 'image', uid, key: digest, data: png.toString('base64') })
+    image(digest, png)
     incoming('11')
     expect(session.snapshot().messages).toHaveLength(2)
     expect(commands.filter(c => c.op === 'loadImage')).toEqual([{ op: 'loadImage', uid, key: digest }])
@@ -57,30 +63,49 @@ describe('native inline pictures', () => {
   })
 
   it('defers a picture-only read receipt until an image is available', async () => {
-    const { session, event, commands } = await start()
+    const { session, event, image, commands } = await start()
     const key = md5(png)
     event({ event: 'message', uid, num: '18', stamp: '2', text: '', parts: [{ kind: 'image', key }] })
     const [m] = session.snapshot().messages
     session.markRead('nwt:' + uid, m.id)
     expect(commands.some(c => c.op === 'read')).toBe(false)
-    event({ event: 'image', uid, key, data: png.toString('base64') })
+    image(key, png)
     session.markRead('nwt:' + uid, m.id)
     expect(commands.at(-1)).toEqual({ op: 'read', uid, nums: ['18'] })
   })
 
   it('preserves captions on invalid image bytes and terminates outstanding loads when the helper closes', async () => {
-    const { session, event, commands, close } = await start()
+    const { session, event, image, commands, close } = await start()
     const first = md5(png), second = '2'.repeat(32)
     event({ event: 'message', uid, num: '20', stamp: '1', text: 'beforeafter', parts: [
       { kind: 'text', text: 'before' }, { kind: 'image', key: first }, { kind: 'image', key: second }, { kind: 'text', text: 'after' }
     ] })
-    event({ event: 'image', uid, key: first, data: Buffer.from('not this picture').toString('base64') })
+    image(first, Buffer.from('not this picture'))
     expect(commands.at(-1)).toEqual({ op: 'imageUnsupported', uid, key: first })
     close()
     expect(session.snapshot().messages[0].parts).toEqual([
-      { kind: 'text', text: 'before' }, { kind: 'image', key: uid + '/' + first, state: 'failed' },
-      { kind: 'image', key: uid + '/' + second, state: 'failed' }, { kind: 'text', text: 'after' }
+      { kind: 'text', text: 'before' }, { kind: 'image', key: uid + '/' + first, state: 'failed', reason: 'checksum' },
+      { kind: 'image', key: uid + '/' + second, state: 'failed', reason: 'transfer' }, { kind: 'text', text: 'after' }
     ])
     expect(session.readImage(uid + '/' + first)).toBeNull()
+  })
+
+  it('only exposes a fully assembled image and retains the advertised port on connection failure', async () => {
+    const { session, event, image } = await start()
+    const bytes = Buffer.concat([png, Buffer.alloc(8 * 1024 * 1024)])
+    const key = md5(bytes)
+    const incoming = (num: string, key: string) => event({ event: 'message', uid, num, stamp: num, text: '', parts: [{ kind: 'image', key }] })
+    incoming('31', key)
+    event({ event: 'imageChunk', uid, key, size: bytes.length, offset: 49152, data: bytes.subarray(49152, 98304).toString('base64') })
+    event({ event: 'image', uid, key, size: bytes.length })
+    expect(session.readImage(uid + '/' + key)).toBeNull()
+    expect(session.snapshot().messages[0].parts?.[0]).toMatchObject({ state: 'failed', reason: 'transfer' })
+    incoming('32', key)
+    image(key, bytes)
+    expect(Buffer.from(session.readImage(uid + '/' + key)!.bytes).equals(bytes)).toBe(true)
+    const missing = 'a'.repeat(32)
+    incoming('33', missing)
+    event({ event: 'image', uid, key: missing, reason: 'connect', port: 9500 })
+    expect(session.snapshot().messages[2].parts?.[0]).toMatchObject({ state: 'failed', reason: 'connect', port: 9500 })
   })
 })

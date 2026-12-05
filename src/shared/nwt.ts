@@ -36,9 +36,26 @@ export function nwtKey(contact: NwtContact): string {
 }
 export function nwtMessageKey(message: NwtMessage): string { return message.conversation ?? message.ip }
 
+export const nwtImageFailureText = {
+  connect: '无法连接对方的图片端口',
+  timeout: '接收图片超时',
+  transfer: '图片传输中断',
+  permission: '系统拒绝了图片的局域网连接',
+  protocol: '对方返回的图片传输数据无法识别',
+  checksum: '图片内容与发送方的校验值不符',
+  size: '图片为空或超过 32 MiB',
+  format: '无法解码这张图片',
+  dimensions: '图片尺寸超过预览上限',
+  source: '图片来源已离线或已过期',
+  port: '对方未提供可用的图片端口',
+  busy: '等待接收的图片过多，请稍后重发',
+  expired: '图片已从预览缓存移除'
+} as const
+export type NwtImageFailure = keyof typeof nwtImageFailureText
+
 export type NwtContentPart =
   | { kind: 'text'; text: string }
-  | { kind: 'image'; key: string; state: 'loading' | 'ready' | 'failed' }
+  | { kind: 'image'; key: string; state: 'loading' | 'ready' | 'failed'; reason?: NwtImageFailure; port?: number }
   | { kind: 'unavailable'; image?: boolean }
 
 export interface NwtInlineImage {

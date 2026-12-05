@@ -1,0 +1,90 @@
+// Exercise the installed renderer, IPC, bundled Python, ENet and TCP on loopback.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { setTimeout as pause } from 'node:timers/promises'
+
+const [executable, runtime] = process.argv.slice(2).map(p => resolve(p))
+const profile = await mkdtemp(join(tmpdir(), 'nwt-clipboard-'))
+let app, peer, socket, sequence = 0
+
+async function until(check, message) {
+  for (let i = 0; i < 200; i++) {
+    if (app?.exitCode != null || peer?.exitCode != null) throw Error('Clipboard test process exited early')
+    const result = await check()
+    if (result) return result
+    await pause(250)
+  }
+  throw Error(message)
+}
+
+async function evaluate(expression) {
+  const id = ++sequence
+  const response = new Promise((resolve, reject) => {
+    function receive(event) {
+      const reply = JSON.parse(event.data)
+      if (reply.id !== id) return
+      socket.removeEventListener('message', receive)
+      if (reply.error || reply.result.exceptionDetails) reject(Error(JSON.stringify(reply.error || reply.result.exceptionDetails)))
+      else resolve(reply.result.result.value)
+    }
+    socket.addEventListener('message', receive)
+  })
+  socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }))
+  return response
+}
+
+const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, 100000)
+try {
+  await writeFile(join(profile, 'config.json'), JSON.stringify({ nick: 'Mac QA', setupDone: true,
+    language: 'zh-CN', notifications: false, nwtMode: 'native', nwtEnabled: true, nwtTargets: ['127.0.0.2'] }))
+  app = spawn(executable, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], {
+    env: { ...process.env, PANTRY_USER_DATA: profile }, stdio: ['ignore', 'ignore', 'inherit']
+  })
+  const page = await until(async () => {
+    try {
+      const port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]
+      const pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
+      return pages.find(p => p.type === 'page' && p.url.includes('index.html'))
+    } catch { return null }
+  }, 'The packaged desktop did not open')
+  socket = new WebSocket(page.webSocketDebuggerUrl)
+  await once(socket, 'open')
+  await until(() => evaluate('window.pantry?.getNwt().then(v => v.running)'), 'Native protocol did not start')
+  peer = spawn(join(runtime, 'python/bin/python3.11'), ['-I', '-B', 'scripts/test-nwt-native.py', '--desktop-peer', profile], {
+    env: { ...process.env, NWT_TEST_RUNTIME: runtime }, stdio: ['ignore', 'ignore', 'inherit']
+  })
+  await until(() => evaluate(`(async () => {
+    const received = (await window.pantry.getNwt()).messages.filter(m => m.parts?.some(p => p.kind === 'image'))
+    const images = received.flatMap(m => m.parts.filter(p => p.kind === 'image'))
+    if (images.some(p => p.state === 'failed')) throw Error(JSON.stringify(images))
+    if (images.filter(p => p.state === 'ready').length !== 2) return false
+    const row = [...document.querySelectorAll('button.nwt-row')].find(b => b.innerText.includes('Clipboard QA'))
+    if (row) row.click()
+    return Boolean(row)
+  })()`), 'The chat did not receive both clipboard images')
+  const bubbles = await until(() => evaluate(`(() => {
+    const rows = [...document.querySelectorAll('.nwt-chat article')]
+    const rendered = rows.map(row => {
+      const img = row.querySelector('.inline-image img')
+      return img ? [img.naturalWidth, img.naturalHeight] : row.querySelector('p')?.textContent
+    })
+    return rendered.length === 4 && rendered.filter(x => Array.isArray(x) && x[0] > 0).length === 2 && rendered
+  })()`), 'Clipboard images did not decode in the packaged chat')
+  assert.deepEqual(bubbles, ['截图前 before', [7, 5], '截图后 after', [1920, 1500]])
+  console.log('Packaged desktop displayed the Windows clipboard sample and a PNG larger than 8 MiB in message order.')
+} finally {
+  clearTimeout(watchdog)
+  socket?.close()
+  await Promise.all([peer, app].filter(p => p && p.exitCode === null && p.signalCode === null).map(async p => {
+    const stopped = once(p, 'exit')
+    p.kill()
+    const force = setTimeout(() => p.kill('SIGKILL'), 4000)
+    try { await stopped } finally { clearTimeout(force) }
+  }))
+  await rm(profile, { recursive: true, force: true })
+}

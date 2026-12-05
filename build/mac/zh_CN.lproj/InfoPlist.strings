@@ -1,2 +1,3 @@
 CFBundleDisplayName = "茶话间";
 CFBundleName = "茶话间";
+NSLocalNetworkUsageDescription = "茶话间通过局域网发现联系人并收发消息、图片和文件。";

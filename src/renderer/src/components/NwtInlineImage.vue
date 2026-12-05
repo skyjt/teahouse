@@ -6,13 +6,13 @@ import { tr } from '../utils/i18n'
 const emit = defineEmits<{ loaded: [] }>()
 const props = defineProps<{ imageKey: string }>()
 const url = ref('')
-const failed = ref(false)
+const error = ref('')
 
 watch(() => props.imageKey, async (key, _, onCleanup) => {
   let active = true
   let local = ''
   url.value = ''
-  failed.value = false
+  error.value = ''
   onCleanup(() => {
     active = false
     if (local) URL.revokeObjectURL(local)
@@ -23,13 +23,13 @@ watch(() => props.imageKey, async (key, _, onCleanup) => {
     if (data) {
       local = URL.createObjectURL(new Blob([data.bytes], { type: data.mime }))
       url.value = local
-    } else failed.value = true
-  } catch { if (active) failed.value = true }
+    } else error.value = '图片已从预览缓存移除'
+  } catch { if (active) error.value = '无法读取这张图片' }
 }, { immediate: true })
 </script>
 <template>
-  <NImage v-if="url && !failed" class="inline-image" :src="url" :alt="tr('内网通图片')" @load="emit('loaded')" @error="failed = true" />
-  <span v-else role="status">{{ tr(failed ? '这张图片未能显示' : '正在加载图片') }}</span>
+  <NImage v-if="url && !error" class="inline-image" :src="url" :alt="tr('内网通图片')" @load="emit('loaded')" @error="error = '无法解码这张图片'" />
+  <span v-else role="status">{{ tr(error || '正在加载图片') }}</span>
 </template>
 <style scoped>
 .inline-image { display: block; max-width: 100%; margin-top: 4px; }

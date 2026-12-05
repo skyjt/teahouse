@@ -2,7 +2,7 @@
   "name": "pantry",
   "productName": "茶话间",
   "desktopName": "pantry.desktop",
-  "version": "0.67.0-nwt.6",
+  "version": "0.67.0-nwt.7",
   "description": "茶话间（Teahouse）—— 纯内网、基于 IP 的局域网即时通讯与文件传输工具",
   "license": "GPL-3.0-only",
   "private": true,
@@ -130,7 +130,8 @@
       "artifactName": "Teahouse-${version}-${os}-${arch}.${ext}",
       "extendInfo": {
         "CFBundleDisplayName": "Teahouse NWT Test",
-        "CFBundleName": "TeahouseNwtTest"
+        "CFBundleName": "TeahouseNwtTest",
+        "NSLocalNetworkUsageDescription": "Teahouse uses your local network to find contacts and receive their messages, images and files."
       },
       "extraResources": [
         {

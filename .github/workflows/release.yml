@@ -451,6 +451,16 @@ jobs:
       - name: 构建 macOS 安装包
         run: npx --no-install electron-builder --mac --${{ matrix.arch }} --publish never
 
+      - name: 安装用于成品界面测试的 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 用打包后的 Mac 聊天窗口接收并显示剪贴板截图
+        run: |
+          apps=(release/mac*/TeahouseNwtTest.app)
+          node scripts/test-nwt-desktop-images.mjs "${apps[0]}/Contents/MacOS/TeahouseNwtTest" "${apps[0]}/Contents/Resources/nwt"
+
       - name: 生成 SHA-256 清单
         shell: bash
         run: |

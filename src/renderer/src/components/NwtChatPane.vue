@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NButton, NInput } from 'naive-ui'
-import { isNwtGroup, nwtKey, nwtMessageKey, nwtNoticeText, type NwtMessage, type NwtContact, type NwtView, type NwtResult } from '../../../shared/nwt'
+import { isNwtGroup, nwtKey, nwtMessageKey, nwtImageFailureText, nwtNoticeText, type NwtMessage, type NwtContact, type NwtView, type NwtResult } from '../../../shared/nwt'
 import { tr } from '../utils/i18n'
 import { nwtErrors } from '../utils/nwt-feedback'
 import { formatBytes } from '../utils/format'
@@ -39,7 +39,7 @@ const group = computed(() => isNwtGroup(props.peer) ? props.peer : undefined)
 const direct = computed(() => isNwtGroup(props.peer) ? undefined : props.peer)
 const waitingForMember = computed(() => group.value?.pendingInvitations !== undefined && group.value.members.length < 2)
 const messages = computed(() => props.view.messages.filter(m => nwtMessageKey(m) === key.value))
-type DisplayBubble = NwtMessage & { imageKey?: string; loadingImage?: boolean; imageReadId?: string }
+type DisplayBubble = NwtMessage & { imageKey?: string; loadingImage?: boolean; imageReadId?: string; imageError?: string; imagePort?: number }
 const bubbles = computed(() => messages.value.flatMap<DisplayBubble>(m => {
   if (!m.parts?.length) return [m]
   return m.parts.map((part, index) => ({
@@ -48,6 +48,9 @@ const bubbles = computed(() => messages.value.flatMap<DisplayBubble>(m => {
     imageKey: part.kind === 'image' && part.state === 'ready' ? part.key : undefined,
     imageReadId: part.kind === 'image' && !m.text && m.state === 'received' && !group.value ? m.id : undefined,
     loadingImage: part.kind === 'image' && part.state === 'loading',
+    imageError: part.kind === 'image' && part.state === 'failed' && part.reason ? nwtImageFailureText[part.reason]
+      : part.kind === 'unavailable' && part.image ? '无法识别对方发送的图片引用' : undefined,
+    imagePort: part.kind === 'image' && part.state === 'failed' && ['connect', 'timeout', 'permission'].includes(part.reason ?? '') ? part.port : undefined,
     notice: part.kind === 'image' && part.state === 'failed' ? 'native-image-unavailable'
       : part.kind === 'unavailable' ? (part.image ? 'native-image-unavailable' : 'native-media') : undefined
   }))
@@ -118,6 +121,7 @@ function onKey(event: KeyboardEvent): void {
         <small>{{ new Date(m.at).toLocaleTimeString() }} · {{ group && m.sender ? m.sender : tr(states[m.state]) }}</small>
         <NwtInlineImage v-if="m.imageKey" :image-key="m.imageKey" @loaded="onImageLoaded(m.imageReadId)" />
         <p v-else-if="m.loadingImage" role="status">{{ tr('正在加载图片') }}</p>
+        <p v-else-if="m.imageError">{{ tr(m.imageError) }}<template v-if="m.imagePort"> (TCP {{ m.imagePort }})</template></p>
         <details v-else-if="m.notice && m.text"><summary>{{ tr(nwtNoticeText[m.notice]) }}</summary><p>{{ m.text }}</p></details>
         <p v-else-if="m.notice">{{ tr(nwtNoticeText[m.notice]) }}</p>
         <p v-else-if="m.text"><template v-for="(part, i) in splitEmojiText(m.text)" :key="i"><CompatEmoji v-if="part.emoji" :emoji="part.text" /><template v-else>{{ part.text }}</template></template></p>

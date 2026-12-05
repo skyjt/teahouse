@@ -5,7 +5,7 @@ import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
-import type { NwtContentPart, NwtInlineImage, NwtGroup, NwtMessage, NwtPeer, NwtResult, NwtView } from '../../../shared/nwt'
+import { nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView } from '../../../shared/nwt'
 import { consumeNudgeLimit } from '../../services/nudge-limit'
 import { activeLanInterfaces, type LanInterface } from './lan'
 import { validNwtTarget } from './nwt'
@@ -20,8 +20,8 @@ interface Options {
   interfaces?: () => LanInterface[]
 }
 type FileState = NonNullable<NwtMessage['file']>['state']
-const maxImageBytes = 8 * 1024 * 1024
-const maxImageLine = 4 * Math.ceil(maxImageBytes / 3) + 256
+const maxImageBytes = 32 * 1024 * 1024
+const imageChunkBytes = 48 * 1024
 const fileStates = new Set<FileState>(['offered', 'saving', 'saved', 'failed', 'waiting', 'served', 'expired', 'declined', 'cancelled'])
 const id = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9]{32}$/.test(s)
 const identityKey = (uid: string): string => 'nwt:' + uid
@@ -43,6 +43,7 @@ export class NativeSession {
   private messages: NwtMessage[] = []
   private images = new Map<string, { bytes: Buffer; mime: string }>()
   private loadingImages = new Set<string>()
+  private incomingImage?: { key: string; bytes: Buffer; received: number }
   private imageBytes = 0
   private acks = new Map<string, NodeJS.Timeout>()
   private incomingNudges = new Map<string, number[]>()
@@ -83,10 +84,13 @@ export class NativeSession {
       const startup = setTimeout(() => child.kill(), 6500)
       const settled = () => { clearTimeout(startup); resolve() }
       createInterface({ input: child.stdout }).on('line', line => {
-        if (this.child !== child || line.length > maxImageLine) return
-        if (line.length > 262144 && !line.startsWith('{"event":"image",')) return
+        if (this.child !== child || line.length > 262144) return
         try {
           const e = JSON.parse(line)
+          if (e.event === 'imageChunk') {
+            this.imageChunk(e)
+            return
+          }
           if (e.event === 'ready') {
             this.running = true
             this.refreshTimer = setInterval(() => this.refresh(), 45000)
@@ -109,8 +113,9 @@ export class NativeSession {
           if (m.state === 'pending') m.state = 'unconfirmed'
           if (m.file && ['offered', 'waiting', 'saving', 'failed'].includes(m.file.state)) m.file.state = 'expired'
         }
-        for (const key of this.loadingImages) this.imageState(key, 'failed')
+        for (const key of this.loadingImages) this.imageState(key, 'failed', 'transfer')
         this.loadingImages.clear()
+        this.incomingImage = undefined
         for (const t of this.acks.values()) clearTimeout(t)
         this.acks.clear()
         for (const finish of this.requests.values()) finish('disabled')
@@ -165,38 +170,65 @@ export class NativeSession {
     return { mime: image.mime, bytes: Uint8Array.from(image.bytes).buffer }
   }
 
-  private imageState(key: string, state: 'ready' | 'failed'): void {
+  private imageState(key: string, state: 'ready' | 'failed', reason?: NwtImageFailure, port?: number): void {
     for (const m of this.messages) {
       for (const part of m.parts ?? []) {
-        if (part.kind === 'image' && part.key === key) part.state = state
+        if (part.kind !== 'image' || part.key !== key) continue
+        part.state = state
+        if (reason) part.reason = reason
+        else delete part.reason
+        if (port) part.port = port
+        else delete part.port
       }
     }
   }
 
-  private imageResult(uid: string, digest: string, data: unknown): void {
+  private imageChunk(e: Record<string, unknown>): void {
+    const { uid, key: digest, size, offset, data } = e
+    if (!id(uid) || !id(digest) || typeof data !== 'string' ||
+        typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0 || size > maxImageBytes ||
+        typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset >= size) return
+    const key = uid + '/' + digest
+    const length = Math.min(imageChunkBytes, size - offset)
+    if (!this.loadingImages.has(key) || data.length !== 4 * Math.ceil(length / 3)) return
+    if (offset === 0) this.incomingImage = { key, bytes: Buffer.alloc(size), received: 0 }
+    const image = this.incomingImage
+    if (image?.key !== key || image.bytes.length !== size || image.received !== offset) return
+    image.received += image.bytes.write(data, offset, length, 'base64')
+  }
+
+  private imageResult(uid: string, digest: string, e: Record<string, unknown>): void {
     const key = uid + '/' + digest
     if (!this.loadingImages.delete(key)) return
-    if (typeof data === 'string' && data.length > 0 && data.length <= 4 * Math.ceil(maxImageBytes / 3)) {
-      const bytes = Buffer.from(data, 'base64')
-      const meta = inspectImageMetadata(bytes)
-      if (bytes.length <= maxImageBytes && isInlineImageMetadata(meta) && createHash('md5').update(bytes).digest('hex') === digest) {
-        this.cacheImage(key, bytes, 'image/' + meta.format)
-        return
-      }
-      this.write('imageUnsupported', { uid, key: digest })
+    const image = this.incomingImage?.key === key ? this.incomingImage : undefined
+    if (image) this.incomingImage = undefined
+    if (typeof e.reason === 'string' && Object.prototype.hasOwnProperty.call(nwtImageFailureText, e.reason)) {
+      const port = typeof e.port === 'number' && Number.isInteger(e.port) && e.port >= 1024 && e.port <= 65535 ? e.port : undefined
+      this.imageState(key, 'failed', e.reason as NwtImageFailure, port)
+      return
     }
-    this.imageState(key, 'failed')
+    if (!image || image.received !== image.bytes.length || image.received !== e.size) {
+      this.imageState(key, 'failed', 'transfer')
+      return
+    }
+    const bytes = image.bytes
+    const meta = inspectImageMetadata(bytes)
+    if (createHash('md5').update(bytes).digest('hex') !== digest) this.imageState(key, 'failed', 'checksum')
+    else if (!meta) this.imageState(key, 'failed', 'format')
+    else if (!isInlineImageMetadata(meta)) this.imageState(key, 'failed', 'dimensions')
+    else { this.cacheImage(key, bytes, 'image/' + meta.format); return }
+    this.write('imageUnsupported', { uid, key: digest })
   }
 
   private cacheImage(key: string, bytes: Buffer, mime: string): void {
     if (!this.images.has(key)) {
       this.images.set(key, { bytes, mime })
       this.imageBytes += bytes.length
-      while (this.imageBytes > 32 * 1024 * 1024 || this.images.size > 256) {
+      while (this.imageBytes > 64 * 1024 * 1024 || this.images.size > 256) {
         const [oldKey, image] = this.images.entries().next().value!
         this.imageBytes -= image.bytes.length
         this.images.delete(oldKey)
-        this.imageState(oldKey, 'failed')
+        this.imageState(oldKey, 'failed', 'expired')
       }
     }
     this.imageState(key, 'ready')
@@ -259,7 +291,7 @@ export class NativeSession {
     }
     if (!p) return
     if (e.event === 'offline') { p.online = false; return }
-    if (e.event === 'image' && id(e.key)) { this.imageResult(uid, e.key, e.data); return }
+    if (e.event === 'image' && id(e.key)) { this.imageResult(uid, e.key, e); return }
     if (e.event === 'ack' && typeof e.num === 'string') {
       const key = conversation + '/' + e.num, m = this.messages.find(x => x.id === key)
       if (m && (m.state === 'pending' || m.state === 'unconfirmed')) m.state = 'acknowledged'

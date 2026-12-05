@@ -23,20 +23,26 @@ RUNTIME = Path(os.environ.get("NWT_TEST_RUNTIME", Path(__file__).resolve().paren
 sys.path.insert(0, str(RUNTIME))
 from endpoint import Endpoint
 from groups import Groups
-from images import MAX_IMAGE, Images, download
-from files import packet, frame
+from images import MAX_IMAGE, ImageFailure, Images, download
+from files import packet, frame, serve_stream
 from wire import doc, fields, parse_doc, read_content, text_doc
 from wire_codec import decode_payload, encode_payload
 
+# PNG exported by classic 3.4.3055 after pasting a 7x5 Windows CF_DIB/CF_DIBV5 test pattern.
+CLIPBOARD_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAcAAAAFCAIAAAAG+GGPAAAACXBIWXMAAA7EAAAOxAGVKw4b"
+    "AAAATUlEQVQImQ3IQQrAQAgDwFRjNhZhwf8/tp3jAGa6ZLXP2Ne9fgFlilK1NDpXXjXASP7P"
+    "Zg11eZYG4skIRXZwom5o4+CXeIRo5IAXtdAHk9ACd6BcbrIAAAAASUVORK5CYII="
+)
 
-def fixture_png():
+def fixture_png(width=1024, height=110):
     def chunk(kind, data):
         return struct.pack("!I", len(data)) + kind + data + struct.pack("!I", zlib.crc32(kind + data))
 
-    rows = b"".join(b"\0" + os.urandom(1024 * 3) for _ in range(110))
+    rows = b"".join(b"\0" + os.urandom(width * 3) for _ in range(height))
     return (
         b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack("!IIBBBBB", 1024, 110, 8, 2, 0, 0, 0))
+        + chunk(b"IHDR", struct.pack("!IIBBBBB", width, height, 8, 2, 0, 0, 0))
         + chunk(b"IDAT", zlib.compress(rows))
         + chunk(b"IEND", b"")
     )
@@ -97,6 +103,16 @@ class Client:
         self.sequence += 1
         self.write(dict(req=self.sequence, op=operation, **fields))
         return self.take("reply", req=self.sequence)["result"]
+
+    def image_bytes(self, uid, digest):
+        ready = self.take("image", uid=uid, key=digest)
+        if "size" not in ready:
+            raise AssertionError(ready)
+        data = bytearray()
+        while len(data) < ready["size"]:
+            chunk = self.take("imageChunk", uid=uid, key=digest, offset=len(data))
+            data.extend(base64.b64decode(chunk["data"], validate=True))
+        return data
 
     def close(self):
         if self.process.poll() is None:
@@ -194,14 +210,14 @@ class NativeTest(unittest.TestCase):
                 gid = client.take("group", state="invited", name="三人群")["id"]
                 self.assertEqual(client.request("groupAnswer", gid=gid, accept=True), "ok")
             self.assertEqual(len(a.take("group", id=gid, pendingInvitations=0)["members"]), 3)
-            image = fixture_png()
             picture = folder / "原生图片 Native.png"
-            picture.write_bytes(image)
-            digest = hashlib.md5(image).hexdigest()
             for target, recipients, expected_gid in (
                 ("nwt:" + b.uid, [b], None),
                 ("group:" + gid, [b, c], gid),
             ):
+                image = fixture_png(1920, 1500) if expected_gid is None else fixture_png()
+                picture.write_bytes(image)
+                digest = hashlib.md5(image).hexdigest()
                 self.assertEqual(
                     a.request("sendImage", target=target, path=str(picture), key=digest, num="130"), "ok"
                 )
@@ -209,8 +225,7 @@ class NativeTest(unittest.TestCase):
                     m = receiver.take("message", gid=expected_gid, num="130", uid=a.uid)
                     self.assertEqual(m["parts"], [{"kind": "image", "key": digest}])
                     self.assertEqual(receiver.request("loadImage", uid=a.uid, key=digest), "ok")
-                    result = receiver.take("image", uid=a.uid, key=digest)
-                    self.assertEqual(base64.b64decode(result["data"]), image)
+                    self.assertEqual(receiver.image_bytes(a.uid, digest), image)
             self.assertEqual(
                 a.request(
                     "sendImage", target="nwt:" + b.uid, path=str(picture), key="f" * 32, num="140"
@@ -320,7 +335,7 @@ class NativeTest(unittest.TestCase):
             self.assertEqual(finished.call_count, 2)
 
         # Limit, file ID and digest mismatch all leave the individual image unavailable.
-        for fid, size in ((82, 4), (81, MAX_IMAGE + 1), (81, 4)):
+        for fid, size, reason in ((82, 4, "protocol"), (81, MAX_IMAGE + 1, "size"), (81, 4, "checksum")):
             with socket.socket() as listener:
                 listener.bind(("127.0.0.1", 0))
                 listener.listen(1)
@@ -339,10 +354,34 @@ class NativeTest(unittest.TestCase):
 
                 worker = threading.Thread(target=respond, daemon=True)
                 worker.start()
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ImageFailure, reason):
                     download("127.0.0.1", "127.0.0.1", listener.getsockname()[1], 81, digest)
                 worker.join(2)
                 self.assertFalse(worker.is_alive())
+
+    def test_clipboard_picture_retries_an_interrupted_first_connection(self):
+        import io
+
+        data = CLIPBOARD_PNG
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(2)
+            listener.settimeout(5)
+
+            def respond():
+                for attempt in range(2):
+                    conn, _ = listener.accept()
+                    with conn:
+                        frame(conn, 1, 500)
+                        if attempt:
+                            serve_stream(conn, io.BytesIO(data), 27, len(data), 0)
+
+            worker = threading.Thread(target=respond, daemon=True)
+            worker.start()
+            self.assertEqual(download("127.0.0.1", "127.0.0.1", listener.getsockname()[1],
+                                      27, "fba9f6bbf91bda6bba9b839ea3e1ee29"), data)
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
 
     def test_owner_restores_only_accepted_members(self):
         own, yes, no, other = (uuid.uuid4().hex for _ in range(4))
@@ -486,5 +525,43 @@ class NativeTest(unittest.TestCase):
             self.assertFalse(g.permits(gid, owner))
 
 
+def send_desktop_fixtures(folder):
+    # The installed desktop process listens on 127.0.0.1:9012; the fixture has its own endpoints.
+    sender = Endpoint(dict(uid="bc" * 16, nick="Clipboard QA", bind="127.0.0.2",
+                           discoveryPort=39011, enetPort=39012, interfaces=[], targets=["127.0.0.1"]))
+    until = time.monotonic() + 85
+    sent = False
+    try:
+        sender.net.connect("127.0.0.1", 9012)
+        while time.monotonic() < until:
+            sender.tick()
+            peer = next((s for s in sender.slots.values() if s.get("uid")), None)
+            if peer and not sent:
+                uid = peer["uid"]
+                for num, data in enumerate((CLIPBOARD_PNG, fixture_png(1920, 1500)), 1):
+                    path = folder / ("clipboard-%d.png" % num)
+                    path.write_bytes(data)
+                    digest = hashlib.md5(data).hexdigest()
+                    fid = sender.files.picture(str(path), digest, MAX_IMAGE)
+                    sender.files.pictures[fid]["peers"] = {uid: peer["ip"]}
+                    parts = [{"img": {"t": "feihu", "v": "%d|%s" % (fid, digest)}}]
+                    if num == 1:
+                        parts = [{"txt": {"t": "normal", "v": "截图前 before"}}] + parts + [
+                            {"txt": {"t": "normal", "v": "截图后 after"}}]
+                    rich = dict(app="shiyeline", type="0", ver="6.0", dt=parts)
+                    message = doc("X_SEND_MSG", fields(MSG_ID=num, MSG=json.dumps(rich, ensure_ascii=False)))
+                    if not sender.send_to(uid, 1004, message):
+                        raise RuntimeError("Could not send clipboard fixture")
+                sent = True
+            if sent and not peer:
+                return
+            time.sleep(0.01)
+    finally:
+        sender.close()
+
+
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    if len(sys.argv) == 3 and sys.argv[1] == "--desktop-peer":
+        send_desktop_fixtures(Path(sys.argv[2]))
+    else:
+        unittest.main(verbosity=2)

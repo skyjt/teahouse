@@ -236,7 +236,7 @@ class Files:
                 st = os.fstat(f.fileno())
                 if not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= limit:
                     raise ValueError("inline image size")
-                if sum(len(p["data"]) for p in self.pictures.values()) + st.st_size > 4 * limit:
+                if sum(len(p["data"]) for p in self.pictures.values()) + st.st_size > 64 * 1024 * 1024:
                     return None
                 data = f.read(st.st_size + 1)
             if len(data) != st.st_size or hashlib.md5(data).hexdigest() != digest:

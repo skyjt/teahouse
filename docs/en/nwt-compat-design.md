@@ -2,6 +2,10 @@
 
 > [简体中文](../nwt-compat-design.md) · **English**
 
+## Windows clipboard screenshots in 0.67.0-nwt.7
+
+Classic 3.4.3055 converts the test Windows clipboard bitmap to PNG. The receiver downloads it from the sender's advertised TCP port. Teahouse previews images up to 32 MiB, 8192 pixels per side, and 32 million pixels in total. The native helper verifies the length and MD5 before passing the image to the desktop in chunks. A transient network failure gets one retry. Failure bubbles show the cause and, for connection failures, the advertised port. The surrounding text and other images keep their original order.
+
 ## Cross-platform test packages in 0.67.0-nwt.6
 
 Linux, macOS and Windows test builds default to the same native Neiwangtong protocol. Each installer includes the Python interpreter and ENet library for its CPU architecture so native discovery can start offline. The test and stable editions use separate data directories. Windows has 32-bit and 64-bit installer and portable editions. Debian / UOS has amd64 and arm64 DEB and AppImage packages. macOS has disk images and ZIP archives. Before signing or archiving, the build starts the packaged endpoint, checks its command response and verifies that it exits cleanly.

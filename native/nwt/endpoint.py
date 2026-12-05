@@ -1,5 +1,6 @@
 """Private native-contact endpoint for the Teahouse test client. Commands arrive on its parent pipe."""
 
+import base64
 import errno
 import hashlib
 import ipaddress
@@ -225,10 +226,18 @@ class Endpoint:
         self.feedback_at[key] = time.monotonic()
         self.send_to(s["uid"], 1004, text_doc(info, secrets_number()))
 
-    def image_complete(self, uid, digest, data):
-        emit("image", uid=uid, key=digest, data=data)
+    def image_complete(self, uid, digest, data, reason=None, port=None):
+        if data is not None:
+            # Finish one verified image before starting the next, using small pipe records.
+            view = memoryview(data)
+            for offset in range(0, len(view), 48 * 1024):
+                encoded = base64.b64encode(view[offset : offset + 48 * 1024]).decode("ascii")
+                emit("imageChunk", uid=uid, key=digest, size=len(view), offset=offset, data=encoded)
+            emit("image", uid=uid, key=digest, size=len(view))
+            return
+        emit("image", uid=uid, key=digest, reason=reason, port=port)
         slot = self.slot_for(uid)
-        if not data and slot is not None:
+        if slot is not None:
             self.feedback(self.slots[slot], "media", "消息中的图片未能显示，请用发送文件重发原图。")
 
     def on_data(self, slot, s, payload):
