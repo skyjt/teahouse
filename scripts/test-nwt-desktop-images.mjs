@@ -39,7 +39,7 @@ async function evaluate(expression) {
   return response
 }
 
-const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, 100000)
+const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, 135000)
 try {
   await writeFile(join(profile, 'config.json'), JSON.stringify({ nick: 'Mac QA', setupDone: true,
     language: 'zh-CN', notifications: false, nwtMode: 'native', nwtEnabled: true, nwtTargets: ['127.0.0.1'] }))
@@ -64,7 +64,7 @@ try {
   await until(() => evaluate(`(async () => {
     const received = (await window.pantry.getNwt()).messages.filter(m => m.parts?.some(p => p.kind === 'image'))
     const images = received.flatMap(m => m.parts.filter(p => p.kind === 'image'))
-    if (!images.some(p => p.state === 'ready') || !images.some(p => p.reason === 'refused')) return false
+    if (!images.some(p => p.state === 'ready') || !images.some(p => p.state === 'failed' && ['refused', 'connect', 'unreachable', 'timeout'].includes(p.reason))) return false
     const row = [...document.querySelectorAll('button.nwt-row')].find(b => b.innerText.includes('Clipboard QA'))
     if (row) row.click()
     return Boolean(row)
@@ -73,7 +73,7 @@ try {
   await until(() => evaluate(`(() => {
     const retry = [...document.querySelectorAll('.nwt-chat article button')].find(b => b.innerText.includes('重新接收图片'))
     if (retry && !retry.disabled) { retry.click(); return true }
-  })()`), 'Could not retry the refused image in chat')
+  })()`), 'Could not retry the failed image in chat')
   const bubbles = await until(() => evaluate(`(() => {
     const rows = [...document.querySelectorAll('.nwt-chat article')]
     const rendered = rows.map(row => {

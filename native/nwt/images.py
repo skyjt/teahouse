@@ -23,6 +23,10 @@ class ConnectFailure(ImageFailure):
     """The connection failed before the sender returned any file data."""
 
 
+class CallbackUnavailable(ImageFailure):
+    """The sender did not finish binding its callback socket to this image."""
+
+
 def read_image(sock, fid, digest, deadline, requested=False):
     size = (read_offered_size if requested else offered_size)(sock, fid, deadline)
     if not 0 < size <= MAX_IMAGE:
@@ -67,8 +71,8 @@ def download(bind, ip, port, fid, digest):
 class ReverseImage:
     """One pending image at the sender's admitted address. Only its task may supply the data."""
 
-    def __init__(self, uid):
-        self.uid = uid
+    def __init__(self, uid, attempt):
+        self.uid, self.attempt = uid, attempt
         self.token = secrets.randbits(63) or 1
         self.condition = threading.Condition()
         self.queued = self.current = None
@@ -100,7 +104,11 @@ class ReverseImage:
                     binding = frame(sock, 100, 560, min(deadline, time.monotonic() + 2))
                     if struct.unpack_from("!Q", binding, 40)[0] != self.token:
                         continue
-                except (ValueError, OSError, struct.error):
+                except OSError:
+                    # An early close/reset can occur while Classic is still preparing the picture.
+                    deadline = min(deadline, time.monotonic() + 1)
+                    continue
+                except (ValueError, struct.error):
                     continue
                 try:
                     return read_image(sock, fid, digest, time.monotonic() + 30, requested=True)
@@ -112,7 +120,7 @@ class ReverseImage:
                     raise ImageFailure("timeout") from exc
                 except OSError as exc:
                     raise ImageFailure("transfer") from exc
-        raise ImageFailure(reason)
+        raise CallbackUnavailable(reason)
 
     def close(self):
         with self.condition:
@@ -189,14 +197,18 @@ class Images:
             if not task.done():
                 continue
             ip, port, fid, created = offer
+            if request:
+                request.close()
+                self.reverse.pop(ip, None)
             try:
                 data = task.result()
             except ImageFailure as exc:
-                if self.port and isinstance(exc, ConnectFailure) and time.monotonic() - created <= 120:
+                retry = isinstance(exc, CallbackUnavailable) and request and request.attempt == 1
+                if self.port and (isinstance(exc, ConnectFailure) or retry) and time.monotonic() - created <= 120:
                     # The size query must precede binding. Serialize callbacks at each sender address.
                     if ip in self.reverse:
                         continue
-                    callback = ReverseImage(key[0])
+                    callback = ReverseImage(key[0], request.attempt + 1 if request else 1)
                     if self.request_reverse(key[0], ip, callback.token):
                         self.reverse[ip] = callback
                         job = self.pool.submit(callback.pull, fid, key[1], str(exc))
@@ -205,9 +217,6 @@ class Images:
                 self.complete(*key, None, str(exc), port)
             else:
                 self.complete(*key, data)
-            if request:
-                request.close()
-                self.reverse.pop(ip, None)
             del self.pending[key]
         while self.waiting and len(self.pending) < 3:
             key, offer = self.waiting.popitem(last=False)

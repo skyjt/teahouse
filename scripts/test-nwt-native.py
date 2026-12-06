@@ -26,7 +26,7 @@ RUNTIME = Path(os.environ.get("NWT_TEST_RUNTIME", Path(__file__).resolve().paren
 sys.path.insert(0, str(RUNTIME))
 from endpoint import Endpoint
 from groups import Groups
-from images import MAX_IMAGE, ImageFailure, Images, download
+from images import MAX_IMAGE, ConnectFailure, ImageFailure, Images, download
 from files import Files, packet, frame, serve_stream
 from wire import STOCK_FACES, doc, fields, parse_doc, profile, read_content, text_doc
 from wire_codec import decode_payload, encode_payload
@@ -422,34 +422,37 @@ class NativeTest(unittest.TestCase):
             while not condition() and time.monotonic() < until:
                 images.tick()
                 time.sleep(0.005)
-            self.assertTrue(condition())
+            self.assertTrue(condition(), (callbacks, results))
         def connect():
             sock = socket.create_connection((address, images.port), timeout=2)
             images.tick()
             return sock
-        # Closing an image port must start a callback only for a fresh offer from this peer.
-        with socket.socket() as unavailable:
-            unavailable.bind((address, 0))
-            port = unavailable.getsockname()[1]
+        # Exercise callback sequencing independently of the OS's timeout for a dropped SYN.
+        # The packaged UI test makes its own real direct connection to an unavailable port.
+        with patch("images.download", side_effect=ConnectFailure("refused")):
+            port = 9013
             for fid, digest in digests.items():
                 images.offer(uid, address, port, {"fileId": fid, "key": digest})
                 images.load(uid, digest, address)
                 images.load(uid, digest, address)
             wait_for(lambda: len(callbacks) == 1)
+            with connect() as interrupted:
+                frame(interrupted, 1, 500)
+            wait_for(lambda: len(callbacks) == 2)
             with connect() as stale:
                 frame(stale, 1, 500)
-                stale.sendall(packet(100, 560, callbacks[0] ^ 1))
+                stale.sendall(packet(100, 560, callbacks[0]))
                 self.assertEqual(stale.recv(1), b"")
             self.assertEqual(results, [])
             for index in range(2):
-                wait_for(lambda: len(callbacks) == index + 1)
+                wait_for(lambda: len(callbacks) == index + 2)
                 with connect() as peer:
                     fid = struct.unpack_from("!Q", frame(peer, 1, 500), 40)[0]
-                    peer.sendall(packet(100, 560, callbacks[index]))
+                    peer.sendall(packet(100, 560, callbacks[index + 1]))
                     serve_stream(peer, io.BytesIO(data[fid]), fid, len(data[fid]), 0)
                 wait_for(lambda: len(results) == index + 1)
                 self.assertEqual(results[index], (uid, digests[fid], data[fid]))
-        self.assertEqual(len(set(callbacks)), 2)
+        self.assertEqual(len(set(callbacks)), 3)
 
     def test_image_connection_failure_reasons(self):
         for code, expected in ((errno.ECONNREFUSED, "refused"), (errno.EHOSTUNREACH, "unreachable"),
@@ -648,10 +651,11 @@ def send_desktop_fixtures(folder):
     # address consistent on both macOS and Linux.
     sender = ClipboardPeer(dict(uid="bc" * 16, nick="Clipboard QA", bind="127.0.0.1",
                            discoveryPort=39011, enetPort=39012, interfaces=[], targets=["127.0.0.1"]))
-    # A bound, non-listening port guarantees the second picture can only arrive by callback.
-    retry_port = socket.socket()
-    retry_port.bind(("127.0.0.1", 0))
-    until = time.monotonic() + 85
+    # Release an ephemeral port without listening. A bound BSD socket may silently drop SYNs.
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        unavailable_port = reservation.getsockname()[1]
+    until = time.monotonic() + 125
     sent = False
     try:
         sender.beacon("127.0.0.1", port=9011)
@@ -663,7 +667,7 @@ def send_desktop_fixtures(folder):
                 print("Desktop peer completed the native handshake", file=sys.stderr, flush=True)
                 for num, data in enumerate((CLIPBOARD_PNG, fixture_png(1920, 1500)), 1):
                     if num == 2:
-                        sender.send_to(uid, 1000, profile(sender.nick, sender.corp, retry_port.getsockname()[1]))
+                        sender.send_to(uid, 1000, profile(sender.nick, sender.corp, unavailable_port))
                     path = folder / ("clipboard-%d.png" % num)
                     path.write_bytes(data)
                     digest = hashlib.md5(data).hexdigest()
@@ -685,7 +689,6 @@ def send_desktop_fixtures(folder):
                 return
             time.sleep(0.01)
     finally:
-        retry_port.close()
         sender.close()
 
 
