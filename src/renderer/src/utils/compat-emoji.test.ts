@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AVATAR_EMOJIS, avatarEmojiIndex, avatarText } from './avatar'
 import { COMPAT_EMOJIS, compatEmojiItem, emojiSafePlainText, splitEmojiText } from './compat-emoji'
-import { splitNwtEmojiText } from './nwt-emoji'
-import stockFaces from '../../../../native/nwt/stock-faces.json'
+import { nwtStockFaces, splitNwtEmojiText } from './nwt-emoji'
 import { emojiToTwemojiCode, twemojiUrl } from './twemoji-assets'
 
 describe('compat emoji rendering helpers', () => {
@@ -52,8 +51,9 @@ describe('compat emoji rendering helpers', () => {
   })
 
   it('内网通原创表情有离线图标或原名，夹在文字中仍能按顺序显示', () => {
-    for (const symbol of Object.values(stockFaces)) {
-      if (symbol.startsWith('[')) continue
+    for (const display of nwtStockFaces) {
+      const symbol = display.split('[', 1)[0]
+      if (!symbol) continue
       expect(splitNwtEmojiText(symbol)).toEqual([{ text: symbol, emoji: true }])
       expect(twemojiUrl(emojiToTwemojiCode(symbol))).toBeTruthy()
     }

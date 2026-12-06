@@ -346,12 +346,15 @@ class NativeTest(unittest.TestCase):
         self.assertIsNone(parse_doc(1004, b"<!DOCTYPE x><X_SEND_MSG/>"))
 
     def test_original_picker_in_private_and_group_chat(self):
-        self.assertEqual(set(STOCK_FACES), {str(i) for i in range(1251, 1335)})
+        self.assertEqual({key for key in STOCK_FACES if key.isdigit()}, {str(i) for i in range(1251, 1335)})
+        self.assertEqual(len(STOCK_FACES), 84 * 2 + 15)
+        self.assertEqual((STOCK_FACES["101.gif"], STOCK_FACES["2001.gif"], STOCK_FACES["2017.gif"]),
+                         ("😀", "😤[小作]", "🎉[儿童节]"))
         self.assertEqual([STOCK_FACES[k] for k in ("1252", "1289", "1294", "1334")],
                          ["🤭", "[抠鼻子]", "🤝", "💩"])
-        entries = [{"img": {"t": "feihu", "v": str(i)}} for i in range(1251, 1335)]
+        entries = [{"img": {"t": "feihu", "v": key}} for key in STOCK_FACES]
         rich = json.dumps(dict(app="shiyeline", type="0", dt=entries))
-        expected = "".join(STOCK_FACES[str(i)] for i in range(1251, 1335))
+        expected = "".join(STOCK_FACES.values())
         sender = dict(uid="a" * 32, ip="127.0.0.2", name="Sender")
         for cmd, tag in ((1004, "X_SEND_MSG"), (3011, "X_QGROUP_SEND_MSG")):
             endpoint = Endpoint.__new__(Endpoint)
@@ -669,7 +672,8 @@ def send_desktop_fixtures(folder):
                     parts = [{"img": {"t": "feihu", "v": "%d|%s" % (fid, digest)}}]
                     if num == 1:
                         parts = [{"txt": {"t": "normal", "v": "截图前 before"}},
-                                 {"img": {"t": "feihu", "v": "1252"}}] + parts + [
+                                 {"img": {"t": "feihu", "v": "1252"}},
+                                 {"img": {"t": "feihu", "v": "2001.gif"}}] + parts + [
                             {"txt": {"t": "normal", "v": "截图后 after"}}]
                     rich = dict(app="shiyeline", type="0", ver="6.0", dt=parts)
                     message = doc("X_SEND_MSG", fields(MSG_ID=num, MSG=json.dumps(rich, ensure_ascii=False)))

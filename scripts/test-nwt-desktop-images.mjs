@@ -80,10 +80,10 @@ try {
       const img = row.querySelector('.inline-image img')
       return img ? [img.naturalWidth, img.naturalHeight] : row.querySelector('p')?.textContent
     })
-    const face = rows[0]?.querySelector('.compat-emoji img')
-    return face?.naturalWidth > 0 && rendered.length === 4 && rendered.filter(x => Array.isArray(x) && x[0] > 0).length === 2 && rendered
+    const faces = [...(rows[0]?.querySelectorAll('.compat-emoji img') ?? [])]
+    return faces.length === 2 && faces.every(face => face.naturalWidth > 0) && rendered.length === 4 && rendered.filter(x => Array.isArray(x) && x[0] > 0).length === 2 && rendered
   })()`), 'Clipboard images did not decode in the packaged chat')
-  assert.deepEqual(bubbles, ['截图前 before🤭', [7, 5], '截图后 after', [1920, 1500]])
+  assert.deepEqual(bubbles, ['截图前 before🤭😤[小作]', [7, 5], '截图后 after', [1920, 1500]])
   console.log('Packaged desktop displayed the Windows clipboard sample and a PNG larger than 8 MiB over the reverse connection after clicking Retry with the direct port still closed.')
 } catch (error) {
   if (socket?.readyState === WebSocket.OPEN) {

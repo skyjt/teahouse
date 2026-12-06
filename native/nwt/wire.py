@@ -13,9 +13,11 @@ from xml.sax.saxutils import escape
 ID = re.compile(r"[0-9a-fA-F]{32}\Z")
 MAX_TEXT = 4096
 IMAGE_REF = re.compile(r"([1-9][0-9]{0,19})\|([0-9a-fA-F]{32})\Z")
-# The 3.4.3055 “原创” picker sends these numeric IDs without a downloadable image.
-# Use a bundled equivalent, or the sender's label when there is no close equivalent.
-STOCK_FACES = json.loads(Path(__file__).with_name("stock-faces.json").read_text(encoding="utf-8"))
+# Classic's shipped palettes refer to local artwork by ID or bare filename, with no file server.
+_catalog = json.loads(Path(__file__).with_name("stock-faces.json").read_text(encoding="utf-8"))
+STOCK_FACES = dict(_catalog["bus"])
+for _number, (_filename, _display) in _catalog["original"].items():
+    STOCK_FACES[_number] = STOCK_FACES[_filename] = _display
 # Sending uses the four stock buttons available in the composer.
 FACE_IDS = {"😀": "1251", "😍": "1288", "👍": "1297", "🍎": "1319"}
 TAGS = {

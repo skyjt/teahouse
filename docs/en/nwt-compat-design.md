@@ -4,7 +4,7 @@
 
 ## Classic emoticons and screenshot callbacks in 0.67.0-nwt.9
 
-The receiver recognizes all 84 numeric IDs in the classic 3.4.3055 original emoticon palette in both private and group chat. It uses local artwork for 78 IDs and the original Chinese label for six. The animated bus pack and custom stickers have separate representations.
+The receiver recognizes all 84 numeric IDs in the classic 3.4.3055 original emoticon palette in both private and group chat. It uses local artwork for 78 IDs and the original Chinese label for six. The 15 built-in bus stickers use bare GIF filenames. Teahouse displays a local static symbol and the original Chinese label for each. Both palettes work offline.
 
 If the direct connection to the sender’s advertised image port fails, Teahouse requests a callback on the established conversation. Classic returns the task binding after receiving a complete size query for the offered file ID. Teahouse matches the address and one-time task ID before receiving file data, then checks size and MD5. Callbacks to the same sender run one at a time. If neither direction connects, the image bubble shows the direct failure and offers a retry while the peer and its offer are available.
 
