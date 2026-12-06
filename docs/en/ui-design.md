@@ -12,7 +12,7 @@
 
 Teahouse uses the familiar structure of a stable desktop messenger, with restrained material, spacing, and feedback principles inspired by Apple platform design.
 
-- **Mist blue:** `#4E79AF` for primary actions and selection, slate-blue navigation `#354F75`, pale blue-gray lists and white content. Preserve the teacup brand and user-selected avatar colors.
+- **Fog blue, paper and ink:** the light theme anchors the window with an ink rail (`#304866 → #233952`), pale blue-gray lists (`#F2F5F8`), a paper chat canvas (`#F7F9FB`), and primary `#416D9F`. Received bubbles stay white while sent bubbles use pale blue. The dark theme uses primary `#86ADE0`, chat canvas `#18212C`, and rail `#22354B → #162639` with the same selection, border, and radius treatment. Preserve the teacup brand and user-selected avatar colors.
 - **System typography:** PingFang SC, Microsoft YaHei, and Noto Sans CJK fallbacks; 14px body text.
 - **Project-owned line icons:** 1.6px rounded strokes, current-color inheritance, and no emoji as system controls.
 - **Local cross-platform emoji:** bundled Twemoji SVG subsets support Windows 7 and UOS without a color emoji font. Clipboard and protocol retain original UTF-8 characters.
@@ -20,7 +20,7 @@ Teahouse uses the familiar structure of a stable desktop messenger, with restrai
 - **Restrained motion:** 150–220ms easing, immediate pointer-down scale around 0.97–0.98, no decorative loops, and a reduced-motion path.
 - **Purposeful material:** structural panes use lightweight surfaces and borders. Blur is reserved for actual overlays and is disabled in software-rendered Windows/Linux profiles.
 - **Consistent shape scale:** 8–10px controls, 12–16px cards/panels, and 999px pills.
-- **Token discipline:** every color, type size, radius, shadow, and motion value comes from `styles/tokens.css`.
+- **Token discipline:** every color, type size, radius, shadow, and motion value comes from `styles/tokens.css`; LIGHT/DARK switching changes tokens only, never structure, control heights, or interaction paths.
 
 Naive UI 2.43.2 provides standard form, search, and common action primitives through centralized Teahouse theme overrides. Navigation, chat bubbles, media/file/game cards, capture, image viewing, brand, and specialized cabinet interactions remain project components.
 

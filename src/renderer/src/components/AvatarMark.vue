@@ -104,7 +104,6 @@ watch(imageKey, () => {
   max-height: 14px;
   border-radius: 50%;
   border: 2px solid var(--bg-window);
-  box-sizing: border-box;
 }
 .status-dot.is-online {
   background: var(--online);

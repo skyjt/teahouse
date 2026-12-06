@@ -426,7 +426,6 @@ onUnmounted(() => {
   gap: 18px;
   width: 100%;
   min-height: 32px;
-  box-sizing: border-box;
   border: none;
   background: transparent;
   color: var(--text-1);

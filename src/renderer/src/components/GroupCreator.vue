@@ -263,8 +263,6 @@ onUnmounted(() => {
 
 <style scoped>
 .mask[open] {
-  padding: 0;
-  margin: 0;
   border: 0;
   width: 100%;
   height: 100%;
@@ -287,7 +285,7 @@ onUnmounted(() => {
   overscroll-behavior: contain;
   background: var(--bg-window);
   border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-overlay);
   padding: 18px 20px;
   box-shadow: var(--shadow-float);
 }

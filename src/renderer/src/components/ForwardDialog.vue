@@ -162,10 +162,9 @@ onBeforeUnmount(() => {
   width: min(380px, calc(100vw - 48px));
   max-height: calc(100vh - 48px);
   overflow: hidden;
-  box-sizing: border-box;
   background: var(--material-strong);
   border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-overlay);
   padding: 18px 20px;
   box-shadow: var(--highlight-edge), var(--shadow-float);
   animation: forward-dialog-in var(--motion-enter) var(--ease-out);
@@ -195,7 +194,6 @@ h3 {
   flex-shrink: 0;
   width: 100%;
   min-width: 0;
-  box-sizing: border-box;
   padding: 8px 10px;
   margin-bottom: 10px;
   border: 1px solid var(--line);
@@ -288,7 +286,7 @@ h3 {
   color: var(--on-primary);
   font-size: 13px;
   padding: 6px 18px;
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-control);
   cursor: pointer;
 }
 .primary:disabled {
@@ -297,7 +295,7 @@ h3 {
 .ghost {
   border: 1px solid var(--line);
   background: transparent;
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-control);
   font-size: 13px;
   padding: 6px 14px;
   cursor: pointer;

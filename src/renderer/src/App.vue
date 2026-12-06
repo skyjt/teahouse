@@ -806,7 +806,7 @@ onUnmounted(() => {
       />
       <CabinetList v-else-if="tab === 'cabinet'" />
       <ConvList v-else-if="tab === 'chat'" @compat="openNwtChat" @native="nwt.activeKey = ''" />
-      <PeerList v-else ref="contactsList" @compat="openNwtChat" @select="onSelectPeer" @chat="chatWith" />
+      <PeerList v-else ref="contactsList" :selected-id="selectedPeerId" @compat="openNwtChat" @select="onSelectPeer" @chat="chatWith" />
       </div>
     </aside>
 
@@ -926,8 +926,8 @@ onUnmounted(() => {
   /* 保持 68px 导航宽度与 mac 红绿灯预留区。 */
   width: 68px;
   flex: 0 0 68px;
-  background: var(--rail-bg);
-  border-right: 1px solid var(--line);
+  background: linear-gradient(165deg, var(--rail-bg), var(--rail-end));
+  border-right: 1px solid var(--rail-end);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1078,7 +1078,6 @@ onUnmounted(() => {
 }
 .self-card-detail dd {
   min-width: 0;
-  margin: 0;
   color: var(--text-2);
   font-size: 12px;
   font-weight: 500;
@@ -1113,7 +1112,7 @@ onUnmounted(() => {
   width: 40px;
   height: 40px;
   border: none;
-  border-radius: 8px;
+  border-radius: 10px;
   appearance: none;
   -webkit-appearance: none;
   outline: none;
@@ -1170,7 +1169,7 @@ onUnmounted(() => {
 .rail-btn.active:hover {
   background: var(--rail-active);
   color: #ffffff;
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16);
 }
 .rail-btn:active:not(.is-disabled) {
   background: var(--rail-active);
@@ -1352,7 +1351,7 @@ onUnmounted(() => {
   height: 16px;
   border-radius: 8px;
   background: var(--badge);
-  color: #fff;
+  color: var(--on-badge);
   font-size: 10px;
   display: grid;
   place-items: center;
@@ -1426,7 +1425,6 @@ onUnmounted(() => {
      padding-top 32px 让出拖拽带与 mac 红绿灯，与 .head 一致 */
   height: 84px;
   flex: 0 0 84px;
-  box-sizing: border-box;
   padding: 32px 14px 0;
   display: flex;
   gap: 8px;
@@ -1514,7 +1512,6 @@ onUnmounted(() => {
   box-shadow: inset 0 0 0 1px rgba(196, 138, 18, 0.18);
 }
 .scan-confirm-card h3 {
-  margin: 0;
   font-size: 15px;
   font-weight: 600;
   color: var(--text-1);
@@ -1528,7 +1525,6 @@ onUnmounted(() => {
 }
 .scan-confirm-list {
   margin: 12px 0 0;
-  padding: 0;
   list-style: none;
   display: flex;
   flex-direction: column;
@@ -1552,7 +1548,6 @@ onUnmounted(() => {
   color: var(--text-1);
   letter-spacing: 0.01em;
   background: transparent;
-  padding: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1572,41 +1567,6 @@ onUnmounted(() => {
   margin-top: 16px;
   padding-top: 14px;
   border-top: 1px solid var(--line);
-}
-.scan-confirm-actions button {
-  height: 32px;
-  padding: 0 14px;
-  border-radius: var(--radius-panel);
-  font-size: 13px;
-  cursor: pointer;
-  transition:
-    background 0.12s ease,
-    border-color 0.12s ease,
-    color 0.12s ease,
-    filter 0.12s ease,
-    transform 0.1s ease;
-}
-.scan-confirm-cancel {
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--text-2);
-}
-.scan-confirm-cancel:hover {
-  border-color: var(--primary);
-  color: var(--primary);
-}
-.scan-confirm-cancel:active,
-.scan-confirm-go:active {
-  transform: scale(0.98);
-}
-.scan-confirm-go {
-  border: none;
-  background: var(--primary);
-  color: var(--on-primary);
-  font-weight: 600;
-}
-.scan-confirm-go:hover {
-  filter: brightness(0.96);
 }
 @keyframes scan-confirm-fade {
   from {
@@ -1630,13 +1590,6 @@ onUnmounted(() => {
   .scan-confirm-mask,
   .scan-confirm-card {
     animation: none;
-  }
-  .scan-confirm-actions button {
-    transition: none;
-  }
-  .scan-confirm-cancel:active,
-  .scan-confirm-go:active {
-    transform: none;
   }
 }
 

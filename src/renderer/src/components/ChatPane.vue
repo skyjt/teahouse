@@ -36,6 +36,7 @@ import {
 } from '../utils/recall'
 import AvatarMark from './AvatarMark.vue'
 import MessageRow from './MessageRow.vue'
+import MessageTimeline from './MessageTimeline.vue'
 import EmojiPanel from './EmojiPanel.vue'
 import GroupPanel from './GroupPanel.vue'
 import FileCabinetPanel from './FileCabinetPanel.vue'
@@ -475,7 +476,7 @@ onBeforeUnmount(saveConversationDraft)
 
 
 watch(draft, (next, prev) => {
-  void nextTick(syncInputMirrorScroll)
+  if (draftUsesEmojiMirror.value) void nextTick(syncInputMirrorScroll)
   // 用户一改草稿，捕获的表格素材就与输入框对不上了，直接收起提示条（决议 #270）
   if (tablePasteHint.value && !tablePasteHintIntact(draft.value, tablePasteHint.value)) {
     clearTablePasteHint()
@@ -1623,6 +1624,7 @@ async function onDrop(event: DragEvent): Promise<void> {
       <div ref="scrollArea" class="msgs" @scroll="onScroll">
       <div ref="msgsContent" class="msgs-content">
       <div v-if="loadingEarlier" class="sep">{{ tr('加载更早的消息…') }}</div>
+      <MessageTimeline>
       <MessageRow
         v-for="(msg, i) in chatStore.activeMessages"
         :key="msg.id"
@@ -1645,6 +1647,7 @@ async function onDrop(event: DragEvent): Promise<void> {
         @participate-pk="sendPk"
         @resend="chatStore.resend"
       />
+      </MessageTimeline>
       </div>
       </div>
       <Transition name="jump-latest">
@@ -1945,7 +1948,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 
 <style scoped src="../styles/chat-surface.css"></style>
 <style scoped>
-.screen-status { margin: 0; padding: 8px 16px; color: var(--text-2); background: var(--bg-list); font-size: var(--font-sm); border-bottom: 1px solid var(--line); }
+.screen-status { padding: 8px 16px; color: var(--text-2); background: var(--bg-list); font-size: var(--font-sm); border-bottom: 1px solid var(--line); }
 .drop-mask {
   position: absolute;
   inset: 0;
@@ -2568,7 +2571,6 @@ async function onDrop(event: DragEvent): Promise<void> {
   gap: 18px;
   width: 100%;
   min-height: 32px;
-  box-sizing: border-box;
   border: none;
   background: transparent;
   color: var(--text-1);
@@ -2612,7 +2614,6 @@ async function onDrop(event: DragEvent): Promise<void> {
 .input {
   position: relative;
   display: block;
-  box-sizing: border-box;
   width: 100%;
   height: 100%;
   border: none;
@@ -2665,7 +2666,6 @@ async function onDrop(event: DragEvent): Promise<void> {
 }
 .input-mirror-content {
   min-height: 100%;
-  padding: 0;
   will-change: transform;
 }
 /* emoji 占位槽：宽度由脚本按 textarea 字体逐字符测量，保证与底层文本逐一对齐；

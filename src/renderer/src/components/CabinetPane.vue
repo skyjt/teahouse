@@ -496,7 +496,7 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--font-lg);
+  font-size: 17px;
   font-weight: 650;
 }
 
@@ -528,7 +528,8 @@ onUnmounted(() => {
   display: flex;
   gap: 2px;
   padding: 2px;
-  border-radius: var(--radius-panel);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-control);
   background: var(--surface-hover);
 }
 
@@ -670,7 +671,7 @@ onUnmounted(() => {
 .row-name {
   flex: 1;
   min-width: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -889,7 +890,6 @@ onUnmounted(() => {
 }
 
 .foot-hint {
-  margin: 0;
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--text-3);

@@ -85,9 +85,9 @@ function openNetworkSettings(): void {
   </section>
 </template>
 <style scoped>
-.nwt-pane { box-sizing: border-box; width: 100%; height: 100%; overflow: auto; padding: 24px; color: var(--text); }
+.nwt-pane { width: 100%; height: 100%; overflow: auto; padding: 40px 24px 24px; color: var(--text-1); }
 .nwt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-h2 { margin: 0; font-size: 18px; }
+h2 { margin: 0; font-size: 20px; }
 h3 { margin: 28px 0 0; font-size: 15px; }
 form, .target { display: flex; align-items: center; gap: 10px; }
 .target { justify-content: space-between; margin-top: 10px; }
@@ -97,6 +97,6 @@ form, .target { display: flex; align-items: center; gap: 10px; }
 p { color: var(--text-2); } [role=alert], [role=status] { color: var(--danger); }
 .create-group { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; }
 .create-group form { flex-direction: column; align-items: flex-start; margin-top: 10px; }
-.create-group fieldset { display: grid; gap: 4px; width: 100%; max-height: 160px; overflow: auto; box-sizing: border-box; border: 1px solid var(--line); }
+.create-group fieldset { display: grid; gap: 4px; width: 100%; max-height: 160px; overflow: auto; border: 1px solid var(--line); }
 .create-group [role=status] { color: var(--text-2); }
 </style>

@@ -238,7 +238,6 @@ function lastSeenLabel(peer: PeerView): string {
   min-width: 0;
 }
 h2 {
-  margin: 0;
   font-size: 22px;
   line-height: 1.25;
   font-weight: 600;

@@ -60,11 +60,11 @@
 
 .bubble {
   max-width: 100%;
-  padding: 9px 12px;
+  padding: 8px 12px;
   border: 1px solid transparent;
   border-radius: var(--radius-panel);
   font-size: 15px;
-  line-height: 1.5;
+  line-height: 1.55;
   word-break: break-word;
   white-space: pre-wrap;
   user-select: text;
@@ -72,12 +72,14 @@
 
 .row.peer .bubble {
   background: var(--bubble-peer);
-  border-color: transparent;
+  border-color: var(--bubble-peer-edge);
+  border-bottom-left-radius: 4px;
   box-shadow: none;
 }
 
 .row.mine .bubble {
   background: var(--bubble-mine);
-  border-color: transparent;
+  border-color: var(--bubble-mine-edge);
+  border-bottom-right-radius: 4px;
   box-shadow: none;
 }

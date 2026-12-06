@@ -227,7 +227,7 @@ function confirmRemove(): void {
   overflow-y: auto;
   overscroll-behavior: contain;
   flex: 1;
-  padding: 0 0 10px;
+  padding: 4px 6px 10px;
 }
 .conv {
   width: 100%;
@@ -239,10 +239,9 @@ function confirmRemove(): void {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 60px;
-  margin: 0;
-  padding: 9px 14px;
-  border-radius: 0;
+  min-height: 58px;
+  padding: 8px 9px;
+  border-radius: var(--radius-control);
   cursor: pointer;
   transition: background-color var(--motion-feedback) ease;
 }
@@ -257,26 +256,17 @@ function confirmRemove(): void {
 .conv.active,
 .conv.active:hover {
   background: var(--surface-selected);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--primary-border);
 }
 .conv.active .conv-name {
-  color: var(--text-1);
   font-weight: 650;
 }
 .conv.active .conv-time,
 .conv.active .conv-preview {
   color: var(--text-2);
 }
-.conv.active .mention {
-  color: var(--badge);
-}
-.conv.active .flag {
-  color: var(--primary);
-  border-color: rgba(var(--primary-rgb), 0.35);
-}
 .conv.active .flag.muted {
   color: var(--text-2);
-  border-color: var(--line);
 }
 .conv:focus-visible {
   outline: 2px solid var(--primary);
@@ -324,21 +314,22 @@ function confirmRemove(): void {
 }
 .flag {
   font-style: normal;
-  color: var(--primary);
-  border: 1px solid var(--primary);
+  color: var(--primary-hover);
+  background: var(--primary-weak);
+  border: 0;
   border-radius: 5px;
   font-size: 10px;
-  padding: 0 3px;
+  padding: 1px 4px;
   margin-right: 3px;
 }
 .flag.muted {
   color: var(--text-3);
-  border-color: var(--text-3);
 }
 .conv-time {
   font-size: 12px;
   color: var(--text-3);
   flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 .conv-preview {
   flex: 1;
@@ -358,7 +349,7 @@ function confirmRemove(): void {
   height: 18px;
   border-radius: var(--radius-panel);
   background: var(--badge);
-  color: #fff;
+  color: var(--on-badge);
   font-size: 11px;
   display: grid;
   place-items: center;
@@ -366,8 +357,8 @@ function confirmRemove(): void {
   flex-shrink: 0;
 }
 .badge.muted {
-  background: var(--offline);
-  color: #fff;
+  background: var(--surface-hover);
+  color: var(--text-2);
 }
 .conv-menu {
   position: fixed;

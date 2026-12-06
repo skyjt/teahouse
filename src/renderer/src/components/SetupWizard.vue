@@ -150,7 +150,7 @@ async function finish(): Promise<void> {
 .mask {
   position: fixed;
   inset: 0;
-  background: var(--bg-chat);
+  background: var(--bg-list);
   display: grid;
   place-items: center;
   z-index: 10;
@@ -162,7 +162,7 @@ async function finish(): Promise<void> {
   overscroll-behavior: contain;
   border: 1px solid var(--line);
   background: var(--bg-window);
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-overlay);
   box-shadow: var(--shadow-float);
   padding: 32px 36px 28px;
   text-align: center;
@@ -285,5 +285,5 @@ async function finish(): Promise<void> {
 
 <style scoped>
 .language-choice { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 16px; font-size: 12px; color: var(--text-2); }
-.language-choice select { color: var(--text-1); background: var(--bg-window); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.language-choice select { color: var(--text-1); background: var(--bg-window); border: 1px solid var(--line); border-radius: var(--radius-control); padding: 4px 8px; }
 </style>

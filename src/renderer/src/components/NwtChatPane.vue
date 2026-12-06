@@ -23,6 +23,7 @@ import { separatorTime } from '../utils/time'
 import { usePendingAttachments, type PendingAttachment } from '../utils/pending-attachments'
 import { useChatInputResize } from '../utils/chat-input-resize'
 import CompatEmoji from './CompatEmoji.vue'
+import MessageTimeline from './MessageTimeline.vue'
 import NwtInlineImage from './NwtInlineImage.vue'
 import { splitNwtEmojiText } from '../utils/nwt-emoji'
 import AvatarMark from './AvatarMark.vue'
@@ -321,6 +322,7 @@ function onKey(event: KeyboardEvent): void {
     </header>
 
     <div ref="log" class="msgs" role="log" @scroll.passive="onScroll" :aria-label="tr('兼容会话')">
+      <MessageTimeline>
       <template v-for="(m, index) in bubbles" :key="m.id">
         <div v-if="shouldShowSeparator(m.at, index ? bubbles[index - 1].at : null)" class="sep">{{ separatorTime(m.at) }}</div>
         <article class="row" :class="m.state === 'received' ? 'peer' : 'mine'">
@@ -356,6 +358,7 @@ function onKey(event: KeyboardEvent): void {
           </div>
         </article>
       </template>
+      </MessageTimeline>
     </div>
 
     <footer class="input-area">
@@ -465,7 +468,7 @@ function onKey(event: KeyboardEvent): void {
 .file-actions { display: flex; align-items: center; gap: 2px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
 .message-meta { align-self: flex-end; margin: 1px 3px 0; }
 .row.peer .message-meta { align-self: flex-start; }
-.input { position: relative; display: block; box-sizing: border-box; width: 100%; height: 100%; border: 0; outline: 0; resize: none; font: inherit; font-size: 14px; line-height: 1.5; background: transparent; color: var(--text-1); padding: 5px 0 0; user-select: text; }
+.input { position: relative; display: block; width: 100%; height: 100%; border: 0; outline: 0; resize: none; font: inherit; font-size: 14px; line-height: 1.5; background: transparent; color: var(--text-1); padding: 5px 0 0; user-select: text; }
 .input::placeholder { color: var(--text-3); }
 .face-row { display: flex; align-items: center; gap: 4px; margin: -2px 0 7px; }
 .face-row button { width: 32px; height: 32px; border: 0; border-radius: var(--radius-control); background: transparent; cursor: pointer; font-size: 19px; }

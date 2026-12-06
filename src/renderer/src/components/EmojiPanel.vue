@@ -157,7 +157,6 @@ async function importStickers(): Promise<void> {
   padding: 8px;
   display: grid;
   gap: 2px;
-  box-sizing: border-box;
 }
 .emoji-grid {
   grid-template-columns: repeat(8, 1fr);

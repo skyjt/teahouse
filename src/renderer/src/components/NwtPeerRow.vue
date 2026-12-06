@@ -20,14 +20,39 @@ defineEmits<{ open: [ip: string] }>()
 </template>
 
 <style scoped>
-.nwt-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 14px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
-.nwt-row:hover, .nwt-row.active { background: var(--hover); }
-.avatar { width: 36px; height: 36px; flex: none; }
+.nwt-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 58px;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--motion-feedback) ease;
+}
+.nwt-row:hover { background: var(--surface-hover); }
+.nwt-row:active { background: var(--surface-pressed); }
+.nwt-row.active,
+.nwt-row.active:hover {
+  background: var(--surface-selected);
+  box-shadow: inset 0 0 0 1px var(--primary-border);
+}
+.nwt-row:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.avatar { width: var(--avatar-list); height: var(--avatar-list); flex: none; }
 .details { display: grid; gap: 3px; min-width: 0; flex: 1; }
 .line { display: flex; align-items: center; gap: 6px; }
 strong, .sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 strong { font-size: 14px; font-weight: 550; }
-.source { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--primary); white-space: nowrap; font-size: 10px; }
+.source { border: 1px solid var(--primary-border); border-radius: 4px; padding: 0 4px; color: var(--primary); white-space: nowrap; font-size: 10px; }
 .sub { color: var(--text-2); font-size: 12px; }
-.unread { border-radius: 12px; padding: 1px 6px; background: var(--primary); color: white; }
+.unread { border-radius: 12px; padding: 1px 6px; background: var(--badge); color: var(--on-badge); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  .nwt-row { transition: none; }
+}
 </style>

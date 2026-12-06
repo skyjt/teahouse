@@ -1634,8 +1634,8 @@ async function confirmRemove(cidr: string): Promise<void> {
   --r-card: var(--radius-panel);
   --r-control: var(--radius-control);
   --r-pill: var(--radius-pill);
-  --fs-title: 20px;
-  --fs-section: 15px;
+  --fs-title: 22px;
+  --fs-section: 16px;
   --fs-body: var(--font-sm);
   --fs-aux: var(--font-xs);
   display: flex;
@@ -1643,7 +1643,7 @@ async function confirmRemove(cidr: string): Promise<void> {
   isolation: isolate;
   height: 100vh;
   min-width: 620px;
-  background: var(--bg-chat);
+  background: var(--bg-window);
   color: var(--text-1);
 }
 
@@ -1666,7 +1666,7 @@ async function confirmRemove(cidr: string): Promise<void> {
   overflow-y: auto;
   overscroll-behavior: contain;
   border-right: 1px solid var(--line);
-  background: var(--primary-weak);
+  background: var(--material-panel);
   box-shadow: none;
   padding: 32px 8px 14px; /* 顶部让出拖拽带与 mac 红绿灯 */
   display: flex;
@@ -1678,8 +1678,8 @@ async function confirmRemove(cidr: string): Promise<void> {
 }
 .sidebar-heading h2 {
   margin: 0 0 2px;
-  font-size: 17px;
-  font-weight: 600;
+  font-size: 18px;
+  font-weight: 650;
 }
 .sidebar-heading p {
   color: var(--text-3);
@@ -1727,7 +1727,7 @@ async function confirmRemove(cidr: string): Promise<void> {
   background: var(--surface-selected);
   color: var(--primary);
   font-weight: 600;
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--primary-border);
 }
 
 .nav button:active {
@@ -1808,6 +1808,12 @@ async function confirmRemove(cidr: string): Promise<void> {
   font-size: var(--fs-section);
   font-weight: 700;
   line-height: 1.35;
+}
+
+.compat-panel h2 {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 3px;
 }
 
 .compat-panel h2:focus-visible {

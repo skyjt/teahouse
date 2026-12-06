@@ -122,12 +122,12 @@ onUnmounted(() => control.stop())
 .compat-copy small { color: var(--text-2); font-size: 12px; line-height: 1.5; }
 .compat-control { display: flex; align-items: center; gap: 10px; flex: none; }
 .compat-state { color: var(--text-2); font-size: 12px; white-space: nowrap; }
-.compat-feedback { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-top: 8px; color: var(--danger); font-size: 12px; line-height: 1.5; text-align: left; }
-.recheck { flex: none; border: 1px solid var(--line); border-radius: var(--radius-control); background: transparent; color: var(--primary); min-height: 26px; padding: 3px 10px; cursor: pointer; }
+.compat-feedback { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; padding: 8px 10px; border-radius: var(--radius-control); background: var(--danger-surface); color: var(--danger); font-size: 12px; line-height: 1.5; text-align: left; }
+.recheck { flex: none; border: 1px solid var(--control-edge); border-radius: var(--radius-control); background: var(--bg-window); color: var(--text-1); min-height: 28px; padding: 3px 10px; cursor: pointer; }
 .recheck:hover:enabled { background: var(--primary-weak); }
 .recheck:disabled { color: var(--text-3); cursor: default; }
 .protocol-options { margin-top: 10px; color: var(--text-2); font-size: 12px; text-align: left; }
-.protocol-options summary { cursor: pointer; font-size: 12px; font-weight: 400; }
+.protocol-options summary { min-height: 24px; line-height: 24px; cursor: pointer; font-size: 12px; font-weight: 400; }
 .protocol-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
 .protocol-field select { max-width: 220px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--bg-input); color: var(--text-1); min-height: 28px; padding: 3px 8px; }
 .protocol-hint { display: block; margin-top: 6px; color: var(--text-2); }

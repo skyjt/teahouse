@@ -190,7 +190,7 @@ async function openHit(convId: string, seq: number, msgId: string): Promise<void
 .retry { color: var(--primary-hover); background: transparent; border: 0; cursor: pointer; font: inherit; }
 .sec {
   font-size: var(--font-xs);
-  font-weight: 600;
+  font-weight: 650;
   color: var(--text-2);
   letter-spacing: 0.3px;
   padding: 14px var(--pane-inset) 6px;
@@ -208,6 +208,7 @@ async function openHit(convId: string, seq: number, msgId: string): Promise<void
   font: inherit;
   text-align: left;
   padding: 8px var(--pane-inset);
+  border-radius: var(--radius-control);
   cursor: pointer;
   display: flex;
   flex-direction: column;

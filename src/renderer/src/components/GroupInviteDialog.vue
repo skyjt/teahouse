@@ -141,7 +141,6 @@ onBeforeUnmount(() => {
   max-height: calc(100vh - 48px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  box-sizing: border-box;
   background: var(--material-strong);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
