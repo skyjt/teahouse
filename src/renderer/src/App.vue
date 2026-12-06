@@ -11,6 +11,7 @@ import type {
   SettingsView
 } from '../../shared/ipc'
 import { useNwtStore } from './stores/nwt'
+import { nwtErrors } from './utils/nwt-feedback'
 import { usePeersStore } from './stores/peers'
 import { useChatStore } from './stores/chat'
 import { useUpdateStore } from './stores/update'
@@ -348,6 +349,33 @@ function dismissCaptureFailure(): void {
   captureNoticeTimer = null
 }
 
+const dismissedStartupIssue = ref('')
+const nwtStartupNotice = computed(() => {
+  const issue = nwt.view.startupIssue
+  return issue && issue !== dismissedStartupIssue.value ? tr(nwtErrors[issue]) : ''
+})
+function dismissNwtStartupNotice(): void {
+  dismissedStartupIssue.value = nwt.view.startupIssue ?? ''
+}
+
+type VisibleNotice = 'transfer' | 'capture' | 'nwt' | null
+const visibleNotice = computed<VisibleNotice>(() => {
+  if (transferWarning.value) return 'transfer'
+  if (captureNotice.value) return 'capture'
+  if (nwtStartupNotice.value) return 'nwt'
+  return null
+})
+const visibleNoticeText = computed(() => {
+  if (visibleNotice.value === 'transfer') return transferWarning.value
+  if (visibleNotice.value === 'capture') return captureNotice.value?.message ?? ''
+  return nwtStartupNotice.value
+})
+function dismissVisibleNotice(): void {
+  if (visibleNotice.value === 'transfer') blockedTransfer.value = undefined
+  else if (visibleNotice.value === 'capture') dismissCaptureFailure()
+  else if (visibleNotice.value === 'nwt') dismissNwtStartupNotice()
+}
+
 function clearRailHintTimer(): void {
   if (railHintTimer) clearTimeout(railHintTimer)
   railHintTimer = null
@@ -500,7 +528,7 @@ onMounted(async () => {
   settings.value = await window.pantry.getSettings()
   applyAppearance(settings.value)
   applyWindowTitle(settings.value)
-  showWizard.value = settings.value !== null && !settings.value.setupDone
+  showWizard.value = !!settings.value && (!settings.value.setupDone || settings.value.nwtChoicePending === true)
   stopSettings = window.pantry.onSettingsUpdated((next) => {
     settings.value = next
     applyAppearance(next)
@@ -763,9 +791,9 @@ onUnmounted(() => {
         @click="findEverywhere">
         <PantryIcon name="search" :size="16" /><span>{{ tr('在全部聊天中查找') }}</span><PantryIcon name="chevron-right" :size="14" />
       </button>
-      <button v-if="tab === 'contacts' && !searchQuery.trim()" class="history-shortcut" type="button" :aria-pressed="showNwt"
+      <button v-if="tab === 'contacts' && !searchQuery.trim() && (nwt.view.running || nwtSelected || nwt.contacts.length)" class="history-shortcut" type="button" :aria-pressed="showNwt"
         @click="nwtSelected = true; selectedPeerId = null">
-        {{ tr('内网通兼容') }} <PantryIcon name="chevron-right" :size="14" />
+        {{ tr('内网通联系人') }} <PantryIcon name="chevron-right" :size="14" />
       </button>
       <GroupCreator v-if="showGroupCreator" @created="showChat" @close="showGroupCreator = false" />
       <!-- <MassSender v-if="showMassSender" @close="showMassSender = false" /> 群发已停用（决议 #62） -->
@@ -850,15 +878,15 @@ onUnmounted(() => {
   </div>
   <Transition name="notice">
     <div
-      v-if="captureNotice || transferWarning"
+      v-if="visibleNotice"
       class="capture-toast"
       role="status"
       aria-live="assertive"
     >
       <PantryIcon name="warning" :size="18" />
-      <span>{{ transferWarning || captureNotice?.message }}</span>
-      <button type="button" class="icon-control compact-icon" :aria-label="transferWarning ? tr('关闭') : tr('关闭截图提示')"
-        @click="blockedTransfer = undefined; dismissCaptureFailure()"><PantryIcon name="x" size="inline" /></button>
+      <span>{{ visibleNoticeText }}</span>
+      <button type="button" class="icon-control compact-icon" :aria-label="visibleNotice === 'capture' ? tr('关闭截图提示') : tr('关闭')"
+        @click="dismissVisibleNotice"><PantryIcon name="x" size="inline" /></button>
     </div>
   </Transition>
   </NConfigProvider>

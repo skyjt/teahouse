@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { tr, language } from '../utils/i18n'
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { LANGUAGE_OPTIONS } from '../../../shared/i18n'
 import { isLanguage } from '../../../i18n'
 import type { SettingsView } from '../../../shared/ipc'
 import PantryBrandLogo from './PantryBrandLogo.vue'
 
-// 首次启动向导（F-SYS-6，ui-design §7.4）：三步必经，防止全网一片"未命名"。
+const NwtCompatibilitySwitch = defineAsyncComponent(() => import('./NwtCompatibilitySwitch.vue'))
 
+// 首次启动向导：前三步保存必要资料，第四步只询问一次可选的内网通兼容。
 const props = defineProps<{ settings: SettingsView }>()
 const emit = defineEmits<{ done: [] }>()
 
@@ -16,32 +17,68 @@ async function changeLanguage(event: Event): Promise<void> {
   if (isLanguage(value)) await window.pantry.saveAppSettings({ language: value })
 }
 
-const step = ref(1)
+const migrationOnly = props.settings.setupDone
+const step = ref(migrationOnly ? 4 : 1)
 const nick = ref(props.settings.nick)
 const company = ref(props.settings.company)
 const dept = ref(props.settings.dept)
 const team = ref(props.settings.team)
 const avatar = ref(props.settings.avatar)
 const fileDir = ref(props.settings.fileDir)
+const saving = ref(false)
+const finishing = ref(false)
+const switchBusy = ref(false)
+const error = ref('')
 
 const nickOk = computed(() => nick.value.trim().length > 0 && nick.value.trim().length <= 32)
 const shownDir = computed(() => fileDir.value || props.settings.defaultFileDir)
+const busy = computed(() => saving.value || finishing.value || switchBusy.value)
 
 async function pickDir(): Promise<void> {
   const dir = await window.pantry.pickDirectory()
   if (dir) fileDir.value = dir
 }
 
+async function saveProfileStep(): Promise<void> {
+  if (busy.value) return
+  saving.value = true
+  error.value = ''
+  try {
+    const saved = await window.pantry.saveProfile({
+      nick: nick.value.trim(),
+      company: company.value.trim(),
+      dept: dept.value.trim(),
+      team: team.value.trim(),
+      avatar: avatar.value,
+      fileDir: fileDir.value
+    })
+    if (!saved.setupDone) {
+      error.value = '设置保存失败，请重试。'
+      return
+    }
+    step.value = 4
+  } catch {
+    error.value = '设置保存失败，请重试。'
+  } finally {
+    saving.value = false
+  }
+}
+
 async function finish(): Promise<void> {
-  await window.pantry.saveProfile({
-    nick: nick.value.trim(),
-    company: company.value.trim(),
-    dept: dept.value.trim(),
-    team: team.value.trim(),
-    avatar: avatar.value,
-    fileDir: fileDir.value
-  })
-  emit('done')
+  if (busy.value) return
+  finishing.value = true
+  error.value = ''
+  try {
+    if (!(await window.pantry.completeNwtGuide())) {
+      error.value = '设置保存失败，请重试。'
+      return
+    }
+    emit('done')
+  } catch {
+    error.value = '设置保存失败，请重试。'
+  } finally {
+    finishing.value = false
+  }
 }
 </script>
 
@@ -57,8 +94,8 @@ async function finish(): Promise<void> {
           <option v-for="option in LANGUAGE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
         </select>
       </label>
-      <div class="dots">
-        <span v-for="i in 3" :key="i" class="dot" :class="{ on: step >= i }"></span>
+      <div v-if="!migrationOnly" class="dots">
+        <span v-for="i in 4" :key="i" class="dot" :class="{ on: step >= i }"></span>
       </div>
 
       <div v-if="step === 1" class="body">
@@ -80,7 +117,7 @@ async function finish(): Promise<void> {
         </div>
       </div>
 
-      <div v-else class="body">
+      <div v-else-if="step === 3" class="body">
         <h2>{{ tr('收到的文件放哪？') }}</h2>
         <p class="tip">{{ tr('同事发来的文件会保存到这里，之后可在设置里随时更改') }}</p>
         <div class="dir">
@@ -88,10 +125,23 @@ async function finish(): Promise<void> {
           <button class="ghost small" @click="pickDir">{{ tr('更改…') }}</button>
         </div>
         <div class="actions">
-          <button class="ghost" @click="step = 2">{{ tr('上一步') }}</button>
-          <button class="primary" @click="finish">{{ tr('进入茶话间') }}</button>
+          <button class="ghost" :disabled="busy" @click="step = 2">{{ tr('上一步') }}</button>
+          <button class="primary" :disabled="busy" @click="saveProfileStep">{{ saving ? tr('正在保存…') : tr('下一步') }}</button>
         </div>
       </div>
+
+      <div v-else class="body">
+        <h2>{{ tr('有同事还在使用内网通吗？') }}</h2>
+        <p class="tip">{{ tr('不需要互通，可以直接进入茶话间。以后可在「设置 → 网络」中开启。') }}</p>
+        <div class="compat-step">
+          <NwtCompatibilitySwitch surface="setup" @busy="switchBusy = $event" />
+        </div>
+        <div class="actions">
+          <button v-if="!migrationOnly" class="ghost" :disabled="busy" @click="step = 3">{{ tr('上一步') }}</button>
+          <button class="primary" :disabled="busy" @click="finish">{{ finishing ? tr('正在保存…') : tr('进入茶话间') }}</button>
+        </div>
+      </div>
+      <p v-if="error" class="wizard-error" role="status">{{ tr(error) }}</p>
     </div>
   </div>
 </template>

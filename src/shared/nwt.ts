@@ -100,6 +100,9 @@ export interface NwtMessage {
   state: 'received' | 'sent' | 'partial' | 'pending' | 'acknowledged' | 'unconfirmed' | 'failed'
 }
 
+export type NwtEnableIssue = 'client-running' | 'udp-9011-busy' | 'udp-9012-busy' | 'udp-2425-busy' | 'tcp-2425-busy' | 'native-ports-busy' | 'check-unavailable' | 'compat-start-failed' | 'compat-save-failed'
+export interface NwtControlState { running: boolean; mode: NwtMode; issue: NwtEnableIssue | null; nativeAvailable?: boolean }
+
 export interface NwtView {
   mode?: NwtMode
   nativeAvailable?: boolean
@@ -109,11 +112,12 @@ export interface NwtView {
   running: boolean
   error: '' | 'port-busy' | 'network'
   nativeDiscoveryError?: 'port-busy' | 'network'
+  startupIssue?: NwtEnableIssue
   peers: NwtPeer[]
   messages: NwtMessage[]
 }
 
-export type NwtResult = 'ok' | 'invalid-target' | 'too-many' | 'disabled' | 'native-only' | 'invalid-text' | 'encoding' | 'network' | 'file-port-busy' | 'image-unavailable' | 'file-unavailable' | 'offer-limit' | 'members-offline' | 'partial-group' | 'group-unavailable' | 'group-limit' | 'rate-limited'
+export type NwtResult = NwtEnableIssue | 'ok' | 'invalid-target' | 'too-many' | 'disabled' | 'native-only' | 'invalid-text' | 'encoding' | 'network' | 'file-port-busy' | 'image-unavailable' | 'file-unavailable' | 'offer-limit' | 'members-offline' | 'partial-group' | 'group-unavailable' | 'group-limit' | 'rate-limited'
 
 /** Capabilities of the classic client’s IP Messenger transport, independently of its native protocol. */
 export const nwtCapabilities = {

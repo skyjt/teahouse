@@ -256,18 +256,26 @@ describe('classic native discovery and the IP Messenger chat channel', () => {
     expect(packets).toEqual([])
   })
 
-  it('keeps ordinary chats available when the native port is busy and recovers on refresh', async () => {
+  it('blocks activation when the native discovery port is busy, leaks no primary socket, and retries cleanly', async () => {
     const busy = createSocket('udp4')
     await new Promise<void>(resolve => busy.bind(0, '127.0.0.1', resolve))
-    const { session, emit } = await fixture({ nativePort: busy.address().port })
-    try {
-      expect(session.snapshot()).toMatchObject({ running: true, error: '', nativeDiscoveryError: 'port-busy' })
-      emit('3', IPMSG.answer, '原厂', true)
-      await expect.poll(() => session.snapshot().peers[0]?.online).toBe(true)
-      expect(await session.send(ip, '可用')).toBe('ok')
-    } finally { await new Promise<void>(resolve => busy.close(() => resolve())) }
-    session.refresh()
-    await expect.poll(() => session.snapshot().nativeDiscoveryError).toBeUndefined()
+    const { session, packets, port } = await fixture({ nativePort: busy.address().port })
+    expect(session.snapshot()).toMatchObject({ running: false, error: 'port-busy' })
+    expect(session.enableIssue()).toBe('udp-9011-busy')
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(packets).toEqual([])
+
+    const probe = createSocket('udp4')
+    await new Promise<void>((resolve, reject) => {
+      probe.once('error', reject)
+      probe.bind(port, '127.0.0.1', () => resolve())
+    })
+    await new Promise<void>(resolve => probe.close(() => resolve()))
+
+    await new Promise<void>(resolve => busy.close(() => resolve()))
+    await session.setEnabled(true)
+    expect(session.snapshot()).toMatchObject({ running: true, error: '' })
+    expect(session.enableIssue()).toBeUndefined()
     await session.setEnabled(false)
     expect(session.snapshot()).toMatchObject({ running: false })
   })

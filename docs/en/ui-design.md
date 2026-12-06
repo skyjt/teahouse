@@ -94,7 +94,7 @@ Ungrouped
 - A single click opens the complete contact profile in the content pane. It includes avatar, note/display name, status, organization, IP, hostname, platform, last-seen time, local-note editing, and a Send message action.
 - A double click opens the private chat and triggers the secondary liveness probe.
 - Discussion groups occupy a fixed section above organization trees.
-- The paused compatibility mode reserves a separate Neiwangtong section and simplified profile; it does not mix compatibility peers into the Teahouse organization tree.
+- Neiwangtong contacts use a conditional “Neiwangtong contacts” entry and simplified profile; they do not mix into the Teahouse organization tree. That page is an address book, not another switch.
 
 ## 5. Chat content
 
@@ -172,7 +172,7 @@ Clicking a notification opens the exact conversation. Tray unread attention uses
 
 ### 7.4 First launch
 
-The setup flow collects the minimum required local identity and makes device-as-identity semantics clear. It uses the same brand and form tokens as Settings and never requests an Internet account.
+The setup flow collects the minimum required local identity, then asks once: “Are any coworkers still using NeiWangTong?” Nickname, team, and file destination are saved before that final step. The compatibility control is a real off-by-default switch with inline client/port conflict guidance and manual recheck; it does not expose protocol choices. Finishing only records an explicit opt-out when no choice exists and never retries a failed enable. Interrupted or migrated profiles with a complete profile but no compatibility choice return only to that final question. After setup, Settings → Network → Client interoperability is the sole permanent switch; the wizard never becomes a second permanent control. The flow uses the same brand and form tokens as Settings and never requests an Internet account.
 
 ### 7.5 Offline messages
 

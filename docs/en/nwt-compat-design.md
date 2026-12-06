@@ -2,6 +2,12 @@
 
 > [简体中文](../nwt-compat-design.md) · **English**
 
+## Current compatibility-choice model
+
+Neiwangtong compatibility is off by default. The final first-run step asks once; afterwards Settings → Network → Client interoperability is the sole permanent switch. A missing or non-boolean value means no choice has been made; only a strictly saved `true` is restored automatically on the next launch. Ordinary Teahouse chat is independent of this choice. A saved `false` is different from a completed profile with no answer: the former is never asked again, while the latter sees only the optional question once. When native protocol support is present, protocol selection lives only in the collapsed Protocol options area beside that settings switch; neither the wizard nor Contacts can change it.
+
+Every enable operation is serialized and rechecked at startup; a successful interface preflight never bypasses the authoritative check. A running local Neiwangtong client blocks both modes. Native mode requires UDP 9011 and UDP 9012. IP Messenger / FeiQ mode requires UDP 2425, TCP 2425 and UDP 9011. If inspection or binding fails, compatibility remains off and the interface names the client or port responsible while ordinary chat continues. No presence is announced until every fixed socket has been acquired. Failure on any fixed port releases the handles acquired by that attempt, after which the user can check or retry again.
+
 ## Classic emoticons and screenshot callbacks in 0.67.0-nwt.9
 
 The receiver recognizes all 84 numeric IDs in the classic 3.4.3055 original emoticon palette in both private and group chat. It uses local artwork for 78 IDs and the original Chinese label for six. The 15 built-in bus stickers use bare GIF filenames. Teahouse displays a local static symbol and the original Chinese label for each. Both palettes work offline.
@@ -18,7 +24,7 @@ Classic 3.4.3055 converts the test Windows clipboard bitmap to PNG. The receiver
 
 ## Cross-platform test packages in 0.67.0-nwt.6
 
-Linux, macOS and Windows test builds default to the same native Neiwangtong protocol. Each installer includes the Python interpreter and ENet library for its CPU architecture so native discovery can start offline. The test and stable editions use separate data directories. Windows has 32-bit and 64-bit installer and portable editions. Debian / UOS has amd64 and arm64 DEB and AppImage packages. macOS has disk images and ZIP archives. Before signing or archiving, the build starts the packaged endpoint, checks its command response and verifies that it exits cleanly.
+The 0.67.0-nwt.6 test builds historically defaulted to the same native Neiwangtong protocol; current versions use the explicit-choice model above. Each installer included the Python interpreter and ENet library for its CPU architecture so native discovery can start offline. The test and stable editions use separate data directories. Windows has 32-bit and 64-bit installer and portable editions. Debian / UOS has amd64 and arm64 DEB and AppImage packages. macOS has disk images and ZIP archives. Before signing or archiving, the build starts the packaged endpoint, checks its command response and verifies that it exits cleanly.
 
 ## Native rich messages in 0.67.0-nwt.5
 
@@ -32,7 +38,7 @@ The Debian x64 package was tested with two official 3.4.3055 clients running und
 
 ## Native interoperability in 0.67.0-nwt.4
 
-The Linux x64 test package uses native Neiwangtong on first launch. Classic 3.4.3055 shows Teahouse as a regular native contact with its own persistent ID and display name. The official group picker can select that contact. Each machine runs its own client. Only one compatibility transport runs at a time. Users can select IP Messenger / FeiQ manually in settings. The app remembers their choice across restarts.
+In the historical 0.67.0-nwt.4 test, the Linux x64 package used native Neiwangtong on first launch; that sentence describes the test setup at the time. Classic 3.4.3055 shows Teahouse as a regular native contact with its own persistent ID and display name. The official group picker can select that contact. Each machine runs its own client. Only one compatibility transport runs at a time. Users can select IP Messenger / FeiQ manually in settings. The app remembers their choice across restarts.
 
 | Operation | Behavior |
 | --- | --- |
@@ -93,7 +99,7 @@ The optional `ipmsg` mode pairs ordinary presence with the same native identity.
 ### Manual test on UOS or Debian x64
 
 1. Install `Teahouse-0.67.0-nwt.3-linux-amd64.deb` and start **茶话间内网通测试版**. The test profile is `~/.config/Teahouse-NWT-Test`. Enable IP Messenger interoperability in the official client.
-2. Open Contacts, select a badged peer, then find Teahouse in the official IP Messenger/FeiQ group. When broadcast is blocked use Contacts → Neiwangtong compatibility to add an IPv4 address, or manually scan a configured range.
+2. Open Contacts, select a badged peer, then find Teahouse in the official IP Messenger/FeiQ group. When broadcast is blocked use Contacts → Neiwangtong contacts to add an IPv4 address.
 3. Send marked text in both directions. Send a regular file and PNG from each side, save and open both, and compare `sha256sum` or PowerShell `Get-FileHash -Algorithm SHA256`. Start pickup within ten minutes.
 4. Decline a second file, then check the official sender's retry action. Exercise the official picture, face and nudge toolbar buttons. Check the receiving app and the feedback in the sender's own chat. Compare the normal contact list and both native group membership pickers. Record versions, direction, action and visible result.
 5. Disable IP Messenger interoperability in the official client and allow time for presence to refresh. Re-enable it and send text in the same conversation to check for the official receipt. UDP 2425 carries legacy presence, receipts and offers. UDP 9011 carries native discovery. The standalone probe also uses UDP 9012. TCP 2425 carries file pickup. Include interface broadcasts when validating discovery.
@@ -276,21 +282,19 @@ Any database migration is append-only and requires import/export policy plus Ele
 
 ### 9.1 Settings
 
-Network Settings reserves a Compatibility section:
+Network Settings opens with a Client interoperability section:
 
-- enable switch, default off;
-- local compatibility UDP port;
-- explicit CIDR table with last scan, peer count, Scan, and Remove;
-- manual peer entries;
-- status: off, listening, port occupied, scanning, or last discovery count.
+- an off-by-default **Neiwangtong compatibility** switch with Off/On/Checking states;
+- concise discovery copy and inline client/port/save failure feedback with Check again;
+- when native support exists, a collapsed Protocol options details control offering the native protocol or IP Messenger/FeiQ interoperability. While active, the copy warns that changing protocol briefly disconnects compatibility sessions.
 
-Experimental attachments remain hidden until the TCP phase is accepted.
+The wizard asks only once. No second switch appears in General, Chat, conversations or Contacts. Experimental attachments remain hidden until the TCP phase is accepted.
 
 ### 9.2 Contacts and conversations
 
-Compatibility peers appear under a fixed “Neiwangtong compatibility” group between Discussion groups and the organization tree. A row shows display nickname/hostname, `Neiwangtong · IP:port`, status dot, and a small outline badge. Offline rows are gray.
+Compatibility peers appear behind a conditional “Neiwangtong contacts” entry when the feature is running, selected, or already has contacts. A row shows display nickname/hostname, `Neiwangtong · IP:port`, status dot, and a small outline badge. Offline rows are gray.
 
-A simplified profile shows only reliable fields. The chat header retains the badge and IP. Unsupported composer actions are hidden through conversation capabilities, with a concise explanation when needed. Compatibility sessions never show cabinet, group, recall, game, sticker, avatar, update, or organization actions.
+The contacts page is an address book with online count and one quiet Network settings link; it never duplicates enablement or protocol controls. A simplified profile shows only reliable fields. The chat header retains the badge and IP. Unsupported composer actions are hidden through conversation capabilities, with a concise explanation when needed. Compatibility sessions never show cabinet, group, recall, game, sticker, avatar, update, or organization actions.
 
 ## 10. Presence and reliability
 

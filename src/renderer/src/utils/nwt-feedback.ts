@@ -1,6 +1,15 @@
 import type { NwtResult } from '../../../shared/nwt'
 
 export const nwtErrors: Record<Exclude<NwtResult, 'ok'>, string> = {
+  'client-running': '本机已在运行内网通。请完全退出内网通后重新检测。',
+  'udp-9011-busy': 'UDP 9011 已被占用。请关闭占用它的程序后重新检测。',
+  'udp-9012-busy': 'UDP 9012 已被占用。请关闭占用它的程序后重新检测。',
+  'udp-2425-busy': 'UDP 2425 已被占用。请关闭占用它的程序后重新检测。',
+  'tcp-2425-busy': 'TCP 2425 已被占用。请关闭占用它的程序后重新检测。',
+  'native-ports-busy': 'UDP 9011 或 UDP 9012 已被占用。请关闭占用它们的程序后重新检测。',
+  'check-unavailable': '无法检查本机客户端或端口。内网通兼容保持关闭，请重新检测。',
+  'compat-start-failed': '兼容服务未能启动。普通聊天不受影响，可稍后重试。',
+  'compat-save-failed': '设置未能保存，请检查配置目录后重试。',
   'group-unavailable': '请填写群名，并选择 1 至 32 名支持群聊的在线内网通联系人。',
   'group-limit': '内网通群数量已达上限。',
   'partial-group': '消息只向部分群成员发出。',

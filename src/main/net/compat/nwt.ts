@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto'
 import { createSocket, type Socket } from 'node:dgram'
 import { isIPv4 } from 'node:net'
 import { activeLanInterfaces, lanSubnets, onLan, type LanInterface, type LanSubnet } from './lan'
-import type { NwtMessage, NwtNotice, NwtPeer, NwtResult, NwtView } from '../../../shared/nwt'
+import type { NwtEnableIssue, NwtMessage, NwtNotice, NwtPeer, NwtResult, NwtView } from '../../../shared/nwt'
 import { senderFeedback, vendorNotice } from './feedback'
 import { downloadOfferedFile, inspectFileOffers } from './files'
 import { consumeNudgeLimit } from '../../services/nudge-limit'
@@ -51,6 +51,7 @@ export class NwtSession {
   private nativePeers = new Map<string, { id: string; seen: number; lastProbe: number }>()
   private listening = false
   private error: NwtView['error'] = ''
+  private startupIssue?: NwtEnableIssue
   private subnets: LanSubnet[] = []
   private sequence = randomInt(1, 0x40000000)
   private targets = new Set<string>()
@@ -70,6 +71,10 @@ export class NwtSession {
   private readonly port: number
 
   constructor(private readonly opts: Options) { this.port = opts.port ?? IPMSG_PORT }
+
+  enableIssue(): NwtEnableIssue | undefined { return this.startupIssue }
+
+  isRunning(): boolean { return this.listening }
 
   snapshot(): NwtView {
     const now = Date.now()
@@ -198,46 +203,101 @@ export class NwtSession {
     })
   }
 
+  private socketFailure(socket: Socket, error: NodeJS.ErrnoException, startup?: { issue?: NwtEnableIssue }): void {
+    if (this.socket !== socket) return
+    const issue = error.code === 'EADDRINUSE' ? 'udp-2425-busy' : 'compat-start-failed'
+    this.error = issue === 'udp-2425-busy' ? 'port-busy' : 'network'
+    this.startupIssue = issue
+    if (!this.listening) {
+      startup && (startup.issue ??= issue)
+      void closeSocket(socket)
+      return
+    }
+    this.socket = null
+    this.listening = false
+    this.lifecycle = this.lifecycle.then(async () => {
+      await this.disconnected()
+      await closeSocket(socket)
+      this.opts.changed()
+    })
+  }
+
   private async start(): Promise<void> {
     if (this.listening) return
     this.error = ''
+    this.startupIssue = undefined
     const socket = createSocket('udp4')
     this.socket = socket
     socket.on('message', (bytes, from) => {
-      if (this.socket !== socket || from.port !== this.port || !validNwtTarget(from.address)) return
+      if (!this.listening || this.socket !== socket || from.port !== this.port || !validNwtTarget(from.address)) return
       const ip = from.address
       if (this.targets.has(ip) || onLan(ip, this.subnets) || this.routedPeers.has(ip) || (this.probes.get(ip) ?? 0) > Date.now()) {
         this.receive(ip, bytes)
       }
     })
-    const ready = await new Promise<boolean>(resolve => {
-      socket.on('error', (err: NodeJS.ErrnoException) => {
-        if (this.socket === socket) {
-          this.error = err.code === 'EADDRINUSE' ? 'port-busy' : 'network'
-          void this.disconnected()
-          this.socket = null
-          try { socket.close() } catch { /* Bind failed before the handle was opened. */ }
-          this.opts.changed()
-        }
-        resolve(false)
+    const startupFailure: { issue?: NwtEnableIssue } = {}
+    const ready = await new Promise<'ok' | 'busy' | 'error'>(resolve => {
+      let settled = false
+      const startupError = (err: NodeJS.ErrnoException): void => {
+        if (settled) return
+        settled = true
+        void closeSocket(socket)
+        resolve(err.code === 'EADDRINUSE' ? 'busy' : 'error')
+      }
+      socket.once('error', startupError)
+      socket.bind(this.port, this.opts.bindAddress ?? '0.0.0.0', () => {
+        if (settled) return
+        settled = true
+        socket.off('error', startupError)
+        socket.on('error', error => this.socketFailure(socket, error, startupFailure))
+        resolve('ok')
       })
-      socket.bind(this.port, this.opts.bindAddress ?? '0.0.0.0', () => resolve(true))
     })
-    if (!ready || this.socket !== socket) return
+    let issue: NwtEnableIssue | undefined
+    let publisher: NwtPublisher | undefined
+    if (ready === 'busy') issue = 'udp-2425-busy'
+    else if (ready === 'error') issue = 'compat-start-failed'
+    if (!issue) {
+      await this.listenNative()
+      if (startupFailure.issue) issue = startupFailure.issue
+      else if (this.nativeError) issue = this.nativeError === 'port-busy' ? 'udp-9011-busy' : 'compat-start-failed'
+    }
+    if (!issue) {
+      publisher = new NwtPublisher(this.port, this.opts.bindAddress ?? '0.0.0.0')
+      try {
+        await publisher.listen()
+      } catch (error) {
+        issue = (error as NodeJS.ErrnoException).code === 'EADDRINUSE' ? 'tcp-2425-busy' : 'compat-start-failed'
+        await publisher.stopListening()
+        publisher = undefined
+      }
+      if (startupFailure.issue) issue = startupFailure.issue
+    }
+    if (issue) {
+      this.error = issue === 'compat-start-failed' ? 'network' : 'port-busy'
+      this.startupIssue = issue
+      const native = this.nativeSocket
+      this.nativeSocket = null
+      this.socket = null
+      if (publisher) await publisher.stopListening()
+      await Promise.all([closeSocket(native), closeSocket(socket)])
+      this.opts.changed()
+      return
+    }
     try { socket.setBroadcast(true) } catch { /* Unicast discovery is still available. */ }
+    this.publisher = publisher
     this.listening = true
     this.refreshTimer = setInterval(() => this.refresh(), REFRESH_MS)
     this.refresh()
-    await this.listenNative()
   }
 
-  private disconnected(): Promise<void> {
+  private async disconnected(): Promise<void> {
     this.listening = false
     const native = this.nativeSocket
     this.nativeSocket = null
     this.nativeError = undefined
     this.nativePeers.clear()
-    this.publisher?.close()
+    const publisherClose = this.publisher?.close() ?? Promise.resolve()
     this.publisher = undefined
     clearInterval(this.refreshTimer)
     this.utf8.clear()
@@ -249,6 +309,7 @@ export class NwtSession {
     for (const timer of this.pending.values()) clearTimeout(timer)
     this.pending.clear()
     for (const transfer of this.downloads.values()) transfer.abort()
+    await publisherClose
     return closeSocket(native)
   }
 
@@ -259,6 +320,7 @@ export class NwtSession {
     const closedNative = this.disconnected()
     this.socket = null
     this.error = ''
+    this.startupIssue = undefined
     await Promise.all(exits)
     await Promise.all([closedNative, closeSocket(socket)])
     this.opts.changed()

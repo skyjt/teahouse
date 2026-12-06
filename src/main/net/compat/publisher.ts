@@ -27,7 +27,7 @@ export class NwtPublisher {
 
   constructor(private readonly port: number, private readonly address: string) {}
 
-  private listen(): Promise<void> {
+  listen(): Promise<void> {
     if (this.ready) return this.ready
     const server = createServer(socket => this.accept(socket))
     this.server = server
@@ -37,7 +37,7 @@ export class NwtPublisher {
       server.listen(this.port, this.address, () => {
         if (this.closed) { server.close(); reject(new Error('closed')); return }
         server.removeListener('error', reject)
-        server.on('error', () => this.close())
+        server.on('error', () => void this.close())
         resolve()
       })
     })
@@ -125,10 +125,18 @@ export class NwtPublisher {
     } catch { this.remove(packet, 'failed') }
   }
 
-  close(): void {
-    this.closed = true
-    if (this.server) this.server.close()
+  stopListening(): Promise<void> {
+    const server = this.server
+    this.server = undefined
+    this.ready = undefined
+    if (!server) return Promise.resolve()
     for (const socket of this.connections) socket.destroy()
+    return new Promise(resolve => server.close(() => resolve()))
+  }
+
+  async close(): Promise<void> {
+    this.closed = true
+    await this.stopListening()
     for (const packet of this.shares.keys()) this.remove(packet, 'expired')
   }
 }

@@ -77,11 +77,15 @@ const api: PantryApi = {
   respondNwtGroup: (gid, accept) => ipcRenderer.invoke(IpcChannels.nwtGroupAnswer, gid, accept),
   createNwtGroup: (name, invitees) => ipcRenderer.invoke(IpcChannels.nwtGroupCreate, name, invitees),
   getNwt: () => ipcRenderer.invoke(IpcChannels.nwtView),
+  getNwtControl: () => ipcRenderer.invoke(IpcChannels.nwtControl),
+  checkNwtAvailability: () => ipcRenderer.invoke(IpcChannels.nwtAvailability),
+  completeNwtGuide: () => ipcRenderer.invoke(IpcChannels.nwtGuideComplete),
   setNwtEnabled: enabled => ipcRenderer.invoke(IpcChannels.nwtEnable, enabled),
   setNwtTarget: (ip, add) => ipcRenderer.invoke(IpcChannels.nwtTarget, ip, add),
   refreshNwt: () => ipcRenderer.invoke(IpcChannels.nwtRefresh),
   sendNwt: (ip, text) => ipcRenderer.invoke(IpcChannels.nwtSend, ip, text),
   onNwtChanged: listener => subscribe<void>(IpcEvents.nwtChanged, listener),
+  onNwtControlChanged: listener => subscribe<void>(IpcEvents.nwtControlChanged, listener),
   requestScreen: (peerId, focusOnly = false) => ipcRenderer.invoke(IpcChannels.screenRequest, peerId, focusOnly),
   getScreenSources: id => ipcRenderer.invoke(IpcChannels.screenSources, id),
   respondScreen: (id, accepted, source) => ipcRenderer.invoke(IpcChannels.screenRespond, id, accepted, source),
@@ -261,7 +265,7 @@ const api: PantryApi = {
     ipcRenderer.invoke(IpcChannels.netScanAllRanges),
   setPeerRemark: (nodeId: string, remark: string): Promise<void> =>
     ipcRenderer.invoke(IpcChannels.peersSetRemark, nodeId, remark),
-  openSettings: (): Promise<void> => ipcRenderer.invoke(IpcChannels.uiOpenSettings),
+  openSettings: (target?: 'network'): Promise<void> => ipcRenderer.invoke(IpcChannels.uiOpenSettings, target === 'network' ? 'network' : null),
   mainReady: (): void => ipcRenderer.send(IpcChannels.uiMainReady),
   settingsReady: (): void => ipcRenderer.send(IpcChannels.uiSettingsReady),
   openCabinet: (peerId?: string): Promise<void> =>
@@ -338,6 +342,7 @@ const api: PantryApi = {
   onSettingsWindowState: (listener) =>
     subscribe<boolean>(IpcEvents.settingsWindowState, listener),
   onCabinetFocusPeer: (listener) => subscribe<string>(IpcEvents.cabinetFocusPeer, listener),
+  onOpenNetworkSettings: (listener) => subscribe<void>(IpcEvents.openNetworkSettings, listener),
   onScanProgress: (listener) => subscribe<ScanProgressView>(IpcEvents.netScanProgress, listener),
   onClipboardPasteImage: (listener): (() => void) =>
     subscribe<void>(IpcEvents.clipboardPasteImage, listener),

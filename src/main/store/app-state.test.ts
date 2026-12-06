@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -14,6 +14,44 @@ function makeState() {
 
 afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
+})
+
+describe('内网通兼容选择持久化', () => {
+  it('新配置保持未选择；非法值按未选择迁移，显式 false/true 原样保留', () => {
+    const state = makeState()
+    expect(state.config.nwtEnabled).toBeUndefined()
+    expect(state.config.setupDone).toBe(false)
+
+    const raw = JSON.parse(readFileSync(state.configPath, 'utf8')) as Record<string, unknown>
+    raw.setupDone = true
+    raw.nwtEnabled = 'yes'
+    writeFileSync(state.configPath, JSON.stringify(raw))
+    expect(loadAppState(directories[0], '0.0.0-test').config.nwtEnabled).toBeUndefined()
+
+    for (const value of [false, true]) {
+      raw.nwtEnabled = value
+      writeFileSync(state.configPath, JSON.stringify(raw))
+      expect(loadAppState(directories[0], '0.0.0-test').config.nwtEnabled).toBe(value)
+    }
+  })
+
+  it('普通应用设置补丁不能改写兼容选择', () => {
+    const state = makeState()
+    state.config.nwtEnabled = false
+    saveAppSettings(state, { notifications: false, ...({ nwtEnabled: true } as object) })
+    expect(state.config.nwtEnabled).toBe(false)
+    expect(JSON.parse(readFileSync(state.configPath, 'utf8')).nwtEnabled).toBe(false)
+  })
+
+  it('资料写盘失败时不把内存标记为已完成向导', () => {
+    const state = makeState()
+    const blocked = join(directories[0], 'blocked-config')
+    mkdirSync(blocked)
+    state.configPath = blocked
+    expect(() => saveProfile(state, { ...state.config, nick: '未落盘' })).toThrow()
+    expect(state.config.setupDone).toBe(false)
+    expect(state.config.nick).not.toBe('未落盘')
+  })
 })
 
 describe('批量添加扫描网段', () => {

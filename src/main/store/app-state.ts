@@ -206,16 +206,23 @@ export function saveProfile(state: AppState, patch: ProfilePatch): void {
     patch.avatar !== config.avatar ||
     nextAvatarHash !== config.avatarHash
 
-  config.nick = patch.nick
-  config.company = patch.company
-  config.dept = patch.dept
-  config.team = patch.team
-  config.avatar = patch.avatar
-  config.avatarHash = nextAvatarHash
-  config.fileDir = patch.fileDir
-  config.setupDone = true
-  saveProfileRevision(state, profileChanged)
+  const profileRev = Math.max(config.profileRev, profile.profileRev) + (profileChanged ? 1 : 0)
+  const nextConfig = {
+    ...config,
+    nick: patch.nick,
+    company: patch.company,
+    dept: patch.dept,
+    team: patch.team,
+    avatar: patch.avatar,
+    avatarHash: nextAvatarHash,
+    fileDir: patch.fileDir,
+    setupDone: true,
+    profileRev
+  }
+  atomicWriteJson(state.configPath, nextConfig)
+  Object.assign(config, nextConfig)
 
+  profile.profileRev = profileRev
   profile.nick = config.nick
   profile.company = config.company
   profile.dept = config.dept
@@ -407,6 +414,7 @@ export function loadAppState(
   config.avatar = isAvatarPresetValue(config.avatar) ? config.avatar : -1
   config.avatarHash = isAvatarHash(config.avatarHash) ? config.avatarHash : ''
   config.setupDone = config.setupDone === true
+  if (config.nwtEnabled !== undefined && typeof config.nwtEnabled !== 'boolean') delete config.nwtEnabled
   config.fileDir = typeof config.fileDir === 'string' ? config.fileDir : ''
   config.notifications = config.notifications !== false
   config.manualPeers = Array.isArray(config.manualPeers)

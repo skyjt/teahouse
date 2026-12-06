@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr, language, applyLanguage } from './utils/i18n'
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import {
   darkTheme,
   dateZhCN,
@@ -50,10 +50,13 @@ import SettingsNavIcon from './components/SettingsNavIcon.vue'
 import ScanRangeImport from './components/ScanRangeImport.vue'
 import WindowControls from './components/WindowControls.vue'
 import WindowDragStrip from './components/WindowDragStrip.vue'
+
 import {
   teahouseDarkThemeOverrides,
   teahouseLightThemeOverrides
 } from './ui/naive-theme'
+
+const NwtCompatibilitySwitch = defineAsyncComponent(() => import('./components/NwtCompatibilitySwitch.vue'))
 
 // 设置独立小窗（ui-design §8）：按 7 组承载本地设置（决议 #150 重组，端口归网络、发送键归聊天、去掉杂物抽屉）。
 
@@ -95,7 +98,7 @@ const sections = computed<Array<{ id: Section; icon: string; label: string; summ
     id: 'network',
     icon: 'settings-network',
     label: tr('网络'),
-    summary: tr('手动节点、网段扫描与端口。')
+    summary: tr('管理客户端互通、联系人发现和端口。')
   },
   {
     id: 'shortcuts',
@@ -111,7 +114,8 @@ const sections = computed<Array<{ id: Section; icon: string; label: string; summ
   }
 ]))
 
-const section = ref<Section>('profile')
+const section = ref<Section>(location.hash === '#/settings/network' ? 'network' : 'profile')
+const compatHeading = ref<HTMLElement | null>(null)
 const settings = ref<SettingsView | null>(null)
 const info = ref<AppInfo | null>(null)
 // 关于页「更多信息」折叠（决议 #90）：默认收起开发者向运行时信息
@@ -237,6 +241,7 @@ const pendingPortLabel = computed(() => (pendingPortEdit.value === 'udp' ? 'UDP'
 const captureShortcut = ref('')
 const showHideShortcut = ref('')
 let stopSettings: (() => void) | null = null
+let stopOpenNetworkSettings: (() => void) | null = null
 const selectedAvatarEmoji = computed(() => avatarEmojiIndex(avatar.value))
 const selectedAvatarColor = computed(() => avatarColorIndex(avatar.value, nick.value || tr('茶')))
 const avatarSummary = computed(() => {
@@ -276,10 +281,19 @@ const conversationOptions = computed(() => [
   ...conversations.value.map((conv) => ({ label: convLabel(conv), value: conv.id }))
 ])
 
+async function navigateNetworkSettings(): Promise<void> {
+  section.value = 'network'
+  await nextTick()
+  compatHeading.value?.focus({ preventScroll: true })
+  compatHeading.value?.scrollIntoView({ block: 'nearest' })
+}
+
 onMounted(async () => {
+  stopOpenNetworkSettings = window.pantry.onOpenNetworkSettings(() => void navigateNetworkSettings())
   info.value = await window.pantry.getAppInfo()
   applyPerformanceProfile(info.value)
   await reload()
+  if (location.hash === '#/settings/network') void navigateNetworkSettings()
   stopSettings = window.pantry.onSettingsUpdated((s) => {
     if (settings.value && settings.value.language !== s.language) {
       settings.value = s
@@ -290,6 +304,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   stopSettings?.()
+  stopOpenNetworkSettings?.()
   if (toastTimer) clearTimeout(toastTimer)
 })
 
@@ -1281,6 +1296,13 @@ async function confirmRemove(cidr: string): Promise<void> {
         </section>
 
         <section v-else-if="section === 'network'" class="page-section">
+          <section class="panel compat-panel" aria-labelledby="compat-settings-title">
+            <div class="panel-head">
+              <h2 id="compat-settings-title" ref="compatHeading" tabindex="-1">{{ tr('客户端互通') }}</h2>
+            </div>
+            <NwtCompatibilitySwitch surface="settings" />
+          </section>
+
           <div class="panel">
             <div class="panel-head">
               <h2>{{ tr('手动节点') }}</h2>
@@ -1786,6 +1808,11 @@ async function confirmRemove(cidr: string): Promise<void> {
   font-size: var(--fs-section);
   font-weight: 700;
   line-height: 1.35;
+}
+
+.compat-panel h2:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .setting-line {

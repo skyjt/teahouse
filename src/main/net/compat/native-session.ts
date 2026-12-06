@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
-import { NWT_MAX_INLINE_IMAGE_BYTES, canRetryNwtImage, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView } from '../../../shared/nwt'
+import { NWT_MAX_INLINE_IMAGE_BYTES, canRetryNwtImage, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView, type NwtEnableIssue } from '../../../shared/nwt'
 import { consumeNudgeLimit } from '../../services/nudge-limit'
 import { activeLanInterfaces, type LanInterface } from './lan'
 import { validNwtTarget } from './nwt'
@@ -51,6 +51,13 @@ export class NativeSession {
   private outgoingNudges = new Map<string, number[]>()
 
   constructor(private readonly opts: Options) {}
+
+  enableIssue(): NwtEnableIssue | undefined {
+    if (this.running || !this.error) return undefined
+    return this.error === 'port-busy' ? 'native-ports-busy' : 'compat-start-failed'
+  }
+
+  isRunning(): boolean { return this.running }
 
   snapshot(): NwtView {
     const own = this.opts.identity().uid
