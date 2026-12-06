@@ -26,11 +26,11 @@ function closeUdp(socket: UdpSocket): Promise<void> {
   return new Promise(resolve => socket.close(() => resolve()))
 }
 
-async function listenTcp(): Promise<Server> {
+async function listenTcp(address: string): Promise<Server> {
   const server = createServer(socket => socket.destroy())
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
-    server.listen(0, '0.0.0.0', () => resolve())
+    server.listen(0, address, () => resolve())
   })
   return server
 }
@@ -107,8 +107,8 @@ describe('NWT availability probes', () => {
     await expect(inspectNwtAvailability('native', noProcesses, probeActualCollision)).resolves.toBeNull()
   })
 
-  it('reports a real TCP collision only for the IPMSG mode requirement', async () => {
-    const blocker = await listenTcp()
+  it.each(['127.0.0.1', '0.0.0.0'])('reports a real TCP collision only for the IPMSG mode requirement on %s', async host => {
+    const blocker = await listenTcp(host)
     const address = blocker.address()
     if (!address || typeof address === 'string') throw new Error('missing test port')
     const probe = vi.fn(async (kind: 'udp' | 'tcp') => kind === 'tcp' ? probeFixedPort('tcp', address.port) : 'free' as const)

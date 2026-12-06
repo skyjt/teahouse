@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { createSocket } from 'node:dgram'
-import { createServer } from 'node:net'
+import { createServer, isIPv4 } from 'node:net'
+import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import type { NwtEnableIssue, NwtMode } from '../../../shared/nwt'
 import { IPMSG_PORT } from './ipmsg'
@@ -209,7 +210,7 @@ async function enumeratePosixClient(): Promise<'unavailable' | 'clear' | 'client
 export const defaultProcessEnumerator: ProcessEnumerator = () =>
   process.platform === 'win32' ? enumerateWindowsClient() : enumeratePosixClient()
 
-export async function probeFixedPort(kind: PortKind, port: number): Promise<'free' | 'busy' | 'unavailable'> {
+async function probeAddress(kind: PortKind, port: number, address: string): Promise<'free' | 'busy' | 'unavailable'> {
   try {
     if (kind === 'udp') {
       const socket = createSocket({ type: 'udp4', reuseAddr: false })
@@ -224,7 +225,7 @@ export async function probeFixedPort(kind: PortKind, port: number): Promise<'fre
           finish((error as NodeJS.ErrnoException).code === 'EADDRINUSE' ? 'busy' : 'unavailable')
         })
         try {
-          socket.bind(port, '0.0.0.0', () => finish('free'))
+          socket.bind(port, address, () => finish('free'))
         } catch {
           finish('unavailable')
         }
@@ -243,11 +244,32 @@ export async function probeFixedPort(kind: PortKind, port: number): Promise<'fre
         finish((error as NodeJS.ErrnoException).code === 'EADDRINUSE' ? 'busy' : 'unavailable')
       })
       try {
-        server.listen({ port, host: '0.0.0.0', exclusive: true }, () => finish('free'))
+        server.listen({ port, host: address, exclusive: true }, () => finish('free'))
       } catch {
         finish('unavailable')
       }
     })
+  } catch {
+    return 'unavailable'
+  }
+}
+
+export async function probeFixedPort(kind: PortKind, port: number): Promise<'free' | 'busy' | 'unavailable'> {
+  const wildcard = await probeAddress(kind, port, '0.0.0.0')
+  if (wildcard !== 'free' || process.platform !== 'win32') return wildcard
+  // Winsock can accept a wildcard bind while another socket owns a specific IPv4 address.
+  try {
+    const addresses = new Set<string>(['127.0.0.1'])
+    for (const entries of Object.values(networkInterfaces())) {
+      for (const { address } of entries ?? []) {
+        if (isIPv4(address)) addresses.add(address)
+      }
+    }
+    for (const address of addresses) {
+      const state = await probeAddress(kind, port, address)
+      if (state !== 'free') return state
+    }
+    return 'free'
   } catch {
     return 'unavailable'
   }
