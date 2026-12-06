@@ -449,7 +449,7 @@ jobs:
           npx --no-install cross-env PANTRY_SMOKE=1 electron .
 
       - name: 构建 macOS 安装包
-        run: npx --no-install electron-builder --mac --${{ matrix.arch }} --publish never
+        run: bash scripts/ci-package-macos.sh ${{ matrix.arch }}
 
       - name: 安装用于成品界面测试的 Node.js
         uses: actions/setup-node@v4

@@ -30,81 +30,90 @@ if (onMac) await writeFile(sandboxProfile, `(version 1)
 (allow network-bind)
 `)
 
-let sequence = 0
 const processes = []
-const sockets = []
 const udpHolders = []
 const profiles = []
 
 async function until(check, message, rounds = 160) {
   for (let i = 0; i < rounds; i++) {
-    const result = await check()
-    if (result) return result
+    try {
+      const result = await check()
+      if (result) return result
+    } catch (error) {
+      if (!/Execution context was destroyed|Cannot find context with specified id/.test(error.message)) throw error
+    }
     if (processes.some(p => p.exitCode != null)) throw Error('packaged desktop exited early')
     await pause(250)
   }
   throw Error(message)
 }
 
-class Page {
-  constructor(socket) { this.socket = socket }
-  async evaluate(expression) {
-    const id = ++sequence
-    const response = new Promise((resolve, reject) => {
-      const receive = event => {
-        const reply = JSON.parse(event.data)
-        if (reply.id !== id) return
-        this.socket.removeEventListener('message', receive)
-        if (reply.error || reply.result.exceptionDetails) reject(Error(JSON.stringify(reply.error || reply.result.exceptionDetails)))
-        else resolve(reply.result.result.value)
-      }
-      this.socket.addEventListener('message', receive)
-    })
-    this.socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }))
-    return response
+// CDP runs over inherited pipes so the UI driver also works with loopback firewalls enabled.
+function connectPipe(child) {
+  const input = child.stdio[3], output = child.stdio[4]
+  const pending = new Map()
+  let buffer = '', nextId = 0
+  output.setEncoding('utf8')
+  output.on('data', chunk => {
+    buffer += chunk
+    let end
+    while ((end = buffer.indexOf('\0')) >= 0) {
+      const message = JSON.parse(buffer.slice(0, end))
+      buffer = buffer.slice(end + 1)
+      pending.get(message.id)?.(message)
+    }
+  })
+  function closed() {
+    for (const finish of pending.values()) finish({ error: { message: 'CDP pipe closed' } })
   }
-  async screenshot(path) {
-    const id = ++sequence
-    const response = new Promise((resolve, reject) => {
-      const receive = event => {
-        const reply = JSON.parse(event.data)
-        if (reply.id !== id) return
-        this.socket.removeEventListener('message', receive)
-        if (reply.error) reject(Error(JSON.stringify(reply.error)))
-        else resolve(reply.result.data)
-      }
-      this.socket.addEventListener('message', receive)
+  input.on('error', closed)
+  output.on('close', closed)
+  return (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    const id = ++nextId
+    const timer = setTimeout(() => {
+      pending.delete(id)
+      reject(Error(`Timed out waiting for ${method}`))
+    }, 15000)
+    pending.set(id, reply => {
+      clearTimeout(timer)
+      pending.delete(id)
+      if (reply.error) reject(Error(`${method}: ${reply.error.message}`))
+      else resolve(reply.result)
     })
-    this.socket.send(JSON.stringify({ id, method: 'Page.captureScreenshot', params: { format: 'png' } }))
-    await writeFile(path, Buffer.from(await response, 'base64'))
-  }
+    input.write(JSON.stringify({ id, method, params, sessionId }) + '\0')
+  })
 }
 
-async function connect(debugPort, hash) {
+async function connect(call, hash) {
   const target = await until(async () => {
-    try {
-      const pages = await (await fetch('http://127.0.0.1:' + debugPort + '/json/list')).json()
-      return pages.find(p => p.type === 'page' && p.url.includes('index.html') && p.url.includes(hash))
-    } catch { return null }
+    const { targetInfos } = await call('Target.getTargets')
+    return targetInfos.find(p => p.type === 'page' && p.url.includes('index.html') && p.url.includes(hash))
   }, 'packaged desktop page did not open')
-  const socket = new WebSocket(target.webSocketDebuggerUrl)
-  sockets.push(socket)
-  await once(socket, 'open')
-  return new Page(socket)
+  const { sessionId } = await call('Target.attachToTarget', { targetId: target.targetId, flatten: true })
+  const page = {
+    async evaluate(expression) {
+      const reply = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)
+      if (reply.exceptionDetails) throw Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text)
+      return reply.result.value
+    },
+    async screenshot(path) {
+      const { data } = await call('Page.captureScreenshot', { format: 'png' }, sessionId)
+      await writeFile(path, Buffer.from(data, 'base64'))
+    }
+  }
+  await until(() => page.evaluate("document.readyState === 'complete' && Boolean(window.pantry)"), 'renderer did not finish loading')
+  return page
 }
 
 async function launch(profile, chatPorts) {
   const env = { ...process.env, PANTRY_USER_DATA: profile, ELECTRON_DISABLE_SANDBOX: '1', PANTRY_UDP_PORT: String(chatPorts.udp), PANTRY_TCP_PORT: String(chatPorts.tcp) }
   delete env.ELECTRON_RUN_AS_NODE
-  const args = ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1']
+  const args = ['--remote-debugging-pipe', '--disable-backgrounding-occluded-windows']
   const app = spawn(onMac ? 'sandbox-exec' : executable,
     onMac ? ['-f', sandboxProfile, executable, ...args] : ['--no-sandbox', ...args],
-    { env, stdio: ['ignore', 'ignore', 'inherit'] })
+    { env, stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'] })
   processes.push(app)
-  const port = await until(async () => {
-    try { return (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0] } catch { return null }
-  }, 'packaged desktop did not open', 100)
-  return { app, port }
+  return { app, call: connectPipe(app) }
 }
 
 async function stop(app) {
@@ -187,7 +196,7 @@ try {
   const profile = await mkdtemp(join(tmpdir(), 'nwt-opt-in-'))
   profiles.push(profile)
   const first = await launch(profile, chatPorts)
-  const page = await connect(first.port, 'index.html')
+  const page = await connect(first.call, 'index.html')
   await until(() => page.evaluate(`(() => {
     const languages = document.querySelector('.mask .language-choice select')
     if (!languages) return false
@@ -234,7 +243,7 @@ try {
   assert.equal(await page.evaluate(`window.pantry.getNwtControl().then(s => s.running)`), false)
 
   await page.evaluate(`window.pantry.openSettings()`)
-  const settings = await connect(first.port, '#/settings')
+  const settings = await connect(first.call, '#/settings')
   assert.equal(await until(() => settings.evaluate(`(() => {
     const button = [...document.querySelectorAll('button')].find(b => b.innerText.includes('网络'))
     if (button) button.click()
@@ -290,7 +299,7 @@ try {
   await settings.evaluate(`window.pantry.closeWindow()`)
   await pause(500)
   await page.evaluate(`window.pantry.openSettings('network')`)
-  const coldSettings = await connect(first.port, '#/settings/network')
+  const coldSettings = await connect(first.call, '#/settings/network')
   await until(() => coldSettings.evaluate(`document.activeElement?.id === 'compat-settings-title' && (document.body?.innerText ?? '').includes('客户端互通')`), 'cold network deep link did not open and focus compatibility heading')
   await coldSettings.screenshot(join(artifactDir, 'settings-network-deep-link.png'))
   await stop(first.app)
@@ -302,7 +311,7 @@ try {
   delete migrationConfig.nwtEnabled
   await writeFile(join(migrationProfile, 'config.json'), JSON.stringify(migrationConfig))
   const migration = await launch(migrationProfile, chatPorts)
-  const migrationPage = await connect(migration.port, 'index.html')
+  const migrationPage = await connect(migration.call, 'index.html')
   await until(() => migrationPage.evaluate(`(document.body?.innerText ?? '').includes('有同事还在使用内网通吗？')`), 'migration-only compatibility step did not open')
   assert.equal(await migrationPage.evaluate(`Boolean(document.querySelector('.dots'))`), false)
   assert.equal(await migrationPage.evaluate(`(document.body?.innerText ?? '').includes('怎么称呼你？')`), false)
@@ -315,7 +324,7 @@ try {
   profiles.push(restartProfile)
   await copyFile(join(profile, 'config.json'), join(restartProfile, 'config.json'))
   const restart = await launch(restartProfile, chatPorts)
-  const restarted = await connect(restart.port, 'index.html')
+  const restarted = await connect(restart.call, 'index.html')
   await until(() => restarted.evaluate(`window.pantry?.getSettings ? true : false`), 'restarted desktop did not become ready')
   await pause(1000)
   assert.equal(await restarted.evaluate(`Boolean(document.querySelector('.mask'))`), false)
@@ -329,7 +338,7 @@ try {
   bootConfig.nwtMode = 'native'
   await writeFile(join(bootProfile, 'config.json'), JSON.stringify(bootConfig))
   const boot = await launch(bootProfile, chatPorts)
-  const bootPage = await connect(boot.port, 'index.html')
+  const bootPage = await connect(boot.call, 'index.html')
   await until(async () => {
     const current = JSON.parse(await readFile(join(bootProfile, 'config.json'), 'utf8'))
     return current.nwtEnabled === false
@@ -348,7 +357,6 @@ try {
     : 'Packaged UI honestly exercised the fail-closed process-inspection branch; fixed-port probing is covered separately because macOS sandboxing blocks setuid /bin/ps.')
 } finally {
   clearTimeout(watchdog)
-  for (const socket of sockets.splice(0)) socket.close()
   for (const app of processes.splice(0)) await stop(app)
   for (const holder of udpHolders.splice(0)) await closeUdp(holder)
   for (const profile of profiles.splice(0)) await rm(profile, { recursive: true, force: true })

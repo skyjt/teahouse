@@ -256,8 +256,8 @@ async function probeAddress(kind: PortKind, port: number, address: string): Prom
 
 export async function probeFixedPort(kind: PortKind, port: number): Promise<'free' | 'busy' | 'unavailable'> {
   const wildcard = await probeAddress(kind, port, '0.0.0.0')
-  if (wildcard !== 'free' || process.platform !== 'win32') return wildcard
-  // Winsock can accept a wildcard bind while another socket owns a specific IPv4 address.
+  if (wildcard !== 'free') return wildcard
+  // A wildcard bind can coexist with an interface-bound socket on Windows and macOS.
   try {
     const addresses = new Set<string>(['127.0.0.1'])
     for (const entries of Object.values(networkInterfaces())) {
