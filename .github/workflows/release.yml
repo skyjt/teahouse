@@ -458,8 +458,13 @@ jobs:
 
       - name: 用打包后的 Mac 聊天窗口接收并显示剪贴板截图
         run: |
-          apps=(release/mac*/TeahouseNwtTest.app)
-          node scripts/test-nwt-desktop-images.mjs "${apps[0]}/Contents/MacOS/TeahouseNwtTest" "${apps[0]}/Contents/Resources/nwt"
+          apps=(release/mac*/Teahouse.app)
+          node scripts/test-nwt-desktop-images.mjs "${apps[0]}/Contents/MacOS/Teahouse" "${apps[0]}/Contents/Resources/nwt"
+
+      - name: 验证首次启用、端口冲突和重启后的兼容设置
+        run: |
+          apps=(release/mac*/Teahouse.app)
+          node scripts/test-nwt-optin-ui.mjs "${apps[0]}/Contents/MacOS/Teahouse" "$RUNNER_TEMP/nwt-ui"
 
       - name: 生成 SHA-256 清单
         shell: bash
@@ -705,6 +710,8 @@ jobs:
             echo "| Debian 10 / UOS 20 arm64 | \`Teahouse-${VERSION}-linux-arm64.AppImage\` | 通用 AppImage / portable AppImage |"
             echo "| macOS arm64（M 系列 / Apple Silicon） | \`Teahouse-${VERSION}-mac-arm64.dmg\` | 磁盘映像 / disk image |"
             echo "| macOS arm64（M 系列 / Apple Silicon） | \`Teahouse-${VERSION}-mac-arm64.zip\` | 压缩包 / archive |"
+            echo "| macOS x64（Intel） | \`Teahouse-${VERSION}-mac-x64.dmg\` | 磁盘映像 / disk image |"
+            echo "| macOS x64（Intel） | \`Teahouse-${VERSION}-mac-x64.zip\` | 压缩包 / archive |"
             echo ""
             echo "> 每个平台产物附 SHA-256 校验清单（\`SHA256SUMS-*.txt\`）。"
             echo "> Each platform includes a SHA-256 checksum manifest."

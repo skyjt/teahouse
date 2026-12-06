@@ -2,7 +2,7 @@
   "name": "pantry",
   "productName": "茶话间",
   "desktopName": "pantry.desktop",
-  "version": "0.67.0-nwt.9",
+  "version": "0.67.0",
   "description": "茶话间（Teahouse）—— 纯内网、基于 IP 的局域网即时通讯与文件传输工具",
   "license": "GPL-3.0-only",
   "private": true,
@@ -46,8 +46,8 @@
     "dist:mac": "npm run build && cross-env NO_UPDATE_NOTIFIER=1 electron-builder --mac --publish never"
   },
   "build": {
-    "appId": "com.pantry.nwt-test",
-    "productName": "TeahouseNwtTest",
+    "appId": "com.pantry.app",
+    "productName": "Teahouse",
     "electronVersion": "22.3.27",
     "npmRebuild": false,
     "asar": true,
@@ -87,7 +87,7 @@
       "allowToChangeInstallationDirectory": true,
       "deleteAppDataOnUninstall": false,
       "artifactName": "Teahouse-${version}-win-${arch}-setup.${ext}",
-      "shortcutName": "茶话间内网通测试版"
+      "shortcutName": "茶话间"
     },
     "portable": {
       "artifactName": "Teahouse-${version}-win-${arch}-portable.${ext}"
@@ -102,10 +102,9 @@
       "category": "Network",
       "artifactName": "Teahouse-${version}-${os}-${arch}.${ext}",
       "desktop": {
-        "StartupWMClass": "teahouse-nwt-test",
-        "Name": "茶话间内网通测试版"
-      },
-      "executableName": "teahouse-nwt-test"
+        "StartupWMClass": "teahouse",
+        "Name": "茶话间"
+      }
     },
     "deb": {
       "compression": "gz",
@@ -118,8 +117,7 @@
         "xdg-utils",
         "libatspi2.0-0",
         "libuuid1"
-      ],
-      "packageName": "teahouse-nwt-test"
+      ]
     },
     "mac": {
       "icon": "build/icons/pantry-logo-icon.icns",
@@ -129,8 +127,8 @@
       ],
       "artifactName": "Teahouse-${version}-${os}-${arch}.${ext}",
       "extendInfo": {
-        "CFBundleDisplayName": "Teahouse NWT Test",
-        "CFBundleName": "TeahouseNwtTest",
+        "CFBundleDisplayName": "Teahouse",
+        "CFBundleName": "Teahouse",
         "NSLocalNetworkUsageDescription": "Teahouse uses your local network to find contacts and receive their messages, images and files."
       },
       "extraResources": [

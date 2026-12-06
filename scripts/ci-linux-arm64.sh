@@ -38,9 +38,9 @@ deb=$(ls release/Teahouse-*-linux-arm64.deb)
 verify=$(mktemp -d)
 trap 'rm -rf "$verify"' EXIT
 dpkg-deb -x "$deb" "$verify"
-installed="$verify/opt/TeahouseNwtTest"
+installed="$verify/opt/Teahouse"
 node scripts/check-native-glibc.cjs "$installed/resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node" GLIBC_2.17
-PANTRY_USER_DATA="$verify/profile" PANTRY_SMOKE=1 xvfb-run -a "$installed/teahouse-nwt-test" --no-sandbox
+PANTRY_USER_DATA="$verify/profile" PANTRY_SMOKE=1 xvfb-run -a "$installed/pantry" --no-sandbox
 listing=$(dpkg-deb -c "$deb")
 if grep -P '^h' <<< "$listing"; then
   echo "deb 内含硬链接条目，UOS 深度安装器会失败" >&2

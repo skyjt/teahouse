@@ -5,7 +5,7 @@ import { createSocket } from 'node:dgram'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { networkInterfaces, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 
@@ -13,7 +13,12 @@ const [executable, artifactDir] = process.argv.slice(2).map(p => resolve(p))
 assert(executable && artifactDir, 'usage: test-nwt-optin-ui.mjs <executable> <artifact-dir>')
 await mkdir(artifactDir, { recursive: true })
 const sandboxProfile = join(artifactDir, 'loopback-only.sb')
-await writeFile(sandboxProfile, `(version 1)
+const onMac = process.platform === 'darwin'
+if (!onMac) {
+  assert(process.platform === 'linux' && Object.values(networkInterfaces()).flat().every(address => address?.internal),
+    'Run the Linux desktop test in an isolated network namespace with only loopback enabled')
+}
+if (onMac) await writeFile(sandboxProfile, `(version 1)
 (allow default)
 (deny network-outbound)
 (deny network-inbound)
@@ -91,10 +96,10 @@ async function connect(debugPort, hash) {
 async function launch(profile, chatPorts) {
   const env = { ...process.env, PANTRY_USER_DATA: profile, ELECTRON_DISABLE_SANDBOX: '1', PANTRY_UDP_PORT: String(chatPorts.udp), PANTRY_TCP_PORT: String(chatPorts.tcp) }
   delete env.ELECTRON_RUN_AS_NODE
-  const app = spawn('sandbox-exec', ['-f', sandboxProfile, executable,
-    '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1'], {
-    env, stdio: ['ignore', 'ignore', 'inherit']
-  })
+  const args = ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1']
+  const app = spawn(onMac ? 'sandbox-exec' : executable,
+    onMac ? ['-f', sandboxProfile, executable, ...args] : ['--no-sandbox', ...args],
+    { env, stdio: ['ignore', 'ignore', 'inherit'] })
   processes.push(app)
   const port = await until(async () => {
     try { return (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0] } catch { return null }
@@ -183,6 +188,15 @@ try {
   profiles.push(profile)
   const first = await launch(profile, chatPorts)
   const page = await connect(first.port, 'index.html')
+  await until(() => page.evaluate(`(() => {
+    const languages = document.querySelector('.mask .language-choice select')
+    if (!languages) return false
+    if (languages.value !== 'zh-CN') {
+      languages.value = 'zh-CN'
+      languages.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    return true
+  })()`), 'first-run language selector did not open')
   await until(() => page.evaluate(`(document.body?.innerText ?? '').includes('怎么称呼你？')`), 'first-run profile step did not open')
   assert.equal(await page.evaluate(`window.pantry.getNwtControl().then(s => s.running)`), false)
 

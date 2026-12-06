@@ -335,7 +335,7 @@ if (!gotLock) {
   let avatarPruneTimer: ReturnType<typeof setTimeout> | null = null
   let appState: AppState | null = null
   let nwtUpdate: NodeJS.Timeout | undefined
-  const nativeAvailable = nwtTestBuild && ['linux', 'darwin', 'win32'].includes(process.platform)
+  const nativeAvailable = ['linux', 'darwin', 'win32'].includes(process.platform)
   function nwtChanged(): void {
     if (nwtUpdate) return
     nwtUpdate = setTimeout(() => {

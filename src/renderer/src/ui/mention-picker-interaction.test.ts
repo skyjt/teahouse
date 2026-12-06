@@ -3,6 +3,7 @@ import ts from 'typescript'
 import { computed, nextTick, ref, watch } from 'vue'
 import { describe, expect, it } from 'vitest'
 import * as picker from '../utils/mention-picker'
+import { splitEmojiText } from '../utils/compat-emoji'
 import { usePendingAttachments } from '../utils/pending-attachments'
 import { isImeCompositionKey } from '../utils/ime'
 
@@ -20,12 +21,14 @@ const functions = new Set([
 const actual = ast.statements.filter(statement =>
   (ts.isFunctionDeclaration(statement) && functions.has(statement.name?.text ?? '')) ||
   statement.getText(ast).startsWith('watch(draft,') ||
-  statement.getText(ast).startsWith('const mentionCandidates =')
+  ['mentionCandidates', 'draftEmojiParts', 'draftUsesEmojiMirror'].some(name =>
+    statement.getText(ast).startsWith(`const ${name} =`)
+  )
 ).map(statement => statement.getText(ast)).join('\n')
 
 function harness() {
   const compiled = ts.transpileModule(`
-    const { ref, computed, watch, nextTick, isImeCompositionKey, usePendingAttachments, ...helpers } = deps;
+    const { ref, computed, watch, nextTick, isImeCompositionKey, usePendingAttachments, splitEmojiText, ...helpers } = deps;
     const { filterMentionCandidates, detectMentionInsertion, hasMentionAllToken,
       matchesMentionAll, parseMentionQuery, stepMentionIndex } = helpers;
     const MENTION_ALL = '@all', props = { win7ImeCompat: false };
@@ -47,7 +50,7 @@ function harness() {
       settings, sent, chatStore, attachments, onKeydown, insertMention, syncMentionQuery, send,
       onInputCompositionStart, onInputCompositionEnd, setInputSelection };
   `, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText
-  const h = new Function('deps', compiled)({ ref, computed, watch, nextTick, isImeCompositionKey, usePendingAttachments, ...picker })
+  const h = new Function('deps', compiled)({ ref, computed, watch, nextTick, isImeCompositionKey, usePendingAttachments, splitEmojiText, ...picker })
   h.edit = async (text: string, start = text.length, end = start) => {
     h.draft.value = text
     h.setInputSelection(start, end)
