@@ -1844,6 +1844,10 @@ if (!gotLock) {
     if (!path || session !== nwt) return 'file-unavailable'
     return session instanceof NativeSession && kind === 'image' ? session.offerImage(ip, path) : session.offerFile(ip, path)
   })
+  ipcMain.handle(IpcChannels.nwtSendImageBytes, (event, target: unknown, bytes: unknown): Promise<NwtResult> | NwtResult => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting || !(nwt instanceof NativeSession)) return 'disabled'
+    return nwt.offerImageBytes(target, bytes)
+  })
   ipcMain.handle(IpcChannels.nwtCancelFile, (event, id: unknown) => {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
     return nwt.cancelFile(id)

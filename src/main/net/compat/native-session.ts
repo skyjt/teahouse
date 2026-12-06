@@ -1,11 +1,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash, randomInt } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open } from 'node:fs/promises'
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
-import { canRetryNwtImage, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView } from '../../../shared/nwt'
+import { NWT_MAX_INLINE_IMAGE_BYTES, canRetryNwtImage, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView } from '../../../shared/nwt'
 import { consumeNudgeLimit } from '../../services/nudge-limit'
 import { activeLanInterfaces, type LanInterface } from './lan'
 import { validNwtTarget } from './nwt'
@@ -20,7 +21,7 @@ interface Options {
   interfaces?: () => LanInterface[]
 }
 type FileState = NonNullable<NwtMessage['file']>['state']
-const maxImageBytes = 32 * 1024 * 1024
+const maxImageBytes = NWT_MAX_INLINE_IMAGE_BYTES
 const imageChunkBytes = 48 * 1024
 const fileStates = new Set<FileState>(['offered', 'saving', 'saved', 'failed', 'waiting', 'served', 'expired', 'declined', 'cancelled'])
 const id = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9]{32}$/.test(s)
@@ -367,11 +368,32 @@ export class NativeSession {
       } finally { await handle.close() }
       const meta = inspectImageMetadata(bytes)
       if (!isInlineImageMetadata(meta)) return 'image-unavailable'
-      const digest = createHash('md5').update(bytes).digest('hex')
-      const key = this.opts.identity().uid + '/' + digest
-      this.cacheImage(key, bytes, 'image/' + meta.format)
-      return this.sendMessage(target, '', { path, key: digest, localKey: key })
+      return this.sendInlineBytes(target, path, bytes, 'image/' + meta.format)
     } catch { return 'file-unavailable' }
+  }
+
+  private sendInlineBytes(target: unknown, path: string, bytes: Buffer, mime: string): Promise<NwtResult> {
+    const digest = createHash('md5').update(bytes).digest('hex')
+    const key = this.opts.identity().uid + '/' + digest
+    this.cacheImage(key, bytes, mime)
+    return this.sendMessage(target, '', { path, key: digest, localKey: key })
+  }
+
+  async offerImageBytes(target: unknown, value: unknown): Promise<NwtResult> {
+    if (!this.canSendImage(target)) return 'file-unavailable'
+    if (!(value instanceof ArrayBuffer) || !value.byteLength || value.byteLength > NWT_MAX_INLINE_IMAGE_BYTES) return 'image-unavailable'
+    const bytes = Buffer.from(new Uint8Array(value))
+    const meta = inspectImageMetadata(bytes)
+    if (!isInlineImageMetadata(meta)) return 'image-unavailable'
+    let dir: string | undefined
+    try {
+      dir = await mkdtemp(join(tmpdir(), 'teahouse-nwt-image-'))
+      const path = join(dir, 'clipboard.' + meta.format)
+      await writeFile(path, bytes, { flag: 'wx', mode: 0o600 })
+      if (!this.canSendImage(target)) return 'file-unavailable'
+      return await this.sendInlineBytes(target, path, bytes, 'image/' + meta.format)
+    } catch { return 'file-unavailable' }
+    finally { if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {}) }
   }
   offerFile(target: unknown, path: string): Promise<NwtResult> {
     return this.canOffer(target) ? this.request('offer', { target, path }) : Promise.resolve('file-unavailable')

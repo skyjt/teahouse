@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const messageSource = readFileSync(new URL('../components/MessageRow.vue', import.meta.url), 'utf8')
+const messageSurfaceSource = readFileSync(new URL('../styles/message-surface.css', import.meta.url), 'utf8')
 const fileCardSource = readFileSync(new URL('../components/FileCard.vue', import.meta.url), 'utf8')
 const fileIconSource = readFileSync(new URL('../components/FileTypeIcon.vue', import.meta.url), 'utf8')
 const settingsSource = readFileSync(new URL('../SettingsApp.vue', import.meta.url), 'utf8')
@@ -26,13 +27,13 @@ function readPngHeader(path: URL): { width: number; height: number; bitDepth: nu
 
 describe('消息与文件视觉统一', () => {
   it('文字气泡移除顶部高光', () => {
-    expect(ruleBody(messageSource, '.row.peer .bubble')).not.toContain('--highlight-edge')
-    expect(ruleBody(messageSource, '.row.mine .bubble')).not.toContain('--highlight-edge')
-    expect(ruleBody(messageSource, '.row.mine .bubble')).toContain('box-shadow: none')
+    expect(ruleBody(messageSurfaceSource, '.row.peer .bubble')).not.toContain('--highlight-edge')
+    expect(ruleBody(messageSurfaceSource, '.row.mine .bubble')).not.toContain('--highlight-edge')
+    expect(ruleBody(messageSurfaceSource, '.row.mine .bubble')).toContain('box-shadow: none')
   })
 
   it('文字气泡与文件卡统一使用面板圆角', () => {
-    expect(ruleBody(messageSource, '.bubble')).toContain('border-radius: var(--radius-panel)')
+    expect(ruleBody(messageSurfaceSource, '.bubble')).toContain('border-radius: var(--radius-panel)')
     expect(ruleBody(fileCardSource, '.card')).toContain('border-radius: var(--radius-panel)')
   })
 

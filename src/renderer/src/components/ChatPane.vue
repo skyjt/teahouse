@@ -45,6 +45,7 @@ import ScreenRequestDialog from './ScreenRequestDialog.vue'
 import PantryIcon from './PantryIcon.vue'
 import PendingAttachments from './PendingAttachments.vue'
 import { usePendingAttachments, type PendingAttachment } from '../utils/pending-attachments'
+import { useChatInputResize } from '../utils/chat-input-resize'
 import Win7ChatEditor from './Win7ChatEditor.vue'
 import type {
   MessageView,
@@ -132,54 +133,7 @@ async function sendScreenRequest(id: string, focusOnly = false): Promise<void> {
 }
 const dragging = ref(false)
 
-// 可拖拽调节的输入框高度（决议 #127）：拖输入区顶部手柄上下改 .input-shell 高度，
-// clamp 到 [48, 320]，用 localStorage 记忆，纯渲染层、不新增 IPC/存储。
-const INPUT_MIN_H = 48
-const INPUT_MAX_H = 320
-const INPUT_DEFAULT_H = 72
-function readStoredInputHeight(): number {
-  try {
-    const v = Number(localStorage.getItem('chat-input-height'))
-    if (Number.isFinite(v) && v >= INPUT_MIN_H && v <= INPUT_MAX_H) return v
-  } catch {
-    /* localStorage 不可用时退默认值 */
-  }
-  return INPUT_DEFAULT_H
-}
-const inputShellHeight = ref(readStoredInputHeight())
-let inputResizeMove: ((e: PointerEvent) => void) | null = null
-let inputResizeUp: (() => void) | null = null
-
-function stopInputResize(): void {
-  if (inputResizeMove) window.removeEventListener('pointermove', inputResizeMove)
-  if (inputResizeUp) window.removeEventListener('pointerup', inputResizeUp)
-  inputResizeMove = null
-  inputResizeUp = null
-}
-
-function startInputResize(e: PointerEvent): void {
-  e.preventDefault()
-  stopInputResize()
-  const startY = e.clientY
-  const startH = inputShellHeight.value
-  inputResizeMove = (ev: PointerEvent): void => {
-    // 向上拖（clientY 变小）增高，向下拖减小
-    const next = startH - (ev.clientY - startY)
-    inputShellHeight.value = Math.max(INPUT_MIN_H, Math.min(INPUT_MAX_H, Math.round(next)))
-  }
-  inputResizeUp = (): void => {
-    stopInputResize()
-    try {
-      localStorage.setItem('chat-input-height', String(inputShellHeight.value))
-    } catch {
-      /* 忽略写入失败，仅本次会话生效 */
-    }
-  }
-  window.addEventListener('pointermove', inputResizeMove)
-  window.addEventListener('pointerup', inputResizeUp)
-}
-
-onUnmounted(stopInputResize)
+const { inputShellHeight, startInputResize } = useChatInputResize()
 const showEmoji = ref(false)
 const showMembers = ref(false)
 const showCabinet = ref(false)
@@ -1989,18 +1943,9 @@ async function onDrop(event: DragEvent): Promise<void> {
   </div>
 </template>
 
+<style scoped src="../styles/chat-surface.css"></style>
 <style scoped>
 .screen-status { margin: 0; padding: 8px 16px; color: var(--text-2); background: var(--bg-list); font-size: var(--font-sm); border-bottom: 1px solid var(--line); }
-.chat {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  background: var(--bg-chat);
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-}
 .drop-mask {
   position: absolute;
   inset: 0;
@@ -2012,13 +1957,6 @@ async function onDrop(event: DragEvent): Promise<void> {
   color: var(--primary);
   z-index: 5;
   pointer-events: none;
-}
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-bottom: 6px;
-  position: relative;
 }
 .toolbar-spacer {
   flex: 1;
@@ -2360,27 +2298,6 @@ async function onDrop(event: DragEvent): Promise<void> {
 .nudge-feedback.warn {
   color: var(--danger);
 }
-.head {
-  /* 沉浸式（决议 #49）：头部背景直通窗口顶，内容压在 32px 拖拽带下方。
-     这里不许设 no-drag —— no-drag 矩形会从系统 drag region 中挖洞，
-     把聊天区顶部 32px 的拖拽带挖掉（Win7/mac 实测顶部无法拖窗）。 */
-  height: 84px;
-  flex: 0 0 84px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 32px var(--pane-inset) 0;
-  background: var(--material-bar);
-  border-bottom: 1px solid var(--line);
-  box-shadow: none;
-  position: relative;
-  z-index: 4;
-}
-.title {
-  font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
 .title-block {
   min-width: 0;
   display: flex;
@@ -2420,24 +2337,10 @@ async function onDrop(event: DragEvent): Promise<void> {
   text-align: left;
   cursor: pointer;
 }
-.head-avatar {
-  width: var(--avatar-heading);
-  height: var(--avatar-heading);
-  border-radius: 50%;
-  flex: 0 0 var(--avatar-heading);
-  color: #fff;
-  font-size: 17px;
-}
 .group-head-avatar {
   width: var(--avatar-heading);
   height: var(--avatar-heading);
   flex: 0 0 var(--avatar-heading);
-}
-.title-text {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 .title-button:hover .title,
 .title-button.active .title {
@@ -2447,20 +2350,7 @@ async function onDrop(event: DragEvent): Promise<void> {
   outline: 1px solid var(--primary);
   outline-offset: 2px;
 }
-.subtitle {
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text-3);
-  min-width: 0;
-  white-space: nowrap;
-}
 /* 顶部在线状态融入副标题（决议 #81）：在线茶绿、离线灰，不再用孤立的「● 在线」标签 */
-.state-word {
-  color: var(--text-3);
-}
-.state-word.on {
-  color: var(--online);
-}
 .peer-profile-popover {
   position: absolute;
   left: 0;
@@ -2644,14 +2534,6 @@ async function onDrop(event: DragEvent): Promise<void> {
   overflow: hidden;
   position: relative;
 }
-.msgs {
-  overscroll-behavior: contain;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 20px clamp(20px, 3vw, 42px) 24px;
-}
 .msgs-content {
   /* ResizeObserver 观察目标：跟随图片 / 文件卡片异步撑高贴底（决议 #133）；
      flow-root 让高度精确包含内容，消息流间距与无包裹时一致 */
@@ -2726,31 +2608,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 .msg-menu button:disabled:hover {
   background: transparent;
 }
-.input-area {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 9px 20px 14px;
-  border: none;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  background: var(--bg-input);
-  box-shadow: none;
-  position: relative;
-  z-index: 3;
-}
 /* 输入框高度拖拽热区：铺满顶部并压在分隔线上，仅通过 ns-resize 光标提示。 */
-.input-resizer {
-  height: 8px;
-  margin: -13px -20px 7px;
-  cursor: ns-resize;
-  touch-action: none;
-  user-select: none;
-}
-.input-area:focus-within { border-top-color: var(--primary-border); }
-.input-shell {
-  position: relative;
-  border-radius: var(--radius-panel);
-}
 .input {
   position: relative;
   display: block;
@@ -2829,55 +2687,13 @@ async function onDrop(event: DragEvent): Promise<void> {
   transform: translate(-50%, -52%);
   pointer-events: none;
 }
-.input-bar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  margin-top: 6px;
-}
 .counter {
   font-size: 11px;
   color: var(--text-3);
   margin-right: auto;
 }
-.send-hint {
-  color: var(--text-2);
-  font-size: 12px;
-  text-align: right;
-}
 .counter.over {
   color: var(--danger);
-}
-.send {
-  flex: 0 0 auto;
-  border: none;
-  background: var(--primary);
-  color: var(--on-primary);
-  font-size: 13px;
-  min-width: 76px;
-  height: 32px;
-  padding: 0 16px;
-  border-radius: var(--radius-control);
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: none;
-  transition:
-    filter 150ms ease,
-    transform 90ms ease-out,
-    box-shadow 150ms ease;
-}
-.send:hover:not(:disabled) {
-  background: var(--primary-hover);
-  box-shadow: none;
-}
-.send:active:not(:disabled) {
-  transform: scale(0.97);
-}
-.send:disabled {
-  background: var(--surface-selected);
-  color: var(--text-3);
-  cursor: default;
 }
 @media (prefers-reduced-motion: reduce) {
   .tool-wrap::before,

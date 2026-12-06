@@ -65,6 +65,7 @@ ipcRenderer.on(IpcEvents.captureInit, (_event, init: CaptureInit) => {
 // 渲染进程一切能力的唯一入口（tech-design §2 安全基线：sandbox + contextBridge）
 const api: PantryApi = {
   offerNwtFile: (ip, kind) => ipcRenderer.invoke(IpcChannels.nwtOfferFile, ip, kind),
+  sendNwtImageBytes: (target, bytes) => ipcRenderer.invoke(IpcChannels.nwtSendImageBytes, target, bytes),
   cancelNwtFile: id => ipcRenderer.invoke(IpcChannels.nwtCancelFile, id),
   declineNwtFile: id => ipcRenderer.invoke(IpcChannels.nwtDeclineFile, id),
   saveNwtFile: id => ipcRenderer.invoke(IpcChannels.nwtSaveFile, id),

@@ -84,7 +84,60 @@ try {
     return faces.length === 2 && faces.every(face => face.naturalWidth > 0) && rendered.length === 4 && rendered.filter(x => Array.isArray(x) && x[0] > 0).length === 2 && rendered
   })()`), 'Clipboard images did not decode in the packaged chat')
   assert.deepEqual(bubbles, ['截图前 before🤭😤[小作]', [7, 5], '截图后 after', [1920, 1500]])
+  const pasteFixture = 'iVBORw0KGgoAAAANSUhEUgAAAAcAAAAFCAIAAAAG+GGPAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAATUlEQVQImQ3IQQrAQAgDwFRjNhZhwf8/tp3jAGa6ZLXP2Ne9fgFlilK1NDpXXjXASP7PZg11eZYG4skIRXZwom5o4+CXeIRo5IAXtdAHk9ACd6BcbrIAAAAASUVORK5CYII='
+  const pasteDigest = 'fba9f6bbf91bda6bba9b839ea3e1ee29'
+  const pastePng = async expression => evaluate(`(() => {
+    const bytes = Uint8Array.from(atob('${pasteFixture}'), c => c.charCodeAt(0))
+    const data = new DataTransfer()
+    data.items.add(new File([bytes], 'clipboard.png', { type: 'image/png' }))
+    const input = document.querySelector('.nwt-chat textarea.input')
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    ${expression}
+  })()`)
+  const outgoingImages = `window.pantry.getNwt().then(v => v.messages.filter(m => m.state !== 'received' && m.parts?.some(p => p.kind === 'image')))`
+  const initialOutgoing = (await evaluate(outgoingImages)).length
+  const mixedPasteUntouched = await evaluate(`(() => {
+    const bytes = Uint8Array.from(atob('${pasteFixture}'), c => c.charCodeAt(0))
+    const data = new DataTransfer()
+    data.setData('text/plain', '保留正文')
+    data.items.add(new File([bytes], 'web.png', { type: 'image/png' }))
+    const input = document.querySelector('.nwt-chat textarea.input')
+    return input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })()`)
+  assert.equal(mixedPasteUntouched, true)
+  assert.equal(await evaluate(`document.querySelectorAll('.nwt-chat .attachments .attachment-card').length`), 0)
+  assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
+  await pastePng('')
+  assert.equal(await until(() => evaluate(`document.querySelectorAll('.nwt-chat .attachments .attachment-card').length`), 'Pasted image did not become a draft'), 1)
+  assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
+  await evaluate(`document.querySelector('.nwt-chat .remove-attachment').click()`)
+  assert.equal(await until(() => evaluate(`document.querySelectorAll('.nwt-chat .attachments .attachment-card').length === 0`), 'Draft remove did not clear'), true)
+  assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
+  await pastePng(`input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229, bubbles: true, cancelable: true }))`)
+  assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
+  await evaluate(`(() => { const send = document.querySelector('.nwt-chat .send'); send.click(); send.click() })()`)
+  const outgoing = await until(async () => {
+    const drafts = await evaluate(`document.querySelectorAll('.nwt-chat .attachments .attachment-card').length`)
+    const messages = await evaluate(outgoingImages)
+    return drafts === 0 && messages.length === initialOutgoing + 1 ? messages : false
+  }, 'Confirmed paste draft did not send exactly once')
+  assert.equal(outgoing.at(-1).parts.filter(p => p.kind === 'image' && p.key.endsWith('/' + pasteDigest)).length, 1)
+  await evaluate(`(() => {
+    const input = document.querySelector('.nwt-chat textarea.input')
+    input.value = 'ab'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.setSelectionRange(1, 1)
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))
+  })()`)
+  assert.equal(await until(() => evaluate(`document.querySelector('.nwt-chat textarea.input').value === 'a\\nb' ? 'a\\nb' : false`), 'Meta+Enter did not insert exactly one newline'), 'a\nb')
+  assert.equal((await evaluate(outgoingImages)).length, initialOutgoing + 1)
+  await evaluate(`(() => {
+    const input = document.querySelector('.nwt-chat textarea.input')
+    input.value = ''
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
   console.log('Packaged desktop displayed the Windows clipboard sample and a PNG larger than 8 MiB over the reverse connection after clicking Retry with the direct port still closed.')
+  console.log('Packaged desktop kept a pasted PNG as a confirmed draft, canceled it, and sent exactly one inline image after explicit confirmation.')
 } catch (error) {
   if (socket?.readyState === WebSocket.OPEN) {
     console.error('Clipboard test window', await evaluate(`(async () => {

@@ -22,6 +22,10 @@ export default defineConfig({
       rollupOptions: { output: { onlyExplicitManualChunks: true, manualChunks(id) {
         if (id.endsWith('/src/shared/nwt.ts')) return 'nwt-views'
         if (id.includes('/components/CompatEmoji.vue') || id.endsWith('/src/shared/compat-emoji.ts')) return 'emoji-view'
+        if (id.endsWith('/src/renderer/src/utils/pending-attachments.ts') || id.includes('/components/PendingAttachments.vue') || id.endsWith('/src/renderer/src/utils/chat-input-resize.ts')) return 'chat-composer'
+        if (id.endsWith('/src/renderer/src/utils/message-row.ts') || id.endsWith('/src/renderer/src/utils/time.ts') || id.includes('/components/FileTypeIcon.vue') || id.endsWith('/src/renderer/src/utils/format.ts')) return 'chat-message-shared'
+        if (id.endsWith('/src/shared/media.ts')) return 'media-shared'
+        if (id.includes('/assets/file-types/file-type-atlas.png')) return 'chat-message-shared'
       } } },
       minify: 'esbuild',
       assetsInlineLimit(file) {

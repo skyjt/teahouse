@@ -1,3 +1,5 @@
+export const NWT_MAX_INLINE_IMAGE_BYTES = 32 * 1024 * 1024
+
 export type NwtMode = 'native' | 'ipmsg'
 export interface NwtPeer {
   ip: string

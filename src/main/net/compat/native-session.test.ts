@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NativeSession } from './native-session'
@@ -35,7 +37,7 @@ async function start() {
   await Promise.resolve()
   event({ event: 'ready' })
   await opening
-  event({ event: 'peer', uid, ip: '192.0.2.1', name: 'NWT' })
+  event({ event: 'peer', uid, ip: '192.0.2.1', name: 'NWT', file: true })
   cleanup = () => child.emit('close')
   return { session, event, image, commands, close: cleanup }
 }
@@ -105,6 +107,56 @@ describe('native inline pictures', () => {
     expect(session.snapshot().messages[0].parts?.[0]).toMatchObject({ state: 'ready' })
     expect(commands.filter(c => c.op === 'loadImage')).toHaveLength(2)
     expect(session.retryImage(key)).toBe('disabled')
+  })
+
+  it('stages confirmed clipboard bytes privately, sends one image command and removes them after reply', async () => {
+    const { session, event, commands } = await start()
+    const bytes = png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer
+    const pending = session.offerImageBytes('nwt:' + uid, bytes)
+    await vi.waitFor(() => expect(commands.some(c => c.op === 'sendImage')).toBe(true))
+    const command = commands.find(c => c.op === 'sendImage') as Record<string, unknown> | undefined
+    expect(command).toMatchObject({ op: 'sendImage', target: 'nwt:' + uid, key: md5(png) })
+    const path = String(command?.path)
+    expect(path).toContain('teahouse-nwt-image-')
+    expect(path).toMatch(/clipboard\.png$/)
+    expect(await readFile(path)).toEqual(png)
+    event({ event: 'reply', req: command?.req, result: 'ok' })
+    await expect(pending).resolves.toBe('ok')
+    expect(existsSync(path)).toBe(false)
+    const outgoing = session.snapshot().messages.at(-1)
+    expect(outgoing?.parts).toEqual([{ kind: 'image', key: 'a'.repeat(32) + '/' + md5(png), state: 'ready' }])
+    expect(commands.filter(c => c.op === 'sendImage')).toHaveLength(1)
+  })
+
+  it('sends confirmed clipboard bytes to a joined native group target', async () => {
+    const { session, event, commands } = await start()
+    const gid = 'd'.repeat(32)
+    event({ event: 'group', id: gid, owner: uid, name: 'QA group', state: 'joined', members: [
+      { id: 'a'.repeat(32), name: 'Test' }, { id: uid, name: 'NWT' }
+    ] })
+    const bytes = png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer
+    const pending = session.offerImageBytes('group:' + gid, bytes)
+    await vi.waitFor(() => expect(commands.some(c => c.op === 'sendImage')).toBe(true))
+    const command = commands.find(c => c.op === 'sendImage') as Record<string, unknown> | undefined
+    expect(command).toMatchObject({ op: 'sendImage', target: 'group:' + gid, key: md5(png) })
+    event({ event: 'reply', req: command?.req, result: 'partial-group' })
+    await expect(pending).resolves.toBe('partial-group')
+    expect(session.snapshot().messages.at(-1)).toMatchObject({ conversation: 'group:' + gid, state: 'partial' })
+  })
+
+  it('rejects empty, non-image and unavailable-target clipboard image bytes without a helper command', async () => {
+    const { session, event, commands } = await start()
+    const before = commands.filter(c => c.op === 'sendImage').length
+    await expect(session.offerImageBytes('nwt:' + uid, new ArrayBuffer(0))).resolves.toBe('image-unavailable')
+    const text = new TextEncoder().encode('not an image').buffer as ArrayBuffer
+    await expect(session.offerImageBytes('nwt:' + uid, text)).resolves.toBe('image-unavailable')
+    const bytes = png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer
+    await expect(session.offerImageBytes('nwt:' + 'c'.repeat(32), bytes)).resolves.toBe('file-unavailable')
+    event({ event: 'peer', uid, ip: '192.0.2.1', name: 'NWT', file: false })
+    await expect(session.offerImageBytes('nwt:' + uid, bytes)).resolves.toBe('file-unavailable')
+    event({ event: 'offline', uid })
+    await expect(session.offerImageBytes('nwt:' + uid, bytes)).resolves.toBe('file-unavailable')
+    expect(commands.filter(c => c.op === 'sendImage')).toHaveLength(before)
   })
 
   it('only exposes a fully assembled image and retains the advertised port on connection failure', async () => {

@@ -10,7 +10,7 @@ import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenI
 
 export const IpcChannels = {
   nwtRead: 'nwt:read', nwtImage: 'nwt:image', nwtRetryImage: 'nwt:retry-image', nwtMode: 'nwt:mode', nwtNudge: 'nwt:nudge', nwtGroupAnswer: 'nwt:group-answer', nwtGroupCreate: 'nwt:group-create',
-  nwtView: 'nwt:view', nwtEnable: 'nwt:enable', nwtTarget: 'nwt:target', nwtRefresh: 'nwt:refresh', nwtSend: 'nwt:send', nwtSaveFile: 'nwt:save-file', nwtDeclineFile: 'nwt:decline-file', nwtCancelFile: 'nwt:cancel-file', nwtOfferFile: 'nwt:offer-file',
+  nwtView: 'nwt:view', nwtEnable: 'nwt:enable', nwtTarget: 'nwt:target', nwtRefresh: 'nwt:refresh', nwtSend: 'nwt:send', nwtSaveFile: 'nwt:save-file', nwtDeclineFile: 'nwt:decline-file', nwtCancelFile: 'nwt:cancel-file', nwtOfferFile: 'nwt:offer-file', nwtSendImageBytes: 'nwt:send-image-bytes',
   diagnosticsExport: 'diagnostics:export',
   diagnosticsCopy: 'diagnostics:copy',
   diagnosticsReveal: 'diagnostics:reveal',
@@ -813,6 +813,7 @@ export interface CaptureFailureNotice {
 /** preload 经 contextBridge 暴露到 window.pantry 的 API 形状 */
 export interface PantryApi {
   offerNwtFile(ip: string, kind?: 'image'): Promise<NwtResult>
+  sendNwtImageBytes(target: string, bytes: ArrayBuffer): Promise<NwtResult>
   saveNwtFile(id: string): Promise<NwtResult>
   declineNwtFile(id: string): Promise<NwtResult>
   cancelNwtFile(id: string): Promise<NwtResult>
