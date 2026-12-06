@@ -2,6 +2,12 @@
 
 > [简体中文](../nwt-compat-design.md) · **English**
 
+## Classic emoticons and screenshot callbacks in 0.67.0-nwt.9
+
+The receiver recognizes all 84 numeric IDs in the classic 3.4.3055 original emoticon palette in both private and group chat. It uses local artwork for 78 IDs and the original Chinese label for six. The animated bus pack and custom stickers have separate representations.
+
+If the direct connection to the sender’s advertised image port fails, Teahouse requests a callback on the established conversation. Classic returns the task binding after receiving a complete size query for the offered file ID. Teahouse matches the address and one-time task ID before receiving file data, then checks size and MD5. Callbacks to the same sender run one at a time. If neither direction connects, the image bubble shows the direct failure and offers a retry while the peer and its offer are available.
+
 ## Private file completion in 0.67.0-nwt.8
 
 After saving a file, Teahouse sends its total size, the number of bytes saved and a readable completion status. The official 3.4.3055 sender removes the pending transfer and records success in the conversation. A Debian x64 desktop and the official client under Wine verified that behavior and matched the contents of files transferred in both directions. The official sender also displayed the recipient's refusal when Teahouse declined a file.
@@ -32,7 +38,7 @@ The Linux x64 test package uses native Neiwangtong on first launch. Classic 3.4.
 | --- | --- |
 | Discovery and identity | UDP 9011 discovers local contacts. A reliable UDP 9012 session exchanges profiles and confirms the contact ID. Contact lists, search, recent conversations and chat show a Neiwangtong or group badge. |
 | Private chat and nudges | Both clients can send Chinese, English, line breaks, Unicode and window nudges. Delivery acknowledgments and requested read receipts are separate. Opening and viewing a conversation triggers its read receipt. |
-| Emoticons | Four classic faces map to 😀 😍 👍 🍎 in both directions. Teahouse renders local assets and the official client renders its own artwork. Other Unicode characters use the recipient's fonts. |
+| Emoticons | The receiver recognizes 84 classic original faces. The composer sends 😀 😍 👍 🍎 as classic emoticons. Teahouse renders local assets and the official client renders its own artwork. Other Unicode characters use the recipient's fonts. |
 | Files and images | Users can offer a regular file or image attachment in private chat, choose a destination, decline an offer or cancel an outgoing one. Teahouse uses only the basename of a Windows path. Inline images and custom stickers can be resent as files. |
 | Official groups | Either client can create a group. In Teahouse, open Contacts → Neiwangtong compatibility → Create a Neiwangtong group. Invited contacts become members when they accept. Incoming invitations can be accepted or declined. Group text and the four stock emoticons work in both directions. Accepted membership survives a restart. With some members offline, Teahouse sends to those online and reports partial delivery. |
 | Other operations | Group file and image attachments remain open. The group composer displays text and emoticons. Unsupported rich messages preserve recognized text and generate a private fallback notice. Folder offers receive a native refusal. |

@@ -89,14 +89,6 @@ export const COMPAT_EMOJIS: CompatEmojiItem[] = [
 ]
 
 const EMOJI_MAP = new Map(COMPAT_EMOJIS.map((item) => [item.char, item]))
-const EMOJI_CHARS = [...EMOJI_MAP.keys()].sort((a, b) => b.length - a.length)
-const EMOJI_CANDIDATES_BY_FIRST_UNIT = new Map<number, string[]>()
-for (const char of EMOJI_CHARS) {
-  const first = char.charCodeAt(0)
-  const candidates = EMOJI_CANDIDATES_BY_FIRST_UNIT.get(first)
-  if (candidates) candidates.push(char)
-  else EMOJI_CANDIDATES_BY_FIRST_UNIT.set(first, [char])
-}
 const GENERIC_EMOJI_RE =
   /[\p{Emoji_Presentation}\p{Extended_Pictographic}](?:\uFE0E|\uFE0F)?/gu
 const EMOJI_JOINER_RE = /[\u200D\uFE0E\uFE0F]/g
@@ -110,22 +102,36 @@ export function compatEmojiItem(char: string): CompatEmojiItem | undefined {
   return EMOJI_MAP.get(char)
 }
 
-export function splitEmojiText(text: string): EmojiTextPart[] {
-  const out: EmojiTextPart[] = []
-  let i = 0
-  while (i < text.length) {
-    const emoji = matchCompatEmojiAt(text, i)
-    if (emoji) {
-      out.push({ text: emoji, emoji: true })
-      i += emoji.length
-      continue
-    }
-    const next = nextEmojiIndex(text, i + 1)
-    out.push({ text: text.slice(i, next), emoji: false })
-    i = next
+export function createEmojiTextSplitter(symbols: Iterable<string>) {
+  const byFirst = new Map<number, string[]>()
+  for (const symbol of [...new Set(symbols)].sort((a, b) => b.length - a.length)) {
+    if (!symbol) continue
+    const first = symbol.charCodeAt(0)
+    const candidates = byFirst.get(first)
+    if (candidates) candidates.push(symbol)
+    else byFirst.set(first, [symbol])
   }
-  return out
+
+  return (text: string): EmojiTextPart[] => {
+    const parts: EmojiTextPart[] = []
+    let plain = 0
+    for (let i = 0; i < text.length;) {
+      const match = byFirst.get(text.charCodeAt(i))?.find(symbol => text.startsWith(symbol, i))
+      if (!match) {
+        i++
+        continue
+      }
+      if (plain < i) parts.push({ text: text.slice(plain, i), emoji: false })
+      parts.push({ text: match, emoji: true })
+      i += match.length
+      plain = i
+    }
+    if (plain < text.length) parts.push({ text: text.slice(plain), emoji: false })
+    return parts
+  }
 }
+
+export const splitEmojiText = createEmojiTextSplitter(EMOJI_MAP.keys())
 
 export function emojiSafePlainText(text: string, replacement = '[表情]'): string {
   const rendered = splitEmojiText(text)
@@ -135,20 +141,4 @@ export function emojiSafePlainText(text: string, replacement = '[表情]'): stri
     })
     .join('')
   return rendered.replace(/(?:\[表情\]){2,}/g, replacement)
-}
-
-function matchCompatEmojiAt(text: string, offset: number): string | null {
-  const candidates = EMOJI_CANDIDATES_BY_FIRST_UNIT.get(text.charCodeAt(offset))
-  if (!candidates) return null
-  for (const emoji of candidates) {
-    if (text.startsWith(emoji, offset)) return emoji
-  }
-  return null
-}
-
-function nextEmojiIndex(text: string, from: number): number {
-  for (let i = from; i < text.length; i += 1) {
-    if (matchCompatEmojiAt(text, i)) return i
-  }
-  return text.length
 }

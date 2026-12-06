@@ -220,6 +220,7 @@ def main():
         shutil.copyfile(src / "LICENSE", out / "ENet-LICENSE")
     for f in (ROOT / "native/nwt").glob("*.py"):
         shutil.copyfile(f, out / f.name)
+    shutil.copyfile(ROOT / "native/nwt/stock-faces.json", out / "stock-faces.json")
     if args.package_dir:
         python = bundle_python(out, args.arch)
         subprocess.run(

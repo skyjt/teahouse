@@ -6,15 +6,18 @@ import socket
 import struct
 import time
 import uuid
+from pathlib import Path
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
 ID = re.compile(r"[0-9a-fA-F]{32}\Z")
 MAX_TEXT = 4096
 IMAGE_REF = re.compile(r"([1-9][0-9]{0,19})\|([0-9a-fA-F]{32})\Z")
-# Stock faces identified in both directions with the 3.4.3055 picker.
-STOCK_FACES = {"1251": "😀", "1288": "😍", "1297": "👍", "1319": "🍎"}
-FACE_IDS = {value: key for key, value in STOCK_FACES.items()}
+# The 3.4.3055 “原创” picker sends these numeric IDs without a downloadable image.
+# Use a bundled equivalent, or the sender's label when there is no close equivalent.
+STOCK_FACES = json.loads(Path(__file__).with_name("stock-faces.json").read_text(encoding="utf-8"))
+# Sending uses the four stock buttons available in the composer.
+FACE_IDS = {"😀": "1251", "😍": "1288", "👍": "1297", "🍎": "1319"}
 TAGS = {
     1000: "X_HANDSHARK",
     1003: "X_CHANGE_INFO",
@@ -80,7 +83,7 @@ def read_probe(data):
     return kind, uid.lower(), ports
 
 
-def profile(nick, corp, tcp_port=0):
+def profile(nick, corp, tcp_port=0, reverse_port=0):
     features = fields(
         MAJOR=3,
         MINOR=4,
@@ -123,7 +126,7 @@ def profile(nick, corp, tcp_port=0):
         FILE_TRAN_ENET_PORT=0,
         FOLDER_TRAN_TCP_PORT=0,
         FOLDER_TRAN_ENET_PORT=0,
-        FILE_TRAN_TCP_REVERSE_PORT=0,
+        FILE_TRAN_TCP_REVERSE_PORT=socket.htons(reverse_port),
         FILE_TRAN_ENET_REVERSE_PORT=0,
         FOLDER_TRAN_TCP_REVERSE_PORT=0,
         FOLDER_TRAN_ENET_REVERSE_PORT=0,

@@ -64,22 +64,27 @@ try {
   await until(() => evaluate(`(async () => {
     const received = (await window.pantry.getNwt()).messages.filter(m => m.parts?.some(p => p.kind === 'image'))
     const images = received.flatMap(m => m.parts.filter(p => p.kind === 'image'))
-    if (images.some(p => p.state === 'failed')) throw Error(JSON.stringify(images))
-    if (images.filter(p => p.state === 'ready').length !== 2) return false
+    if (!images.some(p => p.state === 'ready') || !images.some(p => p.reason === 'refused')) return false
     const row = [...document.querySelectorAll('button.nwt-row')].find(b => b.innerText.includes('Clipboard QA'))
     if (row) row.click()
     return Boolean(row)
-  })()`), 'The chat did not receive both clipboard images')
+  })()`), 'The chat did not distinguish the first image from the refused transfer')
+  await writeFile(join(profile, 'enable-image-callback'), '')
+  await until(() => evaluate(`(() => {
+    const retry = [...document.querySelectorAll('.nwt-chat article button')].find(b => b.innerText.includes('重新接收图片'))
+    if (retry && !retry.disabled) { retry.click(); return true }
+  })()`), 'Could not retry the refused image in chat')
   const bubbles = await until(() => evaluate(`(() => {
     const rows = [...document.querySelectorAll('.nwt-chat article')]
     const rendered = rows.map(row => {
       const img = row.querySelector('.inline-image img')
       return img ? [img.naturalWidth, img.naturalHeight] : row.querySelector('p')?.textContent
     })
-    return rendered.length === 4 && rendered.filter(x => Array.isArray(x) && x[0] > 0).length === 2 && rendered
+    const face = rows[0]?.querySelector('.compat-emoji img')
+    return face?.naturalWidth > 0 && rendered.length === 4 && rendered.filter(x => Array.isArray(x) && x[0] > 0).length === 2 && rendered
   })()`), 'Clipboard images did not decode in the packaged chat')
-  assert.deepEqual(bubbles, ['截图前 before', [7, 5], '截图后 after', [1920, 1500]])
-  console.log('Packaged desktop displayed the Windows clipboard sample and a PNG larger than 8 MiB in message order.')
+  assert.deepEqual(bubbles, ['截图前 before🤭', [7, 5], '截图后 after', [1920, 1500]])
+  console.log('Packaged desktop displayed the Windows clipboard sample and a PNG larger than 8 MiB over the reverse connection after clicking Retry with the direct port still closed.')
 } catch (error) {
   if (socket?.readyState === WebSocket.OPEN) {
     console.error('Clipboard test window', await evaluate(`(async () => {

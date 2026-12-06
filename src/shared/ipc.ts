@@ -9,7 +9,7 @@ import type { PkGame, PkRefView } from './pk'
 import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenImage, ScreenSample, ScreenRequestResult } from './remote-view'
 
 export const IpcChannels = {
-  nwtRead: 'nwt:read', nwtImage: 'nwt:image', nwtMode: 'nwt:mode', nwtNudge: 'nwt:nudge', nwtGroupAnswer: 'nwt:group-answer', nwtGroupCreate: 'nwt:group-create',
+  nwtRead: 'nwt:read', nwtImage: 'nwt:image', nwtRetryImage: 'nwt:retry-image', nwtMode: 'nwt:mode', nwtNudge: 'nwt:nudge', nwtGroupAnswer: 'nwt:group-answer', nwtGroupCreate: 'nwt:group-create',
   nwtView: 'nwt:view', nwtEnable: 'nwt:enable', nwtTarget: 'nwt:target', nwtRefresh: 'nwt:refresh', nwtSend: 'nwt:send', nwtSaveFile: 'nwt:save-file', nwtDeclineFile: 'nwt:decline-file', nwtCancelFile: 'nwt:cancel-file', nwtOfferFile: 'nwt:offer-file',
   diagnosticsExport: 'diagnostics:export',
   diagnosticsCopy: 'diagnostics:copy',
@@ -818,6 +818,7 @@ export interface PantryApi {
   cancelNwtFile(id: string): Promise<NwtResult>
   setNwtMode(mode: NwtMode): Promise<NwtResult>
   readNwt(target: string, lastId: string): Promise<void>
+  retryNwtImage(key: string): Promise<NwtResult>
   readNwtImage(key: string): Promise<NwtInlineImage | null>
   nudgeNwt(target: string): Promise<NwtResult>
   respondNwtGroup(gid: string, accept: boolean): Promise<NwtResult>

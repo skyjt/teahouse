@@ -63,7 +63,7 @@ class Endpoint:
         self.receipts = OrderedDict()
         self.groups = Groups(self.uid, conf.get("stateFile"), emit, self.send_to)
         self.files = Files(bind, emit, self.send_to)
-        self.images = Images(bind, self.image_complete)
+        self.images = Images(bind, self.image_complete, self.request_image_reverse)
         self.next_announce = 0
         self.next_heartbeat = 0
 
@@ -179,6 +179,7 @@ class Endpoint:
         if s and s.get("uid") and self.slot_for(s["uid"]) is None:
             self.groups.disconnected(s["uid"])
             self.files.forget_pictures(s["uid"])
+            self.images.forget(s["uid"])
             emit("offline", uid=s["uid"])
 
     def register(self, s):
@@ -225,6 +226,12 @@ class Endpoint:
             return
         self.feedback_at[key] = time.monotonic()
         self.send_to(s["uid"], 1004, text_doc(info, secrets_number()))
+
+    def request_image_reverse(self, uid, ip, token):
+        slot = self.slot_for(uid)
+        peer = self.slots.get(slot)
+        return bool(peer and peer["ip"] == ip and peer.get("filePort") and self.allowed(ip)
+                    and self.send_slot(slot, 1019, doc("X_REVERSE_FILE_REQ", fields(TASK_ID=token))))
 
     def image_complete(self, uid, digest, data, reason=None, port=None):
         if data is not None:
@@ -386,7 +393,7 @@ class Endpoint:
                         self.net_port,
                     ),
                 )
-                self.send_slot(slot, 1000, profile(self.nick, self.corp, self.files.port))
+                self.send_slot(slot, 1000, profile(self.nick, self.corp, self.files.port, self.images.port))
                 self.send_slot(slot, 1018, doc("X_READY", fields(USER_ID=self.uid, PARAM=0)))
             elif kind == 2:
                 self.forget(slot)
@@ -433,7 +440,7 @@ class Endpoint:
             if isinstance(nick, str) and nick.strip() and nick[:128] != self.nick:
                 self.nick = nick[:128]
                 for slot in self.slots:
-                    self.send_slot(slot, 1000, profile(self.nick, self.corp, self.files.port))
+                    self.send_slot(slot, 1000, profile(self.nick, self.corp, self.files.port, self.images.port))
             self.announce()
             return "ok"
         if op == "probe":

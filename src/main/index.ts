@@ -1888,6 +1888,8 @@ if (!gotLock) {
     if (mainWindow?.isFocused() && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt)
       nativeNwt.markRead(target, lastId)
   })
+  ipcMain.handle(IpcChannels.nwtRetryImage, (event, key: unknown) =>
+    mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt ? nativeNwt.retryImage(key) : 'disabled')
   ipcMain.handle(IpcChannels.nwtImage, (event, key: unknown) =>
     mainWindow && event.sender === mainWindow.webContents && nwt === nativeNwt ? nativeNwt.readImage(key) : null)
   ipcMain.handle(IpcChannels.nwtNudge, (event, target: unknown) =>

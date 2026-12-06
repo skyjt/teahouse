@@ -50,6 +50,10 @@ def frame(sock, expected, exact=0, deadline=None):
 
 def offered_size(sock, fid, deadline=None):
     sock.sendall(packet(1, 500, fid))
+    return read_offered_size(sock, fid, deadline)
+
+
+def read_offered_size(sock, fid, deadline=None):
     key, size, _mtime = struct.unpack_from("!QQQ", frame(sock, 2, 108, deadline), 40)
     if key != fid:
         raise ValueError("different file ID")

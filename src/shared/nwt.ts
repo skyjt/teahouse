@@ -38,6 +38,8 @@ export function nwtMessageKey(message: NwtMessage): string { return message.conv
 
 export const nwtImageFailureText = {
   connect: '无法连接对方的图片端口',
+  refused: '对方的图片端口拒绝了连接',
+  unreachable: '当前网络无法到达对方的图片端口',
   timeout: '接收图片超时',
   transfer: '图片传输中断',
   permission: '系统拒绝了图片的局域网连接',
@@ -57,6 +59,11 @@ export type NwtContentPart =
   | { kind: 'text'; text: string }
   | { kind: 'image'; key: string; state: 'loading' | 'ready' | 'failed'; reason?: NwtImageFailure; port?: number }
   | { kind: 'unavailable'; image?: boolean }
+
+export function canRetryNwtImage(part: NwtContentPart): boolean {
+  return part.kind === 'image' && part.state === 'failed' &&
+    ['connect', 'refused', 'unreachable', 'timeout', 'transfer', 'permission', 'busy'].includes(part.reason ?? '')
+}
 
 export interface NwtInlineImage {
   mime: string

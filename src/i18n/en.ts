@@ -2,6 +2,9 @@
 const english: Record<string, string> = {
   "请选择不超过 32 MiB 且可预览的图片。": "Choose a previewable image of 32 MiB or less.",
   "这张图片未能显示": "This image could not be displayed",
+  "对方的图片端口拒绝了连接": "The sender’s image port refused the connection",
+  "当前网络无法到达对方的图片端口": "The sender’s image port is unreachable on this network",
+  "重新接收图片": "Retry image",
   "无法连接对方的图片端口": "Could not connect to the sender's image port",
   "接收图片超时": "Timed out receiving the image",
   "图片传输中断": "The image transfer was interrupted",

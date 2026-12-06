@@ -1,7 +1,9 @@
 """Native interoperability regression tests. The transport test uses two loopback addresses."""
 
 import base64
+import errno
 import hashlib
+import io
 import json
 import os
 import queue
@@ -26,7 +28,7 @@ from endpoint import Endpoint
 from groups import Groups
 from images import MAX_IMAGE, ImageFailure, Images, download
 from files import Files, packet, frame, serve_stream
-from wire import doc, fields, parse_doc, read_content, text_doc
+from wire import STOCK_FACES, doc, fields, parse_doc, profile, read_content, text_doc
 from wire_codec import decode_payload, encode_payload
 
 # PNG exported by classic 3.4.3055 after pasting a 7x5 Windows CF_DIB/CF_DIBV5 test pattern.
@@ -343,6 +345,27 @@ class NativeTest(unittest.TestCase):
         )
         self.assertIsNone(parse_doc(1004, b"<!DOCTYPE x><X_SEND_MSG/>"))
 
+    def test_original_picker_in_private_and_group_chat(self):
+        self.assertEqual(set(STOCK_FACES), {str(i) for i in range(1251, 1335)})
+        self.assertEqual([STOCK_FACES[k] for k in ("1252", "1289", "1294", "1334")],
+                         ["🤭", "[抠鼻子]", "🤝", "💩"])
+        entries = [{"img": {"t": "feihu", "v": str(i)}} for i in range(1251, 1335)]
+        rich = json.dumps(dict(app="shiyeline", type="0", dt=entries))
+        expected = "".join(STOCK_FACES[str(i)] for i in range(1251, 1335))
+        sender = dict(uid="a" * 32, ip="127.0.0.2", name="Sender")
+        for cmd, tag in ((1004, "X_SEND_MSG"), (3011, "X_QGROUP_SEND_MSG")):
+            endpoint = Endpoint.__new__(Endpoint)
+            endpoint.seen, endpoint.receipts = OrderedDict(), OrderedDict()
+            endpoint.groups, endpoint.images = Mock(), Mock()
+            endpoint.send_slot, endpoint.feedback = Mock(), Mock()
+            body = doc(tag, fields(MSG_ID="99", QGROUP_ID="b" * 32, MSG=rich))
+            with patch("endpoint.emit") as emit:
+                endpoint.on_data(0, sender, encode_payload(cmd, body))
+                self.assertEqual(emit.call_args.kwargs["text"], expected)
+                self.assertIsNone(emit.call_args.kwargs["parts"])
+            endpoint.images.offer.assert_not_called()
+            endpoint.feedback.assert_not_called()
+
     def test_images_use_only_the_sender_offer_and_validate_the_transfer(self):
         uid, digest = "a" * 32, "9" * 32
         finished = Mock()
@@ -380,9 +403,60 @@ class NativeTest(unittest.TestCase):
                 worker.join(2)
                 self.assertFalse(worker.is_alive())
 
-    def test_clipboard_picture_retries_an_interrupted_first_connection(self):
-        import io
+    def test_reverse_images_match_the_offer_and_serialize_one_senders_callbacks(self):
+        callbacks, results = [], []
+        address, uid = "127.0.0.1", "b" * 32
+        data = {81: CLIPBOARD_PNG, 82: fixture_png(31, 17)}
+        digests = {fid: hashlib.md5(blob).hexdigest() for fid, blob in data.items()}
+        def signal(user, ip, token):
+            self.assertEqual((user, ip), (uid, address))
+            callbacks.append(token)
+            return True
+        images = Images(address, lambda *result: results.append(result), signal)
+        self.addCleanup(images.close)
+        def wait_for(condition):
+            until = time.monotonic() + 5
+            while not condition() and time.monotonic() < until:
+                images.tick()
+                time.sleep(0.005)
+            self.assertTrue(condition())
+        def connect():
+            sock = socket.create_connection((address, images.port), timeout=2)
+            images.tick()
+            return sock
+        # Closing an image port must start a callback only for a fresh offer from this peer.
+        with socket.socket() as unavailable:
+            unavailable.bind((address, 0))
+            port = unavailable.getsockname()[1]
+            for fid, digest in digests.items():
+                images.offer(uid, address, port, {"fileId": fid, "key": digest})
+                images.load(uid, digest, address)
+                images.load(uid, digest, address)
+            wait_for(lambda: len(callbacks) == 1)
+            with connect() as stale:
+                frame(stale, 1, 500)
+                stale.sendall(packet(100, 560, callbacks[0] ^ 1))
+                self.assertEqual(stale.recv(1), b"")
+            self.assertEqual(results, [])
+            for index in range(2):
+                wait_for(lambda: len(callbacks) == index + 1)
+                with connect() as peer:
+                    fid = struct.unpack_from("!Q", frame(peer, 1, 500), 40)[0]
+                    peer.sendall(packet(100, 560, callbacks[index]))
+                    serve_stream(peer, io.BytesIO(data[fid]), fid, len(data[fid]), 0)
+                wait_for(lambda: len(results) == index + 1)
+                self.assertEqual(results[index], (uid, digests[fid], data[fid]))
+        self.assertEqual(len(set(callbacks)), 2)
 
+    def test_image_connection_failure_reasons(self):
+        for code, expected in ((errno.ECONNREFUSED, "refused"), (errno.EHOSTUNREACH, "unreachable"),
+                               (errno.ENETUNREACH, "unreachable"), (errno.EACCES, "permission"),
+                               (errno.ETIMEDOUT, "timeout")):
+            with self.subTest(code=code), patch("images.socket.create_connection", side_effect=OSError(code, "connect")), patch("images.time.sleep"):
+                with self.assertRaisesRegex(ImageFailure, "^" + expected + "$"):
+                    download("127.0.0.1", "127.0.0.1", 9013, 81, "a" * 32)
+
+    def test_clipboard_picture_retries_an_interrupted_first_connection(self):
         data = CLIPBOARD_PNG
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -547,10 +621,33 @@ class NativeTest(unittest.TestCase):
 
 
 def send_desktop_fixtures(folder):
+    class ClipboardPeer(Endpoint):
+        def on_data(self, slot, peer, payload):
+            if len(payload) >= 8 and struct.unpack_from("!I", payload, 4)[0] in (1000, 1019):
+                decoded = decode_payload(payload)
+                if decoded:
+                    cmd, xml = decoded
+                    root = ElementTree.fromstring(xml)
+                    if cmd == 1000:
+                        peer["reversePort"] = socket.ntohs(int(root.findtext("NET/FILE_TRAN_TCP_REVERSE_PORT", "0")))
+                    elif peer.get("uid") and peer["ip"] == "127.0.0.1" and (folder / "enable-image-callback").is_file():
+                        with socket.create_connection((peer["ip"], peer["reversePort"]), timeout=8) as stream:
+                            fid = struct.unpack_from("!Q", frame(stream, 1, 500), 40)[0]
+                            picture = self.files.pictures[fid]
+                            assert picture["peers"].get(peer["uid"]) == peer["ip"]
+                            stream.sendall(packet(100, 560, int(root.findtext("TASK_ID"))))
+                            data = picture["data"]
+                            serve_stream(stream, io.BytesIO(data), fid, len(data), 0)
+                            print("Sent clipboard image on a verified callback", file=sys.stderr, flush=True)
+            super().on_data(slot, peer, payload)
+
     # Distinct ports on the same loopback address keep the wildcard desktop socket's reply
     # address consistent on both macOS and Linux.
-    sender = Endpoint(dict(uid="bc" * 16, nick="Clipboard QA", bind="127.0.0.1",
+    sender = ClipboardPeer(dict(uid="bc" * 16, nick="Clipboard QA", bind="127.0.0.1",
                            discoveryPort=39011, enetPort=39012, interfaces=[], targets=["127.0.0.1"]))
+    # A bound, non-listening port guarantees the second picture can only arrive by callback.
+    retry_port = socket.socket()
+    retry_port.bind(("127.0.0.1", 0))
     until = time.monotonic() + 85
     sent = False
     try:
@@ -562,6 +659,8 @@ def send_desktop_fixtures(folder):
                 uid = peer["uid"]
                 print("Desktop peer completed the native handshake", file=sys.stderr, flush=True)
                 for num, data in enumerate((CLIPBOARD_PNG, fixture_png(1920, 1500)), 1):
+                    if num == 2:
+                        sender.send_to(uid, 1000, profile(sender.nick, sender.corp, retry_port.getsockname()[1]))
                     path = folder / ("clipboard-%d.png" % num)
                     path.write_bytes(data)
                     digest = hashlib.md5(data).hexdigest()
@@ -569,7 +668,8 @@ def send_desktop_fixtures(folder):
                     sender.files.pictures[fid]["peers"] = {uid: peer["ip"]}
                     parts = [{"img": {"t": "feihu", "v": "%d|%s" % (fid, digest)}}]
                     if num == 1:
-                        parts = [{"txt": {"t": "normal", "v": "截图前 before"}}] + parts + [
+                        parts = [{"txt": {"t": "normal", "v": "截图前 before"}},
+                                 {"img": {"t": "feihu", "v": "1252"}}] + parts + [
                             {"txt": {"t": "normal", "v": "截图后 after"}}]
                     rich = dict(app="shiyeline", type="0", ver="6.0", dt=parts)
                     message = doc("X_SEND_MSG", fields(MSG_ID=num, MSG=json.dumps(rich, ensure_ascii=False)))
@@ -581,6 +681,7 @@ def send_desktop_fixtures(folder):
                 return
             time.sleep(0.01)
     finally:
+        retry_port.close()
         sender.close()
 
 

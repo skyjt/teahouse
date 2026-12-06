@@ -90,6 +90,23 @@ describe('native inline pictures', () => {
     expect(session.readImage(uid + '/' + first)).toBeNull()
   })
 
+  it('retries an offered picture in place when its sender becomes reachable', async () => {
+    const { session, event, image, commands } = await start()
+    const digest = md5(png), key = uid + '/' + digest
+    expect(session.retryImage(key)).toBe('disabled')
+    event({ event: 'message', uid, num: '30', stamp: '8', text: '', parts: [{ kind: 'image', key: digest }] })
+    expect(session.retryImage(key)).toBe('disabled')
+    event({ event: 'image', uid, key: digest, reason: 'unreachable', port: 9013 })
+    expect(session.retryImage(key)).toBe('ok')
+    expect(session.snapshot().messages[0].parts).toEqual([{ kind: 'image', key, state: 'loading' }])
+    expect(session.retryImage(key)).toBe('disabled')
+    image(digest, png)
+    expect(session.snapshot().messages).toHaveLength(1)
+    expect(session.snapshot().messages[0].parts?.[0]).toMatchObject({ state: 'ready' })
+    expect(commands.filter(c => c.op === 'loadImage')).toHaveLength(2)
+    expect(session.retryImage(key)).toBe('disabled')
+  })
+
   it('only exposes a fully assembled image and retains the advertised port on connection failure', async () => {
     const { session, event, image } = await start()
     const bytes = Buffer.concat([png, Buffer.alloc(8 * 1024 * 1024)])

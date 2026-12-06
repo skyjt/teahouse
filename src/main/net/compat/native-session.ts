@@ -5,7 +5,7 @@ import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
-import { nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView } from '../../../shared/nwt'
+import { canRetryNwtImage, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView } from '../../../shared/nwt'
 import { consumeNudgeLimit } from '../../services/nudge-limit'
 import { activeLanInterfaces, type LanInterface } from './lan'
 import { validNwtTarget } from './nwt'
@@ -170,7 +170,19 @@ export class NativeSession {
     return { mime: image.mime, bytes: Uint8Array.from(image.bytes).buffer }
   }
 
-  private imageState(key: string, state: 'ready' | 'failed', reason?: NwtImageFailure, port?: number): void {
+  retryImage(key: unknown): NwtResult {
+    if (typeof key !== 'string' || key.length !== 65) return 'disabled'
+    const [uid, digest] = key.split('/')
+    const offered = this.messages.some(m => m.parts?.some(p => p.kind === 'image' && p.key === key && canRetryNwtImage(p)))
+    if (!offered || !this.peers.get(uid)?.online || this.loadingImages.has(key)) return 'disabled'
+    if (!this.write('loadImage', { uid, key: digest })) return 'network'
+    this.loadingImages.add(key)
+    this.imageState(key, 'loading')
+    this.opts.changed()
+    return 'ok'
+  }
+
+  private imageState(key: string, state: 'loading' | 'ready' | 'failed', reason?: NwtImageFailure, port?: number): void {
     for (const m of this.messages) {
       for (const part of m.parts ?? []) {
         if (part.kind !== 'image' || part.key !== key) continue
