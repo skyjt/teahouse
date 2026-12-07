@@ -10,7 +10,13 @@ Every enable operation is serialized and rechecked at startup; a successful inte
 
 ## Routed discovery in 0.70.1
 
-Add a colleague’s IPv4 subnet under Settings → Network for routed discovery. After bulk import, open Contacts → NeiWangTong contacts, select Refresh, review the subnets and start the scan. When compatibility is enabled, manual scans and scheduled shared-range scans look for Neiwangtong peers. The official app keeps its own network settings.
+Add a colleague’s IPv4 subnet under Settings → Network for routed discovery. After bulk import, open Contacts → NeiWangTong contacts → Find and manage contacts, select Refresh, review the subnets and start the scan. When compatibility is enabled, manual scans and scheduled shared-range scans look for Neiwangtong peers. The official app keeps its own network settings.
+
+## Contact directory and photos in 0.71.2
+
+Compatible contacts appear in a collapsed section above the organization tree. Its online count covers people. Group chats have their own list. Search, recent conversations and chat headers show the same peer photo.
+
+Classic 3.4.3055 advertises a file ID and MD5 digest in `INFO/USER_FACE` during the handshake and in `USER_FACE` on profile changes. When a photo comes into view, Teahouse retrieves it from that peer’s advertised file service, verifies the size, digest and image format, and reuses the photo during the session. Resetting the photo in Classic restores the contact’s initial in Teahouse.
 
 ## Pasting files in 0.70.1
 

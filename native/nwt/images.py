@@ -9,10 +9,22 @@ import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from typing import NamedTuple
 
 from files import frame, offered_size, packet, read_offered_size, receive_chunks
 
 MAX_IMAGE = 32 * 1024 * 1024
+MAX_AVATAR = 128 * 1024
+
+
+class Resource(NamedTuple):
+    uid: str
+    digest: str
+    avatar: bool = False
+
+    @property
+    def limit(self):
+        return MAX_AVATAR if self.avatar else MAX_IMAGE
 
 
 class ImageFailure(ValueError):
@@ -27,9 +39,9 @@ class CallbackUnavailable(ImageFailure):
     """The sender did not finish binding its callback socket to this image."""
 
 
-def read_image(sock, fid, digest, deadline, requested=False):
+def read_image(sock, fid, digest, deadline, requested=False, limit=MAX_IMAGE):
     size = (read_offered_size if requested else offered_size)(sock, fid, deadline)
-    if not 0 < size <= MAX_IMAGE:
+    if not 0 < size <= limit:
         raise ImageFailure("size")
     data = bytearray()
     for chunk in receive_chunks(sock, fid, size, deadline):
@@ -39,14 +51,14 @@ def read_image(sock, fid, digest, deadline, requested=False):
     return data
 
 
-def download(bind, ip, port, fid, digest):
+def download(bind, ip, port, fid, digest, limit=MAX_IMAGE):
     deadline = time.monotonic() + 30
     for attempt in range(2):
         connected = False
         try:
             with socket.create_connection((ip, port), timeout=8, source_address=(bind, 0)) as sock:
                 connected = True
-                return read_image(sock, fid, digest, deadline)
+                return read_image(sock, fid, digest, deadline, limit=limit)
         except ImageFailure:
             raise
         except PermissionError as exc:
@@ -86,7 +98,7 @@ class ReverseImage:
                 self.queued = sock
                 self.condition.notify()
 
-    def pull(self, fid, digest, reason):
+    def pull(self, fid, digest, reason, limit=MAX_IMAGE):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
             with self.condition:
@@ -111,7 +123,7 @@ class ReverseImage:
                 except (ValueError, struct.error):
                     continue
                 try:
-                    return read_image(sock, fid, digest, time.monotonic() + 30, requested=True)
+                    return read_image(sock, fid, digest, time.monotonic() + 30, requested=True, limit=limit)
                 except ImageFailure:
                     raise
                 except (ValueError, struct.error) as exc:
@@ -137,10 +149,12 @@ class ReverseImage:
 
 
 class Images:
-    def __init__(self, bind, complete, request_reverse=None):
+    def __init__(self, bind, complete, request_reverse=None, avatar_complete=None):
         self.bind, self.complete, self.request_reverse = bind, complete, request_reverse
+        self.avatar_complete = avatar_complete
         self.offers = OrderedDict()
         self.waiting = OrderedDict()
+        self.avatars_waiting = OrderedDict()
         self.pending, self.reverse = {}, {}
         self.pool = ThreadPoolExecutor(max_workers=3)
         self.listener, self.port = None, 0
@@ -162,10 +176,10 @@ class Images:
             self.offers.popitem(last=False)
 
     def load(self, uid, digest, current_ip):
-        key = (uid, digest)
+        key = Resource(uid, digest)
         if key in self.pending or key in self.waiting:
             return
-        offer = self.offers.get(key)
+        offer = self.offers.get((uid, digest))
         if not offer or offer[0] != current_ip or time.monotonic() - offer[3] > 120:
             self.complete(uid, digest, None, "source")
             return
@@ -176,6 +190,19 @@ class Images:
             self.complete(uid, digest, None, "busy")
             return
         self.waiting[key] = offer
+
+    def load_avatar(self, uid, digest, ip, port, fid):
+        key = Resource(uid, digest, avatar=True)
+        if key in self.pending or key in self.avatars_waiting:
+            return
+        if not 1024 <= port <= 65535 or len(self.avatars_waiting) >= 128:
+            self.avatar_complete(uid, digest, None)
+            return
+        self.avatars_waiting[key] = (ip, port, fid, time.monotonic())
+
+    def finish(self, key, *result):
+        callback = self.avatar_complete if key.avatar else self.complete
+        callback(key.uid, key.digest, *result)
 
     def accept_reverse(self):
         if not self.listener:
@@ -208,31 +235,37 @@ class Images:
                     # The size query must precede binding. Serialize callbacks at each sender address.
                     if ip in self.reverse:
                         continue
-                    callback = ReverseImage(key[0], request.attempt + 1 if request else 1)
-                    if self.request_reverse(key[0], ip, callback.token):
+                    callback = ReverseImage(key.uid, request.attempt + 1 if request else 1)
+                    if self.request_reverse(key.uid, ip, callback.token):
                         self.reverse[ip] = callback
-                        job = self.pool.submit(callback.pull, fid, key[1], str(exc))
+                        job = self.pool.submit(callback.pull, fid, key.digest, str(exc), key.limit)
                         self.pending[key] = (job, offer, callback)
                         continue
-                self.complete(*key, None, str(exc), port)
+                self.finish(key, None, str(exc), port)
             else:
-                self.complete(*key, data)
+                self.finish(key, data)
             del self.pending[key]
-        while self.waiting and len(self.pending) < 3:
-            key, offer = self.waiting.popitem(last=False)
+        while (self.waiting or self.avatars_waiting) and len(self.pending) < 3:
+            # Newly visible contact photos yield to chat attachments.
+            key, offer = (self.waiting or self.avatars_waiting).popitem(last=False)
             ip, port, fid, created = offer
             if time.monotonic() - created > 120:
-                self.complete(*key, None, "source")
+                self.finish(key, None, "source")
             else:
-                self.pending[key] = (self.pool.submit(download, self.bind, ip, port, fid, key[1]), offer, None)
+                self.pending[key] = (self.pool.submit(download, self.bind, ip, port, fid, key.digest, key.limit), offer, None)
 
     def forget(self, uid):
+        for key in list(self.avatars_waiting):
+            if key.uid == uid:
+                del self.avatars_waiting[key]
+                self.finish(key, None)
         for request in self.reverse.values():
             if request.uid == uid:
                 request.close()
 
     def close(self):
         self.waiting.clear()
+        self.avatars_waiting.clear()
         if self.listener:
             self.listener.close()
         for request in self.reverse.values():

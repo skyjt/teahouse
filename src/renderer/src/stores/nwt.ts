@@ -1,11 +1,12 @@
 import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
-import { nwtKey, nwtMessageKey, isNwtGroup, type NwtContact, type NwtMessage, type NwtView } from '../../../shared/nwt'
+import { nwtKey, nwtMessageKey, isNwtGroup, type NwtContact, type NwtPeer, type NwtMessage, type NwtView } from '../../../shared/nwt'
 
 /** One subscription supplies contact discovery, recent chats, search and the open conversation. */
 export const useNwtStore = defineStore('nwt', () => {
   const view = shallowRef<NwtView>({ targets: [], running: false, error: '', peers: [], messages: [] })
   const activeKey = ref('')
+  const directoryExpanded = ref(false)
   const opened = ref<Record<string, number>>({})
   const lastRead = ref<Record<string, string>>({})
   const contacts = computed(() => {
@@ -17,6 +18,9 @@ export const useNwtStore = defineStore('nwt', () => {
     return contacts.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name))
   })
   const byKey = computed(() => new Map(contacts.value.map(p => [nwtKey(p), p])))
+  const directoryPeers = computed(() => contacts.value.filter((p): p is NwtPeer => !isNwtGroup(p)))
+  const directoryGroups = computed(() => contacts.value.filter(isNwtGroup))
+  const onlinePeers = computed(() => directoryPeers.value.filter(p => p.online).length)
   const recent = computed(() => {
     const last = new Map<string, NwtMessage>()
     const unread = new Map<string, number>()
@@ -72,5 +76,6 @@ export const useNwtStore = defineStore('nwt', () => {
       return terms.some(v => v.toLowerCase().includes(q))
     })
   }
-  return { view, activeKey, contacts, byKey, recent, totalUnread, markRead, match, start, stop, open, reload }
+  return { view, activeKey, contacts, byKey, directoryExpanded, directoryPeers, directoryGroups, onlinePeers,
+    recent, totalUnread, markRead, match, start, stop, open, reload }
 })

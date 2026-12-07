@@ -157,6 +157,17 @@ try {
   await command('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] })
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.nwt-row.active')).borderLeftWidth"), '2px')
   await command('Emulation.setEmulatedMedia', { features: [] })
+  await evaluate(`document.querySelector('.rail-btn[aria-label="通讯录"]').click()`)
+  await until(() => evaluate(`document.querySelector('.directory-toggle')?.getAttribute('aria-expanded') === 'false'`),
+    'Compatible contacts should start in a collapsed directory section')
+  assert.equal(await evaluate("document.querySelectorAll('.tree .nwt-row').length"), 0)
+  await evaluate(`document.querySelector('.directory-toggle').click()`)
+  await until(() => evaluate(`[...document.querySelectorAll('#compat-directory-members .nwt-row')].some(b => b.innerText.includes('Clipboard QA'))`),
+    'Opening the compatible section did not reveal the peer')
+  await evaluate("document.querySelector('.compat-directory .manage').click()")
+  await until(() => evaluate("!!document.querySelector('.nwt-pane .settings-link')"), 'Contact discovery actions did not open')
+  await evaluate(`[...document.querySelectorAll('#compat-directory-members .nwt-row')].find(b => b.innerText.includes('Clipboard QA')).click()`)
+  await until(() => evaluate("document.querySelector('.nwt-chat h2')?.textContent === 'Clipboard QA'"), 'Directory row did not open the chat')
   await writeFile(join(profile, 'enable-image-callback'), '')
   await until(() => evaluate(`(() => {
     const retry = [...document.querySelectorAll('.nwt-chat article button')].find(b => b.innerText.includes('重新接收图片'))

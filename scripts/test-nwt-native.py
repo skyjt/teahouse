@@ -435,6 +435,63 @@ class NativeTest(unittest.TestCase):
                 worker.join(2)
                 self.assertFalse(worker.is_alive())
 
+    def test_classic_contact_photo_handshake_change_and_reset(self):
+        endpoint = Endpoint.__new__(Endpoint)
+        uid, ip = "a" * 32, "127.0.0.2"
+        contact = {"uid": uid, "ip": ip, "name": "Contact"}
+        endpoint.slots = {0: contact}
+        endpoint.register, endpoint.images, endpoint.allowed = Mock(), Mock(), Mock(return_value=True)
+        digest = "54f752a8d4ac69dcd2cefff1b3117c44"
+        face = '<USER_FACE id="1694">' + digest + '</USER_FACE>'
+        hello = profile("Contact", "b" * 32, 9013).replace('<USER_FACE id="0"></USER_FACE>', face)
+        with patch("endpoint.emit") as emit:
+            endpoint.on_data(0, contact, encode_payload(1000, hello))
+            self.assertEqual(emit.call_args.kwargs["avatar"], digest)
+            endpoint.images.load_avatar.assert_not_called()
+            endpoint.command({"op": "loadAvatar", "uid": uid, "key": digest})
+            endpoint.images.load_avatar.assert_called_once_with(uid, digest, ip, 9013, 1694)
+            endpoint.on_data(0, contact, encode_payload(1003, doc("X_CHANGE_INFO", fields(NAME="Renamed"))))
+            self.assertEqual(emit.call_args.kwargs["avatar"], digest)
+            endpoint.on_data(0, contact, encode_payload(1003, doc("X_CHANGE_INFO", '<USER_FACE id="0"/>')))
+            self.assertIsNone(emit.call_args.kwargs["avatar"])
+            endpoint.command({"op": "loadAvatar", "uid": uid, "key": digest})
+            self.assertEqual(endpoint.images.load_avatar.call_count, 1)
+            emit.assert_called_with("avatar", uid=uid, key=digest, data=None)
+
+    def test_avatar_transfer_has_its_own_output_and_size_limit(self):
+        address, uid = "127.0.0.1", "b" * 32
+        digest = hashlib.md5(CLIPBOARD_PNG).hexdigest()
+        for size in (len(CLIPBOARD_PNG), 128 * 1024 + 1):
+            with self.subTest(size=size), socket.socket() as server:
+                server.bind((address, 0))
+                server.listen(1)
+                def respond():
+                    peer, _ = server.accept()
+                    with peer:
+                        frame(peer, 1, 500)
+                        if size == len(CLIPBOARD_PNG):
+                            serve_stream(peer, io.BytesIO(CLIPBOARD_PNG), 1694, size, 0)
+                        else:
+                            peer.sendall(packet(2, 108, 1694, size, 0))
+                worker = threading.Thread(target=respond, daemon=True)
+                worker.start()
+                chat, photo = Mock(), Mock()
+                images = Images(address, chat, avatar_complete=photo)
+                try:
+                    images.load_avatar(uid, digest, address, server.getsockname()[1], 1694)
+                    until = time.monotonic() + 5
+                    while not photo.called and time.monotonic() < until:
+                        images.tick()
+                        time.sleep(0.005)
+                    args = photo.call_args.args
+                    self.assertEqual(args[:3], (uid, digest, CLIPBOARD_PNG if size == len(CLIPBOARD_PNG) else None))
+                    if size > len(CLIPBOARD_PNG):
+                        self.assertEqual(args[3], "size")
+                    chat.assert_not_called()
+                finally:
+                    images.close()
+                    worker.join(2)
+
     def test_reverse_images_match_the_offer_and_serialize_one_senders_callbacks(self):
         callbacks, results = [], []
         address, uid = "127.0.0.1", "b" * 32

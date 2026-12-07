@@ -5,6 +5,7 @@ import { mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
+import { NwtAvatars } from './avatars'
 import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
 import { NWT_MAX_INLINE_IMAGE_BYTES, canRetryNwtImage, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView, type NwtEnableIssue } from '../../../shared/nwt'
 import { consumeNudgeLimit } from '../../services/nudge-limit'
@@ -40,6 +41,7 @@ export class NativeSession {
   private counter = BigInt(Date.now()) * 1048576n + BigInt(randomInt(1048576))
   private requests = new Map<number, (result: NwtResult) => void>()
   private peers = new Map<string, NwtPeer>()
+  private avatars = new NwtAvatars()
   private groups = new Map<string, NwtGroup>()
   private targets = new Set<string>()
   private messages: NwtMessage[] = []
@@ -100,6 +102,10 @@ export class NativeSession {
             this.imageChunk(e)
             return
           }
+          if (e.event === 'avatar') {
+            if (id(e.uid) && id(e.key)) this.avatars.receive(e.uid, e.key, e.data)
+            return
+          }
           if (e.event === 'ready') {
             this.running = true
             this.refreshTimer = setInterval(() => this.refresh(), 45000)
@@ -117,7 +123,10 @@ export class NativeSession {
         this.running = false
         this.error ||= 'network'
         clearInterval(this.refreshTimer)
-        for (const p of this.peers.values()) p.online = false
+        for (const [uid, peer] of this.peers) {
+          peer.online = false
+          this.avatars.offline(uid)
+        }
         for (const m of this.messages) {
           if (m.state === 'pending') m.state = 'unconfirmed'
           if (m.file && ['offered', 'waiting', 'saving', 'failed'].includes(m.file.state)) m.file.state = 'expired'
@@ -177,6 +186,10 @@ export class NativeSession {
     const image = typeof key === 'string' && this.images.get(key)
     if (!image) return null
     return { mime: image.mime, bytes: Uint8Array.from(image.bytes).buffer }
+  }
+
+  readAvatar(uid: string, digest: string) {
+    return this.avatars.read(this.peers.get(uid), digest, () => this.write('loadAvatar', { uid, key: digest }))
   }
 
   retryImage(key: unknown): NwtResult {
@@ -298,20 +311,23 @@ export class NativeSession {
         if (this.peers.size >= 512) {
           const inactive = [...this.peers].find(([,x]) => !x.online && !this.messages.some(m => m.conversation === identityKey(x.uid!)))
           if (!inactive) return
+          this.avatars.forget(inactive[0])
           this.peers.delete(inactive[0])
         }
         p = { uid, ip: e.ip, name: e.ip, client: 'nwt', group: '', online: false, seen: at }
         this.peers.set(uid, p)
       }
-      if (e.event === 'peer' && typeof e.name === 'string') Object.assign(p, {
-        ip: e.ip, name: e.name, online: true, supportsFile: e.file === true,
-        supportsNudge: e.nudge === true, supportsGroup: e.groupChat === true
-      })
+      if (e.event === 'peer' && typeof e.name === 'string') {
+        const avatarDigest = id(e.avatar) ? e.avatar : undefined
+        if (p.avatarDigest !== avatarDigest) this.avatars.forget(uid)
+        Object.assign(p, { ip: e.ip, name: e.name, avatarDigest, online: true, supportsFile: e.file === true,
+          supportsNudge: e.nudge === true, supportsGroup: e.groupChat === true })
+      }
       p.seen = at
       return
     }
     if (!p) return
-    if (e.event === 'offline') { p.online = false; return }
+    if (e.event === 'offline') { p.online = false; this.avatars.offline(uid); return }
     if (e.event === 'image' && id(e.key)) { this.imageResult(uid, e.key, e); return }
     if (e.event === 'ack' && typeof e.num === 'string') {
       const key = conversation + '/' + e.num, m = this.messages.find(x => x.id === key)

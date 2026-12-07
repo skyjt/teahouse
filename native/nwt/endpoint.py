@@ -33,6 +33,7 @@ from wire import (
     read_probe,
     read_content,
     text_doc,
+    user_face,
     valid_id,
 )
 from wire_codec import decode_payload, encode_payload
@@ -65,7 +66,7 @@ class Endpoint:
         self.receipts = OrderedDict()
         self.groups = Groups(self.uid, conf.get("stateFile"), emit, self.send_to)
         self.files = Files(bind, emit, self.send_to)
-        self.images = Images(bind, self.image_complete, self.request_image_reverse)
+        self.images = Images(bind, self.image_complete, self.request_image_reverse, self.avatar_complete)
         self.next_announce = 0
         self.next_heartbeat = 0
 
@@ -227,6 +228,7 @@ class Endpoint:
             file=bool(s.get("filePort")),
             groupChat=s.get("groupChat", False),
             nudge=s.get("nudge", False),
+            avatar=s["avatar"][1] if s.get("avatar") else None,
         )
 
     def remember(self, key):
@@ -264,6 +266,9 @@ class Endpoint:
         if slot is not None:
             self.feedback(self.slots[slot], "media", "消息中的图片未能显示，请用发送文件重发原图。")
 
+    def avatar_complete(self, uid, digest, data, reason=None, port=None):
+        emit("avatar", uid=uid, key=digest, data=base64.b64encode(data).decode("ascii") if data else None)
+
     def on_data(self, slot, s, payload):
         card = read_probe(payload)
         if card and card[0] == 4:
@@ -293,6 +298,7 @@ class Endpoint:
                 port = 0
             s.update(
                 name=name,
+                avatar=user_face(root.find("INFO/USER_FACE")),
                 filePort=(
                     port
                     if 1024 <= port <= 65535 and root.findtext("FEATURE/FILE_TRAN", "") not in ("", "0")
@@ -320,8 +326,14 @@ class Endpoint:
             self.forget(slot)
         elif cmd == 1003:
             name = (root.findtext("INFO/NAME") or root.findtext("NAME") or "").strip()[:128]
+            face = root.find("USER_FACE")
+            if face is None:
+                face = root.find("INFO/USER_FACE")
+            if face is not None:
+                s["avatar"] = user_face(face)
             if name:
                 s["name"] = name
+            if name or face is not None:
                 self.publish_peer(s)
         elif cmd in (1004, 3011):
             num = message_number(root)
@@ -441,6 +453,17 @@ class Endpoint:
 
     def command(self, m):
         op = m.get("op")
+        if op == "loadAvatar":
+            uid, digest = m.get("uid"), m.get("key")
+            if not valid_id(uid) or not valid_id(digest):
+                return "disabled"
+            peer = self.slots.get(self.slot_for(uid))
+            face = peer.get("avatar") if peer else None
+            if face and face[1] == digest and self.allowed(peer["ip"]):
+                self.images.load_avatar(uid, digest, peer["ip"], peer.get("filePort", 0), face[0])
+            else:
+                self.avatar_complete(uid, digest, None)
+            return "ok"
         if op in ("loadImage", "imageUnsupported"):
             uid, digest = m.get("uid"), m.get("key")
             if not valid_id(uid) or not valid_id(digest):

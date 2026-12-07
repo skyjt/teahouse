@@ -42,6 +42,12 @@ const pixels = computed(() => typeof props.size === 'number' ? props.size : icon
       <path d="M15.2 12h3.7" />
       <path d="M15.2 16h2.6" />
     </g>
+    <g v-else-if="name === 'network'">
+      <rect x="8.5" y="3" width="7" height="5.5" rx="1.3" />
+      <path d="M12 8.5V12m-6.5 4v-4h13v4" />
+      <rect x="2.5" y="16" width="6" height="4.5" rx="1" />
+      <rect x="15.5" y="16" width="6" height="4.5" rx="1" />
+    </g>
     <g v-else-if="name === 'users'">
       <circle cx="9" cy="8" r="3.4" />
       <path d="M2.8 20v-1.2c0-3.1 2.5-5 6.2-5s6.2 1.9 6.2 5V20m.4-15.1a3.4 3.4 0 0 1 0 6.5m2.1 2.6c2.3.7 3.5 2.3 3.5 4.7V20" />

@@ -24,7 +24,7 @@ import { hostname, networkInterfaces } from 'node:os'
 import { NwtSession } from './net/compat/nwt'
 import { NativeSession } from './net/compat/native-session'
 import { checkNwtAvailability as inspectNwtAvailability } from './net/compat/availability'
-import type { NwtControlState, NwtEnableIssue, NwtMode, NwtResult } from '../shared/nwt'
+import { parseNwtAvatarUrl, type NwtControlState, type NwtEnableIssue, type NwtMode, type NwtResult } from '../shared/nwt'
 import { readGnomeCopiedFiles, readMacCopiedFiles } from './net/compat/clipboard-files'
 import { atomicWriteJson } from './util/atomic-write'
 import { isIPv4 } from 'node:net'
@@ -224,7 +224,8 @@ if (WAYLAND_SESSION) {
 // 受管头像使用固定 authority + 哈希路径；提前登记为标准安全 scheme，确保 Chrome 108
 // 在 Windows / Linux / macOS 上按同一规则解析后再交给受限文件协议处理器。
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'pantry-avatar', privileges: { standard: true, secure: true } }
+  { scheme: 'pantry-avatar', privileges: { standard: true, secure: true } },
+  { scheme: 'pantry-nwt-avatar', privileges: { standard: true, secure: true } }
 ])
 
 // 纯内网 IP 工具：全局禁用代理、强制直连（决议 #78）。不走系统/环境代理，
@@ -3700,6 +3701,17 @@ if (!gotLock) {
         // fallthrough
       }
       callback({ error: -6 })
+    })
+
+    protocol.registerBufferProtocol('pantry-nwt-avatar', (request, callback) => {
+      const photo = parseNwtAvatarUrl(request.url)
+      if (!photo || nwt !== nativeNwt) {
+        callback({ error: -6 })
+        return
+      }
+      void nativeNwt.readAvatar(photo.uid, photo.digest)
+        .then(result => callback(result ?? { error: -6 }))
+        .catch(() => callback({ error: -6 }))
     })
 
     diagnostics.checkpoint('protocols', 'ready')

@@ -4,6 +4,7 @@ import {
   NWT_MAX_INLINE_IMAGE_BYTES,
   canRetryNwtImage,
   isNwtGroup,
+  nwtAvatarUrl,
   nwtKey,
   nwtMessageKey,
   nwtImageFailureText,
@@ -384,7 +385,7 @@ function onKey(event: KeyboardEvent): void {
 <template>
   <section class="chat nwt-chat" :aria-label="tr('兼容会话')">
     <header class="head">
-      <AvatarMark class="head-avatar" :name="peer.name" :avatar="-1" :presence="peer.online ? 'online' : 'offline'" />
+      <AvatarMark class="head-avatar" :name="peer.name" :avatar="-1" :compat-photo="nwtAvatarUrl(peer)" :presence="peer.online ? 'online' : 'offline'" />
       <div class="title-text">
         <div class="peer-heading">
           <h2 class="title" :title="peer.name">{{ peer.name }}</h2>

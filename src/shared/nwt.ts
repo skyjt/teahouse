@@ -11,6 +11,8 @@ export interface NwtPeer {
   /** Native discovery is fresh but the IP Messenger chat channel has not answered. */
   nativeOnly?: true
   uid?: string
+  /** MD5 advertised by Classic for this peer's custom photo. */
+  avatarDigest?: string
   supportsFile?: boolean
   supportsNudge?: boolean
   supportsGroup?: boolean
@@ -32,6 +34,16 @@ export interface NwtGroup {
 
 export type NwtContact = NwtPeer | NwtGroup
 export function isNwtGroup(contact: NwtContact): contact is NwtGroup { return 'kind' in contact }
+const photoId = /^[a-f0-9]{32}$/
+export function nwtAvatarUrl(contact: NwtContact): string {
+  if (isNwtGroup(contact) || contact.client !== 'nwt' || !contact.uid || !contact.avatarDigest ||
+    !photoId.test(contact.uid) || !photoId.test(contact.avatarDigest)) return ''
+  return `pantry-nwt-avatar://peer/${contact.uid}/${contact.avatarDigest}`
+}
+export function parseNwtAvatarUrl(url: string): { uid: string; digest: string } | null {
+  const match = /^pantry-nwt-avatar:\/\/peer\/([a-f0-9]{32})\/([a-f0-9]{32})$/.exec(url)
+  return match ? { uid: match[1], digest: match[2] } : null
+}
 export function nwtKey(contact: NwtContact): string {
   if (isNwtGroup(contact)) return 'group:' + contact.id
   return contact.uid ? 'nwt:' + contact.uid : contact.ip
