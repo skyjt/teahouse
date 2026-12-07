@@ -40,7 +40,7 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 ## Start your first conversation
 
 1. **Open Teahouse on both computers.** Connect to the same subnet and choose a nickname your colleague will recognize. If the firewall prompts you, allow access on your office LAN.
-2. **Double-click your colleague in Contacts.** Send a greeting, then paste a screenshot into the message box. To share work, drag a file or a whole folder into the chat.
+2. **Double-click your colleague in Contacts.** A bright green dot means online. A hollow gray ring means offline. Send a greeting, then paste a screenshot into the message box. To share work, drag a file or a whole folder into the chat.
 3. **Give a discussion its own group.** Click the plus button above the chat list and choose your teammates. You can @mention someone or quote a message when you reply.
 
 ## Chat with Neiwangtong users

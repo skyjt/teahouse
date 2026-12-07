@@ -377,8 +377,6 @@ jobs:
         shell: pwsh
         run: |
           $bundle = 'release/win-ia32-unpacked'
-          node scripts/check-native-win-arch.cjs "$bundle/resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node" ia32
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/test-nwt-desktop-images.mjs "$bundle/Teahouse.exe" "$bundle/resources/nwt"
 
       - name: 校验打包后的 ia32 native 模块
