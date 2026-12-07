@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NwtMark from './NwtMark.vue'
 import { nwtKey, type NwtGroup, type NwtMode, type NwtPeer } from '../../../shared/nwt'
 import { defineAsyncComponent, ref, watch } from 'vue'
 import { tr } from '../utils/i18n'
@@ -15,7 +16,7 @@ const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
   <li class="compat-directory">
     <button type="button" class="directory-toggle" :aria-expanded="expanded"
       aria-controls="compat-directory-members" @click="emit('toggle')">
-      <span class="network-mark"><PantryIcon name="network" :size="20" /></span>
+      <NwtMark :size="34" decorative />
       <span class="directory-heading">
         <strong>{{ mode === 'ipmsg' ? tr('内网通与飞鸽联系人') : tr('内网通联系人') }}</strong>
         <span class="count">{{ tr('{0} / {1} 在线', { 0: online, 1: peers.length }) }}</span>
@@ -82,15 +83,6 @@ const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
 .directory-toggle[aria-expanded="true"] { border-end-start-radius: 0; border-end-end-radius: 0; }
 .directory-toggle:hover, .manage:hover { background: var(--surface-hover); }
 .directory-toggle:focus-visible, .manage:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
-.network-mark {
-  display: grid;
-  place-items: center;
-  flex: 0 0 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: var(--surface-selected);
-  color: var(--primary-hover);
-}
 .directory-heading { display: grid; gap: 1px; min-width: 0; }
 .directory-heading strong { font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
 .count, .empty, h3, .manage { font-size: 12px; color: var(--text-2); }

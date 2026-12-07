@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NwtMark from './NwtMark.vue'
 import { computed, onMounted, ref } from 'vue'
 import { nwtAvatarUrl, type NwtGroup, type NwtView } from '../../../shared/nwt'
 import { tr } from '../utils/i18n'
@@ -30,7 +31,7 @@ onMounted(() => dialog.value?.showModal())
         <ul><li v-for="m in members" :key="m.id">
           <AvatarMark class="avatar" :avatar="-1" :name="m.name" :compat-photo="m.peer ? nwtAvatarUrl(m.peer) : ''"
             :presence="m.self || m.peer?.online ? 'online' : 'offline'" />
-          <div><strong>{{ m.name }}</strong><small>{{ m.self ? tr('我') : m.peer?.online ? tr('在线') : tr('离线') }}</small></div>
+          <div><span class="member-name"><strong>{{ m.name }}</strong><NwtMark v-if="!m.self && m.peer?.client === 'nwt'" :size="15" /></span><small>{{ m.self ? tr('我') : m.peer?.online ? tr('在线') : tr('离线') }}</small></div>
           <span v-if="m.owner" class="owner">{{ tr('群主') }}</span>
         </li></ul>
         <p v-if="!members.length">{{ tr('没有匹配的联系人') }}</p>
@@ -40,6 +41,7 @@ onMounted(() => dialog.value?.showModal())
   </Teleport>
 </template>
 <style scoped>
+.member-name { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .roster { position: fixed; inset: 0; margin: auto; padding: 0; width: min(340px, calc(100vw - 28px)); max-height: 85vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-overlay); background: var(--bg-window); color: var(--text-1); box-shadow: var(--shadow-float); }
 .roster::backdrop { background: var(--scrim); }
 section { padding: 16px 18px; }

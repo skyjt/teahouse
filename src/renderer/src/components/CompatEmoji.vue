@@ -4,16 +4,16 @@ import { computed } from 'vue'
 import { compatEmojiItem } from '../utils/compat-emoji'
 import { emojiToTwemojiCode, twemojiUrl } from '../utils/twemoji-assets'
 
-const props = defineProps<{ emoji: string }>()
+const props = defineProps<{ emoji: string; label?: string; text?: string }>()
 
 const item = computed(() => compatEmojiItem(props.emoji))
-const label = computed(() => item.value ? tr(item.value.label) : props.emoji)
+const label = computed(() => props.label ?? (item.value ? tr(item.value.label) : props.emoji))
 const src = computed(() => twemojiUrl(emojiToTwemojiCode(props.emoji)))
 </script>
 
 <template>
   <span class="compat-emoji" :title="label" :aria-label="label">
-    <span :class="{ 'compat-emoji-text': src }" aria-hidden="true">{{ emoji }}</span>
+    <span :class="{ 'compat-emoji-text': src }" aria-hidden="true">{{ text ?? emoji }}</span>
     <img v-if="src" :src="src" alt="" aria-hidden="true" draggable="false" />
   </span>
 </template>

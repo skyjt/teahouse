@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AVATAR_EMOJIS, avatarEmojiIndex, avatarText } from './avatar'
 import { COMPAT_EMOJIS, compatEmojiItem, emojiSafePlainText, splitEmojiText } from './compat-emoji'
-import { nwtStockFaces, splitNwtEmojiText } from './nwt-emoji'
+import { nwtEmojiSections, nwtFace, splitNwtEmojiText } from './nwt-emoji'
 import { emojiToTwemojiCode, twemojiUrl } from './twemoji-assets'
 
 describe('compat emoji rendering helpers', () => {
@@ -50,16 +50,18 @@ describe('compat emoji rendering helpers', () => {
     expect(missing).toEqual([])
   })
 
-  it('内网通原创表情有离线图标或原名，夹在文字中仍能按顺序显示', () => {
-    for (const display of nwtStockFaces) {
-      const symbol = display.split('[', 1)[0]
-      if (!symbol) continue
-      expect(splitNwtEmojiText(symbol)).toEqual([{ text: symbol, emoji: true }])
-      expect(twemojiUrl(emojiToTwemojiCode(symbol))).toBeTruthy()
+  it('内网通两个原厂面板的每个选项可独立插入、识别和离线显示', () => {
+    expect(nwtEmojiSections.map(s => s.items.length)).toEqual([84, 15])
+    const faces = nwtEmojiSections.flatMap(section => section.items)
+    expect(new Set(faces.map(f => f.text)).size).toBe(99)
+    for (const face of faces) {
+      expect(nwtFace(face.text)).toBe(face)
+      expect(splitNwtEmojiText(face.text)).toEqual([{ text: face.text, emoji: true }])
+      expect(twemojiUrl(emojiToTwemojiCode(face.symbol))).toBeTruthy()
     }
-    expect(splitNwtEmojiText('甲🤭[抠鼻子]🏀乙')).toEqual([
-      { text: '甲', emoji: false }, { text: '🤭', emoji: true },
-      { text: '[抠鼻子]', emoji: false }, { text: '🏀', emoji: true }, { text: '乙', emoji: false }
+    expect(splitNwtEmojiText('甲🤭[偷笑][抠鼻子]🏀乙')).toEqual([
+      { text: '甲', emoji: false }, { text: '🤭[偷笑]', emoji: true },
+      { text: '[抠鼻子]', emoji: true }, { text: '🏀', emoji: true }, { text: '乙', emoji: false }
     ])
   })
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NwtMark from './NwtMark.vue'
 import { computed, ref } from 'vue'
 import { NButton, NInput } from 'naive-ui'
 import type { NwtResult, NwtView } from '../../../shared/nwt'
@@ -38,7 +39,7 @@ function openNetworkSettings(): void { void api.openSettings('network') }
   <section class="nwt-pane" :aria-label="tr('内网通联系人')">
     <div class="panel-body">
       <header class="nwt-head">
-        <span class="network-icon"><PantryIcon name="network" :size="24" /></span>
+        <NwtMark :size="36" decorative />
         <h2>{{ tr('内网通联系人') }}</h2>
         <button type="button" class="settings-link" @click="openNetworkSettings"><PantryIcon name="settings" :size="16" />{{ tr('网络设置') }}</button>
       </header>
@@ -78,7 +79,6 @@ function openNetworkSettings(): void { void api.openSettings('network') }
 .panel-body { max-width: 620px; margin-inline: auto; }
 .nwt-head, .settings-link, form, .targets li, .actions, .status-line { display: flex; align-items: center; gap: 8px; }
 .nwt-head { gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }
-.network-icon { display: grid; place-items: center; height: 38px; width: 38px; color: var(--primary-hover); background: var(--surface-selected); border-radius: 11px; }
 h2 { margin: 0; font-size: 20px; }
 h3 { margin: 0; font-size: 15px; }
 .settings-link { margin-inline-start: auto; border: 0; background: transparent; color: var(--primary-hover); padding: 5px 2px; cursor: pointer; font: inherit; }

@@ -117,17 +117,38 @@ describe('native inline pictures', () => {
     incoming('10')
     const [m] = session.snapshot().messages
     expect(m.parts?.map(p => p.kind)).toEqual(['text', 'image', 'image'])
-    expect(m.parts?.[1]).toEqual({ kind: 'image', state: 'loading', key })
+    expect(m.parts?.[1]).toMatchObject({ kind: 'image', state: 'loading', key })
     expect(session.readImage(key)).toBeNull()
     image(digest, png)
     incoming('11')
     expect(session.snapshot().messages).toHaveLength(2)
     expect(commands.filter(c => c.op === 'loadImage')).toEqual([{ op: 'loadImage', uid, key: digest }])
-    expect(m.parts?.slice(1)).toEqual(Array(2).fill({ kind: 'image', state: 'ready', key }))
+    expect(m.parts?.slice(1)).toMatchObject(Array(2).fill({ kind: 'image', state: 'ready', key }))
     expect(Buffer.from(session.readImage(key)!.bytes)).toEqual(png)
     expect(session.readImage(key)?.mime).toBe('image/png')
     session.markRead('nwt:' + uid, m.id)
     expect(commands.at(-1)).toEqual({ op: 'read', uid, nums: ['10'] })
+  })
+
+  it('navigates image occurrences in their own conversation and skips unavailable originals', async () => {
+    const { session, event, image } = await start()
+    const digest = md5(png)
+    const parts = [{ kind: 'image', key: digest }, { kind: 'image', key: '0'.repeat(32) }, { kind: 'image', key: digest }]
+    const message = { event: 'message', uid, text: '', parts }
+    event({ ...message, num: '1', stamp: '1' })
+    image(digest, png)
+    event({ ...message, gid: 'b'.repeat(32), num: '2', stamp: '2' })
+    const [direct, group] = session.snapshot().messages
+    const ids = (m: typeof direct) => m.parts!.flatMap(p => p.kind === 'image' ? [p.viewerId!] : [])
+    const [first, missing, last] = ids(direct)
+    const groupFirst = ids(group)[0]
+    expect(new Set([first, missing, last, groupFirst]).size).toBe(4)
+    expect(session.viewerImage(first)).toMatchObject({ bytes: png, mime: 'image/png', conversation: direct.conversation })
+    expect(session.viewerImage(missing)).toBeNull()
+    expect(session.viewerImage('../' + first)).toBeNull()
+    expect(session.viewerNeighbors(first, direct.conversation!)).toEqual({ previous: null, next: last })
+    expect(session.viewerNeighbors(last, direct.conversation!)).toEqual({ previous: first, next: null })
+    expect(session.viewerNeighbors(groupFirst, group.conversation!)).toEqual({ previous: null, next: ids(group)[2] })
   })
 
   it('defers a picture-only read receipt until an image is available', async () => {
@@ -151,7 +172,7 @@ describe('native inline pictures', () => {
     image(first, Buffer.from('not this picture'))
     expect(commands.at(-1)).toEqual({ op: 'imageUnsupported', uid, key: first })
     close()
-    expect(session.snapshot().messages[0].parts).toEqual([
+    expect(session.snapshot().messages[0].parts).toMatchObject([
       { kind: 'text', text: 'before' }, { kind: 'image', key: uid + '/' + first, state: 'failed', reason: 'checksum' },
       { kind: 'image', key: uid + '/' + second, state: 'failed', reason: 'transfer' }, { kind: 'text', text: 'after' }
     ])
@@ -166,7 +187,7 @@ describe('native inline pictures', () => {
     expect(session.retryImage(key)).toBe('disabled')
     event({ event: 'image', uid, key: digest, reason: 'unreachable', port: 9013 })
     expect(session.retryImage(key)).toBe('ok')
-    expect(session.snapshot().messages[0].parts).toEqual([{ kind: 'image', key, state: 'loading' }])
+    expect(session.snapshot().messages[0].parts).toMatchObject([{ kind: 'image', key, state: 'loading' }])
     expect(session.retryImage(key)).toBe('disabled')
     image(digest, png)
     expect(session.snapshot().messages).toHaveLength(1)
@@ -190,7 +211,7 @@ describe('native inline pictures', () => {
     await expect(pending).resolves.toBe('ok')
     expect(existsSync(path)).toBe(false)
     const outgoing = session.snapshot().messages.at(-1)
-    expect(outgoing?.parts).toEqual([{ kind: 'image', key: 'a'.repeat(32) + '/' + md5(png), state: 'ready' }])
+    expect(outgoing?.parts).toMatchObject([{ kind: 'image', key: 'a'.repeat(32) + '/' + md5(png), state: 'ready' }])
     expect(commands.filter(c => c.op === 'sendImage')).toHaveLength(1)
   })
 

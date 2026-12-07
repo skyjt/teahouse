@@ -2,6 +2,8 @@
 
 > [简体中文](../nwt-compat-design.md) · **English**
 
+Native private and group chats use the standard emoji picker and desktop image viewer. Search 84 Originals and 15 Bus Kid faces, sent by their Classic IDs or filenames. Saved still and animated stickers travel as inline PNG and GIF respectively. The orange Neiwangtong mark identifies contacts in the directory and in conversations.
+
 ## Current compatibility-choice model
 
 Neiwangtong compatibility is off by default. The final first-run step asks once; afterwards Settings → Network → Client interoperability is the sole permanent switch. A missing or non-boolean value means no choice has been made; only a strictly saved `true` is restored automatically on the next launch. Ordinary Teahouse chat is independent of this choice. A saved `false` is different from a completed profile with no answer: the former is never asked again, while the latter sees only the optional question once. When native protocol support is present, protocol selection lives only in the collapsed Protocol options area beside that settings switch; neither the wizard nor Contacts can change it.

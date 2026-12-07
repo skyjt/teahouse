@@ -1,37 +1,27 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { NImage } from 'naive-ui'
+import ChatImageActions from './ChatImageActions.vue'
 import { tr } from '../utils/i18n'
 
 const emit = defineEmits<{ loaded: [] }>()
-const props = defineProps<{ imageKey: string }>()
-const url = ref('')
+const props = defineProps<{ viewerId?: string; mine?: boolean }>()
 const error = ref('')
-
-watch(() => props.imageKey, async (key, _, onCleanup) => {
-  let active = true
-  let local = ''
-  url.value = ''
-  error.value = ''
-  onCleanup(() => {
-    active = false
-    if (local) URL.revokeObjectURL(local)
-  })
-  try {
-    const data = await window.pantry.readNwtImage(key)
-    if (!active) return
-    if (data) {
-      local = URL.createObjectURL(new Blob([data.bytes], { type: data.mime }))
-      url.value = local
-    } else error.value = '图片已从预览缓存移除'
-  } catch { if (active) error.value = '无法读取这张图片' }
-}, { immediate: true })
+watch(() => props.viewerId, () => { error.value = '' })
+async function open(): Promise<void> {
+  if (props.viewerId && !await window.pantry.openImageViewer(props.viewerId)) error.value = '图片已从预览缓存移除'
+}
 </script>
 <template>
-  <NImage v-if="url && !error" class="inline-image" :src="url" :alt="tr('内网通图片')" @load="emit('loaded')" @error="error = '无法解码这张图片'" />
-  <span v-else role="status">{{ tr(error || '正在加载图片') }}</span>
+  <ChatImageActions v-if="viewerId && !error" v-slot="{ openMenu }" :media-id="viewerId" :mine="mine">
+    <button class="inline-image" type="button" :aria-label="tr('查看大图')" :title="tr('查看大图')" @click="open" @contextmenu.prevent.stop="openMenu">
+      <img :src="`pantry-nwt-image://${viewerId}`" :alt="tr('内网通图片')" loading="lazy" decoding="async"
+        @load="emit('loaded')" @error="error = '无法解码这张图片'" />
+    </button>
+  </ChatImageActions>
+  <span v-else role="status">{{ tr(error || '图片已从预览缓存移除') }}</span>
 </template>
 <style scoped>
-.inline-image { display: block; max-width: 100%; margin-top: 4px; }
-.inline-image :deep(img) { display: block; max-width: min(100%, 320px); max-height: 240px; object-fit: contain; border-radius: 6px; }
+.inline-image { display: block; max-width: 100%; border: 0; margin: 0; padding: 0; background: transparent; border-radius: 8px; cursor: zoom-in; }
+.inline-image img { display: block; max-width: min(100%, 280px); max-height: 280px; object-fit: contain; border-radius: inherit; outline: 1px solid var(--image-edge); outline-offset: -1px; }
+.inline-image:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 </style>

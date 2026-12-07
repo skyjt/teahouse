@@ -24,7 +24,7 @@ import { hostname, networkInterfaces } from 'node:os'
 import { NwtSession } from './net/compat/nwt'
 import { NativeSession } from './net/compat/native-session'
 import { checkNwtAvailability as inspectNwtAvailability } from './net/compat/availability'
-import { parseNwtAvatarUrl, type NwtControlState, type NwtEnableIssue, type NwtMode, type NwtResult } from '../shared/nwt'
+import { isNwtViewerId, parseNwtAvatarUrl, type NwtControlState, type NwtEnableIssue, type NwtMode, type NwtResult } from '../shared/nwt'
 import { readGnomeCopiedFiles, readMacCopiedFiles } from './net/compat/clipboard-files'
 import { atomicWriteJson } from './util/atomic-write'
 import { isIPv4 } from 'node:net'
@@ -225,6 +225,7 @@ if (WAYLAND_SESSION) {
 // 在 Windows / Linux / macOS 上按同一规则解析后再交给受限文件协议处理器。
 protocol.registerSchemesAsPrivileged([
   { scheme: 'pantry-avatar', privileges: { standard: true, secure: true } },
+  { scheme: 'pantry-nwt-image', privileges: { standard: true, secure: true } },
   { scheme: 'pantry-nwt-avatar', privileges: { standard: true, secure: true } }
 ])
 
@@ -2002,6 +2003,12 @@ if (!gotLock) {
     if (!path || session !== nwt || isQuitting) return 'file-unavailable'
     return session instanceof NativeSession && kind === 'image' ? session.offerImage(ip, path) : session.offerFile(ip, path)
   })
+  ipcMain.handle(IpcChannels.nwtStickerSource, (event, target: unknown, id: unknown) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting || nwt !== nativeNwt ||
+      !nativeNwt.canSendImage(target) || typeof id !== 'string' || id.length > 64) return null
+    const row = stickerRepo?.get(id)
+    return row && isPathInsideAny(row.path, managedStickerRoots()) ? readStickerSource(row.path) : null
+  })
   ipcMain.handle(IpcChannels.nwtSendImageBytes, (event, target: unknown, bytes: unknown): Promise<NwtResult> | NwtResult => {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting || !(nwt instanceof NativeSession)) return 'disabled'
     return nwt.offerImageBytes(target, bytes)
@@ -3112,7 +3119,17 @@ if (!gotLock) {
     mainWindow?.webContents.send(IpcEvents.cabinetFocusPeer, target)
   })
 
-  ipcMain.handle(IpcChannels.imgOpenViewer, async (_event, transferId: unknown): Promise<boolean> => {
+  function nwtViewerMedia(id: unknown) {
+    const media = nwt === nativeNwt && nativeNwt.viewerImage(id)
+    return media ? { ...media, name: tr('内网通图片') + '.' + media.mime.slice('image/'.length) } : null
+  }
+  ipcMain.handle(IpcChannels.imgOpenViewer, async (event, transferId: unknown): Promise<boolean> => {
+    if (isNwtViewerId(transferId)) {
+      const media = mainWindow?.webContents === event.sender && nwtViewerMedia(transferId)
+      if (!media) return false
+      openImageViewerWindow(transferId, media.name)
+      return true
+    }
     if (typeof transferId !== 'string' || transferId.length > 64) return false
     const media = await managedInlineImageView(transferId)
     if (!media) return false
@@ -3122,7 +3139,12 @@ if (!gotLock) {
 
   ipcMain.handle(IpcChannels.imgViewerNavigation, async (event, transferId: unknown) => {
     if (typeof transferId !== 'string' || !transferId || transferId.length > 64) return null
-    if (!event.sender.getURL().includes('#/image-viewer?') || !msgRepoRef) return null
+    if (!event.sender.getURL().includes('#/image-viewer?')) return null
+    if (isNwtViewerId(transferId)) {
+      const media = nwtViewerMedia(transferId)
+      return media?.conversation ? { name: media.name, ...nativeNwt.viewerNeighbors(transferId, media.conversation) } : null
+    }
+    if (!msgRepoRef) return null
     return getImageViewerNavigation(transferId, msgRepoRef, async (id) => {
       const media = await managedInlineImageView(id)
       return media ? { msgId: media.view.msgId, name: media.view.name } : null
@@ -3154,6 +3176,10 @@ if (!gotLock) {
   ipcMain.handle(IpcChannels.imgOcrSource, async (event, transferId: unknown): Promise<ImageOcrSource | null> => {
     if (typeof transferId !== 'string' || transferId.length === 0 || transferId.length > 64) return null
     if (!event.sender.getURL().includes('#/image-viewer?')) return null
+    if (isNwtViewerId(transferId)) {
+      const media = nwtViewerMedia(transferId)
+      return media ? { name: media.name, size: media.bytes.length, bytes: Uint8Array.from(media.bytes).buffer } : null
+    }
     const media = await managedInlineImageView(transferId)
     if (!media) return null
     const { view } = media
@@ -3172,7 +3198,7 @@ if (!gotLock) {
   ipcMain.handle(IpcChannels.imgOcrResultGet, (event, transferId: unknown, cacheKey: unknown): ImageOcrResult | null => {
     if (typeof transferId !== 'string' || typeof cacheKey !== 'string') return null
     if (!event.sender.getURL().includes('#/image-viewer?')) return null
-    if (!managedTransferMediaView(transferId)) return null
+    if (!(isNwtViewerId(transferId) ? nwtViewerMedia(transferId) : managedTransferMediaView(transferId))) return null
     return imageOcrCache.get(transferId, cacheKey)
   })
 
@@ -3181,8 +3207,12 @@ if (!gotLock) {
     (event, transferId: unknown, cacheKey: unknown, result: unknown): boolean => {
       if (typeof transferId !== 'string' || typeof cacheKey !== 'string') return false
       if (!event.sender.getURL().includes('#/image-viewer?')) return false
-      const view = files?.transferView(transferId)
-      if (!view?.savedPath || view.status !== 'done') return false
+      if (isNwtViewerId(transferId)) {
+        if (!nwtViewerMedia(transferId)) return false
+      } else {
+        const view = files?.transferView(transferId)
+        if (!view?.savedPath || view.status !== 'done') return false
+      }
       return imageOcrCache.set(transferId, cacheKey, result)
     }
   )
@@ -3391,7 +3421,14 @@ if (!gotLock) {
 
   ipcMain.handle(IpcChannels.clipboardReadImage, () => readClipboardImage())
 
-  ipcMain.handle(IpcChannels.stickerFetchSource, async (_event, transferId: unknown) => {
+  ipcMain.handle(IpcChannels.stickerFetchSource, async (event, transferId: unknown) => {
+    if (isNwtViewerId(transferId)) {
+      const media = mainWindow?.webContents === event.sender && nwtViewerMedia(transferId)
+      if (!media) return null
+      const meta = inspectImageMetadata(media.bytes)
+      return meta ? { bytes: Uint8Array.from(media.bytes).buffer, ext: '.' + meta.format,
+        width: meta.width, height: meta.height, animated: meta.animated } : null
+    }
     if (typeof transferId !== 'string' || transferId.length > 64) return null
     const media = await managedInlineImageView(transferId)
     if (!media) return null
@@ -3520,19 +3557,21 @@ if (!gotLock) {
 
   ipcMain.handle(IpcChannels.imgSaveAs, async (event, transferId: unknown): Promise<boolean> => {
     if (typeof transferId !== 'string' || transferId.length > 64) return false
-    const view = managedTransferMediaView(transferId)
-    if (!view) return false
+    const compat = isNwtViewerId(transferId) ? nwtViewerMedia(transferId) : null
+    const view = compat ? null : managedTransferMediaView(transferId)
+    if (!compat && !view) return false
     const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow ?? undefined
     const options = {
       title: tr('图片另存为'),
-      defaultPath: basename(view.savedPath)
+      defaultPath: compat?.name ?? basename(view!.savedPath)
     }
     const result = owner
       ? await dialog.showSaveDialog(owner, options)
       : await dialog.showSaveDialog(options)
     if (result.canceled || !result.filePath) return false
     try {
-      await copyFile(view.savedPath, result.filePath)
+      if (compat) await writeFile(result.filePath, compat.bytes)
+      else await copyFile(view!.savedPath, result.filePath)
       return true
     } catch (err) {
       console.warn('[files] 图片另存失败：', err)
@@ -3701,6 +3740,11 @@ if (!gotLock) {
         // fallthrough
       }
       callback({ error: -6 })
+    })
+
+    protocol.registerBufferProtocol('pantry-nwt-image', (request, callback) => {
+      const media = nwtViewerMedia(new URL(request.url).hostname)
+      callback(media ? { mimeType: media.mime, data: media.bytes } : { error: -6 })
     })
 
     protocol.registerBufferProtocol('pantry-nwt-avatar', (request, callback) => {

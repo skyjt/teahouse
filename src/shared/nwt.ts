@@ -72,12 +72,16 @@ export type NwtImageFailure = keyof typeof nwtImageFailureText
 
 export type NwtContentPart =
   | { kind: 'text'; text: string }
-  | { kind: 'image'; key: string; state: 'loading' | 'ready' | 'failed'; reason?: NwtImageFailure; port?: number }
+  | { kind: 'image'; key: string; viewerId?: string; state: 'loading' | 'ready' | 'failed'; reason?: NwtImageFailure; port?: number }
   | { kind: 'unavailable'; image?: boolean }
 
 export function canRetryNwtImage(part: NwtContentPart): boolean {
   return part.kind === 'image' && part.state === 'failed' &&
     ['connect', 'refused', 'unreachable', 'timeout', 'transfer', 'permission', 'busy'].includes(part.reason ?? '')
+}
+
+export function isNwtViewerId(value: unknown): value is string {
+  return typeof value === 'string' && /^nwt-img-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)
 }
 
 export interface NwtInlineImage {

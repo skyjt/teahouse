@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 const chatPaneSource = readFileSync(new URL('../components/ChatPane.vue', import.meta.url), 'utf8')
 const imageBubbleSource = readFileSync(
-  new URL('../components/ImageBubble.vue', import.meta.url),
+  new URL('../components/ChatImageActions.vue', import.meta.url),
   'utf8'
 )
 

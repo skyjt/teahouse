@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NwtMark from './NwtMark.vue'
 import { isNwtGroup, nwtAvatarUrl, nwtKey, nwtNoticeText, type NwtNotice, type NwtContact } from '../../../shared/nwt'
 import GroupAvatar from './GroupAvatar.vue'
 import AvatarMark from './AvatarMark.vue'
@@ -17,7 +18,8 @@ defineEmits<{ open: [ip: string] }>()
     <span class="details">
       <span class="line">
         <strong :title="peer.name">{{ peer.name }}</strong>
-        <small class="source">{{ isNwtGroup(peer) ? tr('内网通群') : peer.client === 'nwt' ? tr('内网通') : peer.client === 'unknown' ? tr('手动地址') : 'IP Messenger' }}</small>
+        <NwtMark v-if="isNwtGroup(peer) || peer.client === 'nwt'" :group="isNwtGroup(peer)" />
+        <small v-else class="source">{{ peer.client === 'unknown' ? tr('手动地址') : 'IP Messenger' }}</small>
         <span v-if="lastAt" class="conv-time">{{ listTime(lastAt) }}</span>
       </span>
       <span class="line">
