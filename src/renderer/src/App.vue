@@ -625,7 +625,7 @@ onUnmounted(() => {
       </div>
       <button
         type="button"
-        class="rail-btn rail-hint"
+        class="rail-btn rail-hint rail-destination"
         :aria-current="tab === 'chat' ? 'page' : undefined"
         :class="{ active: tab === 'chat', 'show-hint': activeRailHint === 'chat' }"
         :data-label="tr('聊天')"
@@ -635,13 +635,14 @@ onUnmounted(() => {
         @click="activateTab('chat', $event)"
       >
         <RailNavIcon name="chat" />
+        <span class="rail-label" aria-hidden="true">{{ tr('聊天') }}</span>
         <span v-if="unread > 0" class="rail-badge">{{
           unread > 99 ? '99+' : unread
         }}</span>
       </button>
       <button
         type="button"
-        class="rail-btn rail-hint"
+        class="rail-btn rail-hint rail-destination"
         :aria-current="tab === 'contacts' ? 'page' : undefined"
         :class="{ active: tab === 'contacts', 'show-hint': activeRailHint === 'contacts' }"
         :data-label="tr('通讯录')"
@@ -651,6 +652,7 @@ onUnmounted(() => {
         @click="activateTab('contacts', $event)"
       >
         <RailNavIcon name="contacts" />
+        <span class="rail-label" aria-hidden="true">{{ tr('通讯录') }}</span>
       </button>
       <div class="spacer"></div>
       <button
@@ -675,7 +677,7 @@ onUnmounted(() => {
       </button>
       <button
         type="button"
-        class="rail-btn rail-hint"
+        class="rail-btn rail-hint rail-destination"
         :aria-current="tab === 'cabinet' ? 'page' : undefined"
         :class="{ active: tab === 'cabinet', 'show-hint': activeRailHint === 'cabinet' }"
         :data-label="tr('文件柜')"
@@ -685,6 +687,7 @@ onUnmounted(() => {
         @click="openCabinet($event)"
       >
         <RailNavIcon name="cabinet" />
+        <span class="rail-label" aria-hidden="true">{{ tr('文件柜') }}</span>
       </button>
       <button
         type="button"
@@ -755,6 +758,18 @@ onUnmounted(() => {
     <aside class="list" :class="{ finding: history }">
       <HistorySearch v-if="history" ref="historyPane" v-bind="history" @close="closeHistory" @located="showLocatedChat" />
       <div v-show="!history" class="list-home">
+      <header v-if="tab !== 'cabinet'" class="list-heading">
+        <h2>{{ tab === 'chat' ? tr('最近会话') : tr('通讯录') }}</h2>
+        <NButton v-if="!nwtChat"
+          class="new-group"
+          size="small"
+          :title="tr('发起讨论组')"
+          :aria-label="tr('发起讨论组')"
+          @click="showGroupCreator = true"
+        >
+          <PantryIcon name="plus" :size="22" />
+        </NButton>
+      </header>
       <div v-if="tab !== 'cabinet'" class="search-box">
         <NInput
           ref="globalInput"
@@ -776,15 +791,6 @@ onUnmounted(() => {
           <PantryIcon name="send-many" :size="16" />
         </button>
         -->
-        <NButton v-if="!nwtChat"
-          class="new-group"
-          size="small"
-          :title="tr('发起讨论组')"
-          :aria-label="tr('发起讨论组')"
-          @click="showGroupCreator = true"
-        >
-          <PantryIcon name="plus" :size="22" />
-        </NButton>
       </div>
       <button v-if="tab !== 'cabinet' && (globalFocused || searchQuery.trim())" type="button" class="history-shortcut"
         @focus="globalFocused = true" @blur="onGlobalBlur" @mousedown.prevent
@@ -926,7 +932,7 @@ onUnmounted(() => {
   /* 保持 68px 导航宽度与 mac 红绿灯预留区。 */
   width: 68px;
   flex: 0 0 68px;
-  background: linear-gradient(165deg, var(--rail-bg), var(--rail-end));
+  background: var(--rail-bg);
   border-right: 1px solid var(--rail-end);
   display: flex;
   flex-direction: column;
@@ -942,7 +948,7 @@ onUnmounted(() => {
   height: 40px;
   display: grid;
   place-items: center;
-  margin-bottom: 11px;
+  margin-bottom: 13px;
   outline: none;
 }
 .avatar-wrap::after {
@@ -1123,6 +1129,33 @@ onUnmounted(() => {
   place-items: center;
   transition: color var(--motion-feedback) ease, background-color var(--motion-feedback) ease;
 }
+.rail-destination {
+  width: 60px;
+  height: 54px;
+  grid-template: 24px auto / minmax(0, 1fr);
+  align-content: center;
+  row-gap: 2px;
+}
+.rail-label {
+  max-width: 100%;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 13px;
+  text-align: center;
+}
+.rail-destination[aria-current]::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  width: 3px;
+  height: 22px;
+  border-radius: 0 3px 3px 0;
+  background: var(--rail-focus);
+}
+@media (max-height: 550px) {
+  .rail-destination { height: 38px; grid-template-rows: 1fr; }
+  .rail-label { display: none; }
+}
 .rail-btn:focus {
   outline: none;
 }
@@ -1169,7 +1202,7 @@ onUnmounted(() => {
 .rail-btn.active:hover {
   background: var(--rail-active);
   color: #ffffff;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16);
+  box-shadow: none;
 }
 .rail-btn:active:not(.is-disabled) {
   background: var(--rail-active);
@@ -1345,8 +1378,8 @@ onUnmounted(() => {
 }
 .rail-badge {
   position: absolute;
-  top: -2px;
-  right: -4px;
+  top: 0;
+  right: 1px;
   min-width: 16px;
   height: 16px;
   border-radius: 8px;
@@ -1420,16 +1453,24 @@ onUnmounted(() => {
 .history-shortcut { display: flex; align-items: center; gap: 7px; padding: 10px 14px; background: var(--material-strong); color: var(--primary-hover); border: 0; border-bottom: 1px solid var(--line); cursor: pointer; font: inherit; font-size: 13px; }
 .history-shortcut span { flex: 1; text-align: left; }
 .history-shortcut:hover { background: var(--primary-weak); }
-.search-box {
-  /* 与聊天头部 .head 等高（84px），两栏顶栏分隔线连成一条（决议 #127）；
-     padding-top 32px 让出拖拽带与 mac 红绿灯，与 .head 一致 */
-  height: 84px;
-  flex: 0 0 84px;
-  padding: 32px 14px 0;
+.list-heading {
   display: flex;
-  gap: 8px;
+  flex: 0 0 84px;
   align-items: center;
-  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+  gap: 8px;
+  padding: 32px 14px 0 18px;
+}
+.list-heading h2 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -.025em;
+  line-height: 1.2;
+}
+.search-box {
+  display: flex;
+  flex: none;
+  padding: 2px 14px 12px;
 }
 .search {
   flex: 1;

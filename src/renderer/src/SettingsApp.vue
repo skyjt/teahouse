@@ -1643,7 +1643,7 @@ async function confirmRemove(cidr: string): Promise<void> {
   isolation: isolate;
   height: 100vh;
   min-width: 620px;
-  background: var(--bg-window);
+  background: var(--bg-chat);
   color: var(--text-1);
 }
 
@@ -1678,8 +1678,8 @@ async function confirmRemove(cidr: string): Promise<void> {
 }
 .sidebar-heading h2 {
   margin: 0 0 2px;
-  font-size: 18px;
-  font-weight: 650;
+  font-size: 20px;
+  font-weight: 700;
 }
 .sidebar-heading p {
   color: var(--text-3);
@@ -1725,9 +1725,9 @@ async function confirmRemove(cidr: string): Promise<void> {
 
 .nav button.on {
   background: var(--surface-selected);
-  color: var(--primary);
-  font-weight: 600;
-  box-shadow: inset 0 0 0 1px var(--primary-border);
+  color: var(--primary-hover);
+  font-weight: 650;
+  box-shadow: inset 3px 0 var(--primary);
 }
 
 .nav button:active {
@@ -1794,7 +1794,10 @@ async function confirmRemove(cidr: string): Promise<void> {
 }
 
 .panel {
-  padding: 0;
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--material-strong);
 }
 
 .panel-head {
@@ -2963,8 +2966,10 @@ async function confirmRemove(cidr: string): Promise<void> {
   }
 
   .body {
-    padding: 16px;
+    padding: 12px;
   }
+
+  .panel { padding: var(--sp-3); }
 
   .nav button {
     padding: 0 8px;

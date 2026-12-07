@@ -379,10 +379,13 @@ function onKey(event: KeyboardEvent): void {
     <header class="head">
       <AvatarMark class="head-avatar" :name="peer.name" :avatar="-1" :presence="peer.online ? 'online' : 'offline'" />
       <div class="title-text">
-        <h2 class="title" :title="peer.name">{{ peer.name }}</h2>
+        <div class="peer-heading">
+          <h2 class="title" :title="peer.name">{{ peer.name }}</h2>
+          <span class="source">{{ protocolLabel }}</span>
+        </div>
         <span class="subtitle" :title="group ? memberNames : direct?.ip">
           <span class="state-word" :class="{ on: peer.online }">{{ peer.online ? tr('在线') : tr('离线') }}</span>
-          · {{ protocolLabel }} · {{ group ? memberSummary : direct?.ip }}
+          · {{ group ? memberSummary : direct?.ip }}
         </span>
       </div>
     </header>
@@ -496,6 +499,8 @@ function onKey(event: KeyboardEvent): void {
 <style scoped>
 .nwt-chat { width: 100%; }
 .nwt-chat .head { flex-shrink: 0; }
+.peer-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.source { flex: none; border: 1px solid var(--primary-border); border-radius: 5px; padding: 0 5px; color: var(--primary-hover); white-space: nowrap; font-size: 11px; }
 .nwt-chat .title { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nwt-chat .title-text { flex: 1; }
 .nwt-chat .subtitle { display: block; overflow: hidden; text-overflow: ellipsis; }
@@ -523,9 +528,9 @@ function onKey(event: KeyboardEvent): void {
   max-width: min(100%, 420px);
   min-width: 0;
   padding: 9px 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--bubble-peer-edge);
   border-radius: var(--radius-panel);
-  background: var(--bg-window);
+  background: var(--bubble-peer);
   color: var(--text-1);
 }
 .file-info { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }

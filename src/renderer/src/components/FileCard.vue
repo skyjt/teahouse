@@ -329,8 +329,8 @@ function requestDirect(): void {
   width: 360px;
   max-width: 100%;
   min-height: 62px;
-  background: var(--bg-window);
-  border: 1px solid var(--line);
+  background: var(--bubble-peer);
+  border: 1px solid var(--bubble-peer-edge);
   border-radius: var(--radius-panel);
   padding: 10px 12px;
   display: flex;
@@ -362,7 +362,7 @@ function requestDirect(): void {
   min-width: 0;
   flex: 1;
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 600;
 }
 .direct-chip {
   flex: 0 0 auto;

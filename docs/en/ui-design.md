@@ -12,7 +12,7 @@
 
 Teahouse uses the familiar structure of a stable desktop messenger, with restrained material, spacing, and feedback principles inspired by Apple platform design.
 
-- **Fog blue, paper and ink:** the light theme anchors the window with an ink rail (`#304866 → #233952`), pale blue-gray lists (`#F2F5F8`), a paper chat canvas (`#F7F9FB`), and primary `#416D9F`. Received bubbles stay white while sent bubbles use pale blue. The dark theme uses primary `#86ADE0`, chat canvas `#18212C`, and rail `#22354B → #162639` with the same selection, border, and radius treatment. Preserve the teacup brand and user-selected avatar colors.
+- **Ink blue and paper surfaces.** The navigation rail uses solid ink blue (`#243B57` in light mode and `#17283C` in dark mode). The light conversation list, chat canvas and outgoing bubbles use `#F5F7FA`, `#EFF3F7` and `#D5E7F9`. A solid edge marks the current destination and selected contact. Chats, Contacts and File cabinet have visible labels, which fold away on short windows.
 - **System typography:** PingFang SC, Microsoft YaHei, and Noto Sans CJK fallbacks; 14px body text.
 - **Project-owned line icons:** 1.6px rounded strokes, current-color inheritance, and no emoji as system controls.
 - **Local cross-platform emoji:** bundled Twemoji SVG subsets support Windows 7 and UOS without a color emoji font. Clipboard and protocol retain original UTF-8 characters.

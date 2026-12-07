@@ -145,6 +145,11 @@ try {
     if (row) row.click()
     return Boolean(row)
   })()`), 'The chat did not distinguish the first image from the refused transfer')
+  await until(() => evaluate(`(() => {
+    const origin = document.querySelector('.nwt-chat .head .source')
+    return origin?.innerText === '内网通' && origin.getBoundingClientRect().width > 0 &&
+      document.querySelector('.nwt-row.active .source')?.innerText === origin.innerText
+  })()`), 'The open conversation and its selected row must both identify the native Neiwangtong peer')
   await writeFile(join(profile, 'enable-image-callback'), '')
   await until(() => evaluate(`(() => {
     const retry = [...document.querySelectorAll('.nwt-chat article button')].find(b => b.innerText.includes('重新接收图片'))

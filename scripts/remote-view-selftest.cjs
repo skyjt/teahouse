@@ -131,8 +131,10 @@ async function run() {
     if (process.env.PANTRY_SCREEN_DEBUG) console.log('[remote-debug] display', request.userGesture, Boolean(streams.video))
     callback(streams.video ? { video: source.webContents.mainFrame } : {})
   }))
-  const mediaStatus = systemPreferences.getMediaAccessStatus.bind(systemPreferences)
-  systemPreferences.getMediaAccessStatus = kind => kind === 'screen' ? 'granted' : mediaStatus(kind)
+  if (typeof systemPreferences.getMediaAccessStatus === 'function') {
+    const mediaStatus = systemPreferences.getMediaAccessStatus.bind(systemPreferences)
+    systemPreferences.getMediaAccessStatus = kind => kind === 'screen' ? 'granted' : mediaStatus(kind)
+  }
 
   const udp = new fixture.UdpChannel({ port: peerUdp, bindAddress: '127.0.0.1', broadcastTargets: [] })
   const registry = new fixture.PeerRegistry(peerId)

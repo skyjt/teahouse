@@ -63,8 +63,9 @@ h2 {
   align-items: center;
   min-height: 52px;
   margin: 0 6px;
-  font-size: var(--font-lg);
-  font-weight: 650;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -.025em;
 }
 h3, small, p {
   color: var(--text-2);
@@ -93,7 +94,7 @@ h3 {
   .destination:hover { background: var(--surface-hover); }
 }
 .destination:focus-visible { outline-offset: -2px; }
-.destination[aria-current] { background: var(--surface-selected); }
+.destination[aria-current] { background: var(--surface-selected); box-shadow: inset 3px 0 var(--primary); }
 .destination:active { background: var(--surface-pressed); }
 .mine-icon {
   display: grid;

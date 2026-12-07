@@ -6,13 +6,13 @@
 
 <p>Message a colleague, paste a screenshot or send a folder across your LAN.<br />Windows, Linux and Mac users can work together without an account or a server.</p>
 
-<p><strong><a href="#download-teahouse">Download 0.70.1</a></strong> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
+<p><strong><a href="#download-teahouse">Download 0.71.0</a></strong> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
 
 </div>
 
 ## Download Teahouse
 
-Choose a **0.70.1** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
+Choose a **0.71.0** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
 
 | Your computer | Installer |
 | --- | --- |
@@ -36,6 +36,13 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 </details>
 
 ![Teahouse in use. Three colleagues share the agenda in a design review group, quote a message and agree to put the notes in the file cabinet.](assets/readme/chat-en.png)
+
+<details>
+<summary>View the same chat in dark mode</summary>
+
+![The Friday design review group chat in dark mode.](assets/readme/dark-en.png)
+
+</details>
 
 ## Start your first conversation
 
@@ -110,9 +117,9 @@ To build from source, read the [contributing guide](CONTRIBUTING.en.md). For net
 
 Teahouse has used GPL-3.0-only since 0.37.0. MIT rights already granted for 0.36.8 and earlier remain valid. Third-party UI components, artwork and OCR resources retain their respective licenses. [Project license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.en.md)
 
-[win64]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-win-x64-setup.exe
-[win32]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-win-ia32-setup.exe
-[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-linux-amd64.deb
-[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-linux-arm64.deb
-[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-mac-arm64.dmg
-[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-mac-x64.dmg
+[win64]: https://github.com/skyjt/teahouse/releases/download/v0.71.0/Teahouse-0.71.0-win-x64-setup.exe
+[win32]: https://github.com/skyjt/teahouse/releases/download/v0.71.0/Teahouse-0.71.0-win-ia32-setup.exe
+[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.71.0/Teahouse-0.71.0-linux-amd64.deb
+[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.71.0/Teahouse-0.71.0-linux-arm64.deb
+[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.71.0/Teahouse-0.71.0-mac-arm64.dmg
+[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.71.0/Teahouse-0.71.0-mac-x64.dmg
