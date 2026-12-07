@@ -25,3 +25,12 @@ describe('消息行显示逻辑', () => {
     expect(textParts('纯文本')).toEqual([{ text: '纯文本', url: '' }])
   })
 })
+
+it('retains the original group text, URL and emoji on either side of a private-chat link', () => {
+  const text = '见 https://example.com 🙂 @小陈，谢谢'
+  const start = text.indexOf('@')
+  const parts = textParts(text, [{ start, end: start + 3, memberId: 'chen' }])
+  expect(parts.map(p => p.text).join('')).toBe(text)
+  expect(parts.filter(p => p.memberId)).toEqual([{ text: '@小陈', url: '', memberId: 'chen' }])
+  expect(parts.filter(p => p.url).map(p => p.url)).toEqual(['https://example.com'])
+})

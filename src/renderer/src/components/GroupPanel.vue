@@ -16,6 +16,7 @@ import {
 import PantryIcon from './PantryIcon.vue'
 import AvatarMark from './AvatarMark.vue'
 import AvatarCropDialog from './AvatarCropDialog.vue'
+import GroupMemberIdentity from './GroupMemberIdentity.vue'
 import GroupAvatar from './GroupAvatar.vue'
 import GroupInviteDialog from './GroupInviteDialog.vue'
 import GroupTextDialog from './GroupTextDialog.vue'
@@ -24,7 +25,7 @@ import GroupTextDialog from './GroupTextDialog.vue'
 // 角色权限与管理密码兼容规则统一遵循决议 #241。
 
 const props = defineProps<{ group: GroupView; selfId: string }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; chat: [nodeId: string] }>()
 
 const peersStore = usePeersStore()
 const chatStore = useChatStore()
@@ -63,6 +64,20 @@ function nameOf(id: string): string {
   // 自己显示「昵称（我）」而非裸「我」（决议 #83）
   if (id === props.selfId) return chatStore.selfNick ? tr('{0}（我）', { 0: chatStore.selfNick }) : tr('我')
   return peersStore.nameOf(id)
+}
+const repeatedNames = computed(() => {
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const id of props.group.members) {
+    const name = nameOf(id)
+    if (seen.has(name)) repeated.add(name)
+    seen.add(name)
+  }
+  return repeated
+})
+function memberDetail(id: string): string {
+  if (id === props.selfId || (peersStore.byId(id) && !repeatedNames.value.has(nameOf(id)))) return ''
+  return [peersStore.byId(id)?.ip, id.slice(0, 8)].filter(Boolean).join(' · ')
 }
 function avatarOf(id: string): number {
   // 自己不在 peersStore 里，头像取自己的真实设置（决议 #83）
@@ -303,14 +318,10 @@ async function runUpdate(patch: GroupPatch, failureMessage: string): Promise<boo
     <div v-if="adminFeedback && !textDialogKind" class="admin-feedback">{{ adminFeedback }}</div>
     <ul class="members">
       <li v-for="id in group.members" :key="id">
-        <AvatarMark
-          class="m-avatar"
-          :avatar="avatarOf(id)"
-          :avatar-hash="avatarHashOf(id)"
-          :name="nameOf(id)"
-          :presence="id === selfId ? undefined : ((peersStore.byId(id)?.online ?? false) ? 'online' : 'offline')"
-        />
-        <span class="nm">{{ nameOf(id) }}</span>
+        <GroupMemberIdentity :name="nameOf(id)" :self="id === selfId" :detail="memberDetail(id)" @chat="emit('chat', id)">
+          <AvatarMark class="m-avatar" :avatar="avatarOf(id)" :avatar-hash="avatarHashOf(id)"
+            :name="nameOf(id)" :presence="id === selfId ? undefined : (peersStore.byId(id)?.online ? 'online' : 'offline')" />
+        </GroupMemberIdentity>
         <span v-if="id === group.ownerId" class="role-badge owner">{{ tr('群主') }}</span>
         <span v-else-if="group.adminIds.includes(id)" class="role-badge">{{ tr('管理员') }}</span>
         <button
@@ -541,24 +552,6 @@ async function runUpdate(patch: GroupPatch, failureMessage: string): Promise<boo
   height: 26px;
   flex-shrink: 0;
   font-size: 12px;
-}
-.dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.dot.on {
-  background: var(--online);
-}
-.dot.off {
-  background: var(--offline);
-}
-.nm {
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .role-badge {
   flex-shrink: 0;

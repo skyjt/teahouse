@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef } from 'vue'
+import type { PendingAttachment } from '../utils/pending-attachments'
 import { defineStore } from 'pinia'
 import { nwtKey, nwtMessageKey, isNwtGroup, type NwtContact, type NwtPeer, type NwtMessage, type NwtView } from '../../../shared/nwt'
 
@@ -8,6 +9,8 @@ export const useNwtStore = defineStore('nwt', () => {
   const activeKey = ref('')
   const directoryExpanded = ref(false)
   const opened = ref<Record<string, number>>({})
+  const rosterPeers = ref<Record<string, NwtPeer>>({})
+  const drafts = new Map<string, { text: string; attachments: Pick<PendingAttachment, 'file' | 'name' | 'path' | 'size'>[] }>()
   const lastRead = ref<Record<string, string>>({})
   const nameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
   const contacts = computed(() => {
@@ -18,7 +21,15 @@ export const useNwtStore = defineStore('nwt', () => {
     }
     return contacts.sort((a, b) => Number(b.online) - Number(a.online) || nameOrder.compare(a.name, b.name))
   })
-  const byKey = computed(() => new Map(contacts.value.map(p => [nwtKey(p), p])))
+  const byKey = computed(() => {
+    const result = new Map(contacts.value.map(p => [nwtKey(p), p]))
+    if (view.value.mode === 'native') {
+      for (const [key, peer] of Object.entries(rosterPeers.value)) {
+        if (!result.has(key)) result.set(key, peer)
+      }
+    }
+    return result
+  })
   const directoryPeers = computed(() => contacts.value.filter((p): p is NwtPeer => !isNwtGroup(p)))
   const directoryGroups = computed(() => contacts.value.filter(isNwtGroup))
   const onlinePeers = computed(() => directoryPeers.value.filter(p => p.online).length)
@@ -30,7 +41,7 @@ export const useNwtStore = defineStore('nwt', () => {
       last.set(key, m)
       if (m.state === 'received') unread.set(key, m.id === lastRead.value[key] ? 0 : (unread.get(key) ?? 0) + 1)
     }
-    return contacts.value.flatMap(peer => {
+    return [...byKey.value.values()].flatMap(peer => {
       const key = nwtKey(peer)
       if (!opened.value[key] && !last.has(key) && !isNwtGroup(peer)) return []
       return [{ type: 'compat' as const, id: 'compat:' + key, peer, pinned: false,
@@ -65,6 +76,20 @@ export const useNwtStore = defineStore('nwt', () => {
     opened.value[ip] ??= Date.now()
     activeKey.value = ip
   }
+  function openMember(uid: string): void {
+    const group = byKey.value.get(activeKey.value)
+    if (!group || !isNwtGroup(group) || !uid || uid === view.value.selfUid) return
+    const key = 'nwt:' + uid
+    const peer = byKey.value.get(key)
+    const member = group.members.find(m => m.id === uid)
+    const senderName = member ? undefined : view.value.messages.find(m =>
+      m.conversation === activeKey.value && m.senderUid === uid && m.state === 'received')?.sender
+    if (!member && !senderName) return
+    // Keep a roster-only conversation addressable while discovery catches up. A live profile takes precedence.
+    rosterPeers.value[key] = { uid, ip: '', name: peer?.name || member?.name || senderName || uid,
+      client: 'nwt', group: '', online: false, seen: 0 }
+    open(key)
+  }
   function markRead(ip: string): void {
     const messages = view.value.messages
     for (let index = messages.length - 1; index >= 0; index--) {
@@ -85,5 +110,5 @@ export const useNwtStore = defineStore('nwt', () => {
     })
   }
   return { view, activeKey, contacts, byKey, directoryExpanded, directoryPeers, directoryGroups, onlinePeers,
-    recent, totalUnread, markRead, match, start, stop, open, openCreatedGroup, reload }
+    recent, totalUnread, drafts, markRead, match, start, stop, open, openMember, openCreatedGroup, reload }
 })

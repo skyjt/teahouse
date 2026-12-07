@@ -1184,6 +1184,7 @@ const english: Record<string, string> = {
   "保存后，会话列表、通讯录和搜索都会优先显示备注。": "Your note name will appear first in chats, contacts and search.",
   "详细信息": "Details",
   "发消息": "Message",
+  "与{0}私聊": "Message {0} privately",
   "正在搜索…": "Searching…",
   "搜索失败，请重新输入关键词": "Search failed. Enter your query again.",
   "没有找到「{0}」相关的内容": "No results for “{0}”",

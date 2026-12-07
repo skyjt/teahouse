@@ -33,6 +33,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  chat: [nodeId: string]
   contextmenu: [event: MouseEvent, msg: MessageView]
   forward: [msg: MessageView]
   recall: [msg: MessageView]
@@ -56,7 +57,7 @@ const compactReceipt = computed(() => {
 })
 const receiptExpanded = ref(false)
 const receiptLabel = computed(() => props.isGroupConv ? tr('已发送') : tr('已送达'))
-const parts = computed(() => textParts(props.msg.text))
+const parts = computed(() => textParts(props.msg.text, props.isGroupConv ? props.msg.mentionLinks : undefined))
 const statusHint = computed(() => messageStatusHint(props.msg.kind, props.msg.status))
 
 function openMessageMenu(event: MouseEvent): void {
@@ -145,7 +146,8 @@ const replyMeta = computed((): ReplyMeta => {
       :name="props.senderName"
     />
     <span class="message-stack" :class="{ 'file-stack': props.msg.kind === 'file' }">
-      <span v-if="showGroupSender" class="sender" :title="props.senderName">{{ props.senderName }}</span>
+      <button v-if="showGroupSender" type="button" class="sender"
+        :title="tr('与{0}私聊', { 0: props.senderName })" @click="emit('chat', props.msg.senderId)">{{ props.senderName }}</button>
       <ScreenHistoryCard v-if="props.msg.screenRef" :record="props.msg.screenRef" />
       <FileCard
         v-else-if="props.msg.kind === 'file'"
@@ -187,6 +189,9 @@ const replyMeta = computed((): ReplyMeta => {
           >
             {{ part.text }}
           </button>
+          <button v-else-if="part.memberId && part.memberId !== chatStore.selfId" type="button" class="text-link"
+            :title="tr('与{0}私聊', { 0: peersStore.nameOf(part.memberId) })"
+            @click.stop="emit('chat', part.memberId)">{{ part.text }}</button>
           <span v-else>
             <template
               v-for="(emojiPart, emojiPartIndex) in splitEmojiText(part.text)"

@@ -1,9 +1,11 @@
+import type { GroupMentionLink } from '../../../shared/group-mentions'
 import { tr } from './i18n'
 import type { MessageView } from '../../../shared/ipc'
 
 export interface TextPart {
   text: string
   url: string
+  memberId?: string
 }
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"']+/gi
@@ -25,7 +27,18 @@ export function messageStatusHint(
   return ''
 }
 
-export function textParts(text: string): TextPart[] {
+export function textParts(text: string, mentions?: readonly GroupMentionLink[]): TextPart[] {
+  if (mentions?.length) {
+    const parts: TextPart[] = []
+    let offset = 0
+    for (const { start, end, memberId } of mentions) {
+      if (start > offset) parts.push(...textParts(text.slice(offset, start)))
+      parts.push({ text: text.slice(start, end), url: '', memberId })
+      offset = end
+    }
+    if (offset < text.length) parts.push(...textParts(text.slice(offset)))
+    return parts
+  }
   const parts: TextPart[] = []
   let last = 0
   for (const match of text.matchAll(URL_RE)) {

@@ -336,6 +336,7 @@ export interface MessageView {
   status: 'sending' | 'sent' | 'queued' | 'failed' | 'canceled' | 'recalled'
   /** 入站群消息是否 @ 到本机；用于本次事件的加强提醒 */
   mentioned?: boolean
+  mentionLinks?: import('./group-mentions').GroupMentionLink[]
   /** 本条消息引用的源消息（单聊/群聊文本消息均可携带，决议 #321） */
   replyTo?: string
 }

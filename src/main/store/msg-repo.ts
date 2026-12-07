@@ -1,3 +1,4 @@
+import { storedMentionLinks, type GroupMentionLink } from '../../shared/group-mentions'
 import { parseSystemMessage, screenRecordText } from '../../i18n/messages'
 import { formatTemplate } from '../../i18n'
 import { parseScreenRecord, type ScreenRecord } from '../../shared/remote-view'
@@ -27,7 +28,7 @@ export interface NewMessage {
   isMine: boolean
   kind: 'text' | 'file' | 'image' | 'sticker' | 'system' | 'pk'
   content: string
-  /** 文件消息：FileRefView 的 JSON */
+  /** 按消息类型保存附件、系统提示或群提及等元数据的 JSON */
   fileRef?: string
   ts: number
   status: 'sending' | 'sent' | 'queued' | 'failed' | 'canceled' | 'recalled'
@@ -50,14 +51,16 @@ export function msgRowToView(row: MsgRow): MessageView {
   }
 }
 
-export function messagePreview(row: Pick<MsgRow, 'kind' | 'content' | 'file_ref'>): Pick<MessageView, 'kind' | 'text' | 'fileRef' | 'pkRef' | 'systemRef' | 'screenRef'> {
+export function messagePreview(row: Pick<MsgRow, 'kind' | 'content' | 'file_ref'>): Pick<MessageView, 'kind' | 'text' | 'fileRef' | 'pkRef' | 'systemRef' | 'screenRef' | 'mentionLinks'> {
   let fileRef: FileRefView | undefined
+  let mentionLinks: GroupMentionLink[] | undefined
   let pkRef: PkRefView | undefined
   if (row.kind === 'pk') {
     pkRef = parsePkRef(row.file_ref) ?? undefined
   } else if (row.file_ref) {
     try {
-      const parsed = JSON.parse(row.file_ref) as FileRefView | null
+      const parsed = JSON.parse(row.file_ref) as (FileRefView & { mentionLinks?: unknown }) | null
+      if (row.kind === 'text') mentionLinks = storedMentionLinks(row.content, parsed?.mentionLinks)
       if (parsed && typeof parsed.transferId === 'string') fileRef = parsed
     } catch {
       fileRef = undefined
@@ -77,6 +80,7 @@ export function messagePreview(row: Pick<MsgRow, 'kind' | 'content' | 'file_ref'
     text: row.content,
     fileRef,
     pkRef,
+    ...(mentionLinks ? { mentionLinks } : {}),
     ...(screenRef ? { screenRef } : {}),
     ...(systemRef ? { systemRef } : {})
   }

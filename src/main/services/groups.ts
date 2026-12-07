@@ -1,3 +1,4 @@
+import { groupMentionLinks } from '../../shared/group-mentions'
 import { systemMessage } from '../../i18n/messages'
 import type { SystemPeople, SystemPerson } from '../../shared/i18n'
 import { createHash, randomInt, randomUUID } from 'node:crypto'
@@ -41,6 +42,7 @@ export interface GroupsDeps {
   peerClock?: PeerClock
   /** 本地显示名解析：群系统提示优先用备注，其次昵称（决议 #87） */
   resolveDisplayName?: (nodeId: string) => string
+  mentionNames?: (nodeId: string) => readonly string[]
   /** 在线即时能力（PK）：群 PK 只发给当前在线成员 */
   isOnline?: (nodeId: string) => boolean
 }
@@ -231,6 +233,12 @@ export class GroupsService extends EventEmitter {
 
   // ---------- 群消息 ----------
 
+  private mentionMetadata(text: string, mentions: string[] | undefined, meta: GroupMeta | null | undefined): string | undefined {
+    if (!mentions?.length || !meta || !this.deps.mentionNames) return
+    const links = groupMentionLinks(text, mentions, meta.members, this.deps.mentionNames)
+    return links.length ? JSON.stringify({ mentionLinks: links }) : undefined
+  }
+
   sendText(groupId: string, text: string, mentions: string[] = [], replyTo?: string): MessageView | null {
     const meta = this.deps.groupRepo.get(groupId)
     const trimmed = text.trim()
@@ -258,6 +266,7 @@ export class GroupsService extends EventEmitter {
       isMine: true,
       kind: 'text',
       content: trimmed,
+      fileRef: this.mentionMetadata(trimmed, cleanMentions, meta),
       ts: env.ts,
       status: 'sent',
       replyTo: replyTo
@@ -352,6 +361,7 @@ export class GroupsService extends EventEmitter {
       isMine: false,
       kind: 'text',
       content: payload.text,
+      fileRef: payload.mentions?.length ? this.mentionMetadata(payload.text, payload.mentions, this.deps.groupRepo.get(payload.groupId)) : undefined,
       ts,
       status: 'sent',
       replyTo: payload.replyTo
