@@ -75,7 +75,7 @@ class Groups:
             and (g["state"] != "joined" or self.uid in members and g["owner"] in members)
         )
 
-    def create(self, name, invitees, nick):
+    def create(self, name, invitees, nick, gid=None):
         if len(self.items) >= LIMIT:
             return "group-limit"
         if (
@@ -93,7 +93,10 @@ class Groups:
             return "group-unavailable"
         if self.uid in invitees or len(set(invitees)) != len(invitees):
             return "group-unavailable"
-        gid = uuid.uuid4().hex
+        if gid is None:
+            gid = uuid.uuid4().hex
+        if not valid_id(gid) or gid in self.items:
+            return "group-unavailable"
         g = dict(
             id=gid,
             owner=self.uid,

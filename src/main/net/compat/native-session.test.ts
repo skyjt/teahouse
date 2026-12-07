@@ -43,6 +43,24 @@ async function start() {
   return { session, event, image, commands, close: cleanup }
 }
 
+describe('native presence', () => {
+  it('distinguishes a discovery reply from a named, two-way session and preserves the nickname on reconnect', async () => {
+    const { session, event } = await start()
+    const other = 'c'.repeat(32)
+    const discovered = { event: 'discovered', uid: other, ip: '192.0.2.30' }
+    const peer = () => session.snapshot().peers.find(p => p.uid === other)
+    event(discovered)
+    expect(peer()).toMatchObject({ name: discovered.ip, profilePending: true, online: false })
+    event({ ...discovered, event: 'peer', name: '张明', groupChat: true })
+    event(discovered)
+    expect(peer()).toMatchObject({ name: '张明', online: true, profilePending: false, supportsGroup: true })
+    event({ event: 'offline', uid: other })
+    expect(peer()).toMatchObject({ online: false, profilePending: false })
+    event({ ...discovered, ip: '192.0.2.31' })
+    expect(peer()).toMatchObject({ name: '张明', ip: '192.0.2.31', online: false, profilePending: true })
+  })
+})
+
 describe('native contact photos', () => {
   it('retrieves only the current published photo on demand and shares it between views', async () => {
     const { session, event, commands } = await start()

@@ -43,6 +43,10 @@ def emit(event, **data):
     print(json.dumps(dict(event=event, **data), ensure_ascii=True, separators=(",", ":")), flush=True)
 
 
+MAX_CONTACTS = 512
+PRESENCE_TTL = 660
+
+
 class Endpoint:
     def __init__(self, conf):
         self.uid, self.nick = conf["uid"], conf["nick"][:128]
@@ -58,10 +62,15 @@ class Endpoint:
         bind = conf.get("bind", "0.0.0.0")
         self.discovery = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.discovery.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        # A whole routed office can answer the same refresh before the next tick.
+        self.discovery.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 512 * 1024)
         self.discovery.bind((bind, self.local_port))
         self.discovery.setblocking(False)
         self.net = Transport(bind, self.net_port)
-        self.slots, self.dialed, self.announced = {}, {}, {}
+        self.slots, self.by_uid, self.announced = {}, {}, {}
+        self.pending_dials, self.retry_at = {}, {}
+        self.awaiting_profiles = set()
+        self.next_dial = 0
         self.seen, self.feedback_at = OrderedDict(), {}
         self.receipts = OrderedDict()
         self.groups = Groups(self.uid, conf.get("stateFile"), emit, self.send_to)
@@ -139,7 +148,7 @@ class Endpoint:
         self.next_announce = time.monotonic() + 5
 
     def discover(self):
-        for _ in range(32):
+        for _ in range(128):
             try:
                 data, (ip, port) = self.discovery.recvfrom(1024)
             except BlockingIOError:
@@ -155,27 +164,57 @@ class Endpoint:
             kind, uid, ports = card
             if uid == self.uid or kind not in (1, 2) or port != ports[0] or ports[1] < 1024:
                 continue
-            if ip not in self.announced and len(self.announced) >= 512:
+            if ip not in self.announced and len(self.announced) >= MAX_CONTACTS:
                 continue
             now = time.monotonic()
             previous = self.announced.get(ip)
             self.announced[ip] = (uid, now, ports[1])
-            if not previous or previous[0] != uid:
+            if previous and previous[0] != uid:
+                self.awaiting_profiles.discard(previous[0])
+                if previous[0] not in self.by_uid:
+                    emit("offline", uid=previous[0])
+                self.retry_at.pop(ip, None)
+            if uid not in self.by_uid and uid not in self.awaiting_profiles:
+                self.awaiting_profiles.add(uid)
                 emit("discovered", uid=uid, ip=ip)
             if kind == 1:
                 self.beacon(ip, 2, port)
-            if (
-                not any(s["ip"] == ip for s in self.slots.values())
-                and now - self.dialed.get(ip, -100) >= 10
-            ):
-                self.dialed[ip] = now
-                self.net.connect(ip, ports[1])
+
+    def dial_contacts(self, now):
+        # A scan reply can be the only beacon from a routed peer. Retry locally
+        # until it expires, pacing handshakes so chat and inbound connections progress.
+        for slot, (_, started) in list(self.pending_dials.items()):
+            if now - started >= 20:
+                self.net.drop(slot)
+                del self.pending_dials[slot]
+        busy = {s["ip"] for s in self.slots.values()}
+        busy.update(ip for ip, _ in self.pending_dials.values())
+        self.next_dial = now + 0.25
+        if len(self.pending_dials) >= 64:
+            return
+        attempted = []
+        for ip, (uid, seen, port) in self.announced.items():
+            if ip in busy or uid in self.by_uid or now - seen >= PRESENCE_TTL:
+                continue
+            due, delay = self.retry_at.get(ip, (0, 3))
+            if now < due or not self.allowed(ip):
+                continue
+            slot = self.net.connect(ip, port)
+            self.retry_at[ip] = (now + delay, min(delay * 2, 60))
+            if slot >= 0:
+                self.pending_dials[slot] = (ip, now)
+            attempted.append(ip)
+            if len(attempted) >= 16 or len(self.pending_dials) >= 64:
+                break
+        # Put attempted contacts behind those that have not had their first turn.
+        for ip in attempted:
+            self.announced[ip] = self.announced.pop(ip)
 
     def send_slot(self, slot, cmd, xml):
         return self.net.send(slot, encode_payload(cmd, xml))
 
     def slot_for(self, uid):
-        return next((slot for slot, s in self.slots.items() if s.get("uid") == uid), None)
+        return self.by_uid.get(uid)
 
     def send_to(self, uid, cmd, xml):
         slot = self.slot_for(uid)
@@ -194,13 +233,20 @@ class Endpoint:
 
     def forget(self, slot):
         s = self.slots.pop(slot, None)
-        if s and s.get("uid") and self.slot_for(s["uid"]) is None:
-            self.groups.disconnected(s["uid"])
-            self.files.forget_pictures(s["uid"])
-            self.images.forget(s["uid"])
-            emit("offline", uid=s["uid"])
+        if not s or not s.get("uid") or self.slot_for(s["uid"]) != slot:
+            return
+        uid = s["uid"]
+        for other, peer in self.slots.items():
+            if peer.get("uid") == uid:
+                self.by_uid[uid] = other
+                return
+        del self.by_uid[uid]
+        self.groups.disconnected(uid)
+        self.files.forget_pictures(uid)
+        self.images.forget(uid)
+        emit("offline", uid=uid)
 
-    def register(self, s):
+    def register(self, slot, s):
         announced = self.announced.get(s["ip"])
         # The classic client can omit its type-4 card on the surviving direction
         # of a simultaneous connection. Match READY to the same advertised endpoint.
@@ -208,15 +254,18 @@ class Endpoint:
         uid = s.get("ready")
         if not uid or uid != card or not s.get("name") or s.get("uid") == uid:
             return
-        if any(x["ip"] != s["ip"] and x.get("uid") == uid for x in self.slots.values()):
+        active = self.slot_for(uid)
+        if active is not None and self.slots[active]["ip"] != s["ip"]:
             return
         announced = self.announced.get(s["ip"])
         if announced and announced[0] != uid:
             return
-        first = self.slot_for(uid) is None
         s["uid"] = uid
+        self.by_uid[uid] = slot
+        self.awaiting_profiles.discard(uid)
+        self.retry_at.pop(s["ip"], None)
         self.publish_peer(s)
-        if first:
+        if active is None:
             self.groups.connected(uid)
 
     def publish_peer(self, s):
@@ -277,7 +326,7 @@ class Endpoint:
                 self.forget(slot)
                 return
             s["card"] = card[1]
-            self.register(s)
+            self.register(slot, s)
             return
         if len(payload) < 8:
             return
@@ -310,18 +359,21 @@ class Endpoint:
             )
             if s.get("uid"):
                 self.publish_peer(s)
-            self.register(s)
+            self.register(slot, s)
             return
         if cmd == 1018:
             uid = root.findtext("USER_ID", "").lower()
             if valid_id(uid) and s.get("ready", uid) == uid:
                 s["ready"] = uid
-                self.register(s)
+                self.register(slot, s)
             return
         if not s.get("uid"):
             return
         uid, ip = s["uid"], s["ip"]
         if cmd == 1017:
+            if self.announced.get(ip, (None,))[0] == uid:
+                self.announced.pop(ip)
+                self.retry_at.pop(ip, None)
             self.net.drop(slot)
             self.forget(slot)
         elif cmd == 1003:
@@ -406,6 +458,7 @@ class Endpoint:
         self.discover()
         for kind, slot, ip, port, payload in self.net.events():
             if kind == 1:
+                self.pending_dials.pop(slot, None)
                 self.forget(slot)
                 if not self.allowed(ip):
                     self.net.drop(slot)
@@ -425,11 +478,13 @@ class Endpoint:
                 self.send_slot(slot, 1000, profile(self.nick, self.corp, self.files.port, self.images.port))
                 self.send_slot(slot, 1018, doc("X_READY", fields(USER_ID=self.uid, PARAM=0)))
             elif kind == 2:
+                self.pending_dials.pop(slot, None)
                 self.forget(slot)
             elif kind == 3 and slot in self.slots:
                 s = self.slots[slot]
-                s["at"] = now
                 self.on_data(slot, s, payload)
+        if now >= self.next_dial:
+            self.dial_contacts(now)
         if now >= self.next_heartbeat:
             for slot, s in list(self.slots.items()):
                 if not self.allowed(s["ip"]) or (not s.get("uid") and now - s["at"] > 25):
@@ -438,13 +493,14 @@ class Endpoint:
                 else:
                     self.send_slot(slot, 1016, doc("X_HEARTBEAT"))
             for ip, (uid, t, _) in list(self.announced.items()):
-                if now - t > 660:
+                if now - t > PRESENCE_TTL:
                     del self.announced[ip]
-                    self.dialed.pop(ip, None)
+                    self.retry_at.pop(ip, None)
+                    self.awaiting_profiles.discard(uid)
                     if self.slot_for(uid) is None:
                         emit("offline", uid=uid)
             # A simultaneous ENet connection can disappear after READY but before its first roster reply.
-            for uid in {s["uid"] for s in self.slots.values() if s.get("uid")}:
+            for uid in self.by_uid:
                 self.groups.synchronize(uid)
             self.feedback_at = {k: t for k, t in self.feedback_at.items() if now - t < 30}
             self.next_heartbeat = now + 5
@@ -525,7 +581,7 @@ class Endpoint:
                 slot = self.slot_for(uid)
                 if slot is None or not self.slots[slot].get("groupChat"):
                     return "group-unavailable"
-            return self.groups.create(m.get("name"), invitees, self.nick)
+            return self.groups.create(m.get("name"), invitees, self.nick, m.get("gid"))
         if op in ("save", "cancel", "decline"):
             return self.files.action(m.get("key"), op, m.get("path"))
         target = m.get("target", "")

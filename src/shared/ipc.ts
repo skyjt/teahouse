@@ -829,7 +829,7 @@ export interface PantryApi {
   readNwtImage(key: string): Promise<NwtInlineImage | null>
   nudgeNwt(target: string): Promise<NwtResult>
   respondNwtGroup(gid: string, accept: boolean): Promise<NwtResult>
-  createNwtGroup(name: string, invitees: string[]): Promise<NwtResult>
+  createNwtGroup(name: string, invitees: string[], groupId?: string): Promise<NwtResult>
   getNwt(): Promise<NwtView>
   getNwtControl(): Promise<NwtControlState>
   checkNwtAvailability(): Promise<NwtResult>

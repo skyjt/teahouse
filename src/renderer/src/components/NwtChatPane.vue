@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   NWT_MAX_INLINE_IMAGE_BYTES,
   canRetryNwtImage,
@@ -28,11 +28,14 @@ import CompatEmoji from './CompatEmoji.vue'
 import MessageTimeline from './MessageTimeline.vue'
 import NwtInlineImage from './NwtInlineImage.vue'
 import { splitNwtEmojiText } from '../utils/nwt-emoji'
+import GroupAvatar from './GroupAvatar.vue'
 import AvatarMark from './AvatarMark.vue'
 import PantryIcon from './PantryIcon.vue'
 import PendingAttachments from './PendingAttachments.vue'
 import FileTypeIcon from './FileTypeIcon.vue'
 
+const NwtGroupMembers = defineAsyncComponent(() => import('./NwtGroupMembers.vue'))
+const showRoster = ref(false)
 const props = defineProps<{ peer: NwtContact; view: NwtView; sendKey?: 'enter' | 'ctrlEnter' }>()
 const api = window.pantry
 const emit = defineEmits<{ read: [ip: string] }>()
@@ -88,6 +91,7 @@ const available = computed(() => props.view.running && props.peer.online && !dir
 const composerStatus = computed(() => {
   if (!props.view.running) return tr(props.view.startupIssue
     ? nwtErrors[props.view.startupIssue] : '内网通兼容未运行，请在「设置 → 网络」中查看。')
+  if (direct.value?.profilePending) return tr('已收到发现回应，正在连接对方并获取昵称。')
   if (!props.peer.online) return tr(group.value
     ? '其他群成员均离线，有人上线后即可发送。' : '对方离线，上线后才能发送消息。')
   return group.value?.offlineMembers ? tr('部分群成员离线') : ''
@@ -98,7 +102,7 @@ const clipboardImageCap = computed(() => props.view.mode === 'native' && imageCa
 const imageAction = computed(() => props.view.mode === 'native' ? '发送图片' : '发送图片附件')
 const nudgeCap = computed(() => props.view.mode === 'native' && direct.value?.supportsNudge === true)
 const protocolLabel = computed(() => group.value ? tr('内网通群') : direct.value?.client === 'nwt' ? tr('内网通') : direct.value?.client === 'unknown' ? tr('手动地址') : 'IP Messenger')
-const memberNames = computed(() => group.value?.members.map(m => m.name || m.id).join('、') ?? '')
+const ownerName = computed(() => group.value ? props.view.peers.find(p => p.uid === group.value!.owner)?.name : '')
 const memberSummary = computed(() => group.value ? tr('{0} 位成员', { 0: group.value.members.length }) : '')
 const mac = /Mac/i.test(navigator.platform)
 const sendHint = computed(() => props.sendKey === 'ctrlEnter'
@@ -385,18 +389,26 @@ function onKey(event: KeyboardEvent): void {
 <template>
   <section class="chat nwt-chat" :aria-label="tr('兼容会话')">
     <header class="head">
-      <AvatarMark class="head-avatar" :name="peer.name" :avatar="-1" :compat-photo="nwtAvatarUrl(peer)" :presence="peer.online ? 'online' : 'offline'" />
+      <GroupAvatar v-if="group" class="head-avatar" :icon-size="24" />
+      <AvatarMark v-else class="head-avatar" :name="peer.name" :avatar="-1" :compat-photo="nwtAvatarUrl(peer)" :presence="direct?.profilePending ? undefined : peer.online ? 'online' : 'offline'" />
       <div class="title-text">
         <div class="peer-heading">
           <h2 class="title" :title="peer.name">{{ peer.name }}</h2>
           <span class="source">{{ protocolLabel }}</span>
         </div>
-        <span class="subtitle" :title="group ? memberNames : direct?.ip">
-          <span class="state-word" :class="{ on: peer.online }">{{ peer.online ? tr('在线') : tr('离线') }}</span>
-          · {{ group ? memberSummary : direct?.ip }}
+        <span v-if="group" class="subtitle">
+          {{ group.state === 'invited' ? tr('群邀请') : group.state === 'waiting' ? tr('等待群主同步成员名单') : memberSummary }}
+          <template v-if="group.pendingInvitations"> · {{ tr('{0} 人待接受邀请', { 0: group.pendingInvitations }) }}</template>
+        </span>
+        <span v-else class="subtitle" :title="direct?.ip">
+          <span class="state-word" :class="{ on: peer.online }">{{ direct?.profilePending ? tr('等待资料') : peer.online ? tr('在线') : tr('离线') }}</span>
+          · {{ direct?.ip }}
         </span>
       </div>
+      <button v-if="group?.state === 'joined'" class="roster-button icon-control" type="button"
+        :aria-label="tr('查看群成员')" :title="tr('查看群成员')" @click="showRoster = true"><PantryIcon name="users" /></button>
     </header>
+    <NwtGroupMembers v-if="showRoster && group?.state === 'joined'" :group="group" :view="view" @close="showRoster = false" />
 
     <div ref="log" class="msgs" role="log" @scroll.passive="onScroll" :aria-label="tr('兼容会话')">
       <MessageTimeline>
@@ -445,7 +457,7 @@ function onKey(event: KeyboardEvent): void {
         {{ tr(group?.pendingInvitations ? '群邀请已发出，等待对方接受。' : '群内尚无其他成员。') }}
       </div>
       <div v-else-if="group && group.state !== 'joined'" class="invite-state">
-        <p>{{ tr(group.state === 'invited' ? '收到内网通群邀请' : '等待群主同步成员名单') }}</p>
+        <p>{{ group.state === 'invited' && ownerName ? tr('{0} 邀请你加入这个群', { 0: ownerName }) : tr(group.state === 'invited' ? '收到内网通群邀请' : '等待群主同步成员名单') }}</p>
         <div v-if="group.state === 'invited'" class="invite-actions">
           <button class="send invite-button" type="button" :disabled="busy || !peer.online" @click="answer(true)">{{ tr('接受邀请') }}</button>
           <button class="file-action" type="button" :disabled="busy || !peer.online" @click="answer(false)">{{ tr('拒绝邀请') }}</button>
@@ -553,6 +565,8 @@ function onKey(event: KeyboardEvent): void {
 .face-row button { width: 32px; height: 32px; border: 0; border-radius: var(--radius-control); background: transparent; cursor: pointer; font-size: 19px; }
 .face-row button:hover { background: var(--surface-hover); }
 .contextual { margin: 0 0 7px; }
+.nwt-chat .head-avatar.group-avatar { color: var(--primary-hover); }
+.roster-button { flex: none; margin-inline-start: auto; }
 .contextual[role='status'] { margin: 0; }
 .invite-state p { margin: 0 0 10px; color: var(--text-1); }
 .invite-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }

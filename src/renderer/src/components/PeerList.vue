@@ -16,7 +16,7 @@ const NwtDirectoryGroup = defineAsyncComponent(() => import('./NwtDirectoryGroup
 const nwt = useNwtStore()
 const peersStore = usePeersStore()
 defineProps<{ selectedId?: string | null; showCompat: boolean; managingCompat: boolean }>()
-const emit = defineEmits<{ select: [peer: PeerView]; chat: [nodeId: string]; compat: [key: string]; manageCompat: [] }>()
+const emit = defineEmits<{ select: [peer: PeerView]; chat: [nodeId: string]; compat: [key: string]; manageCompat: []; createCompat: [] }>()
 const collapsed = reactive(new Set<string>())
 const branches = computed(() => buildContactDirectory(peersStore.peers, language.value, tr('未分组')))
 function toggle(key: string): void {
@@ -31,8 +31,8 @@ function toggle(key: string): void {
     </h2>
     <ul v-if="peersStore.peers.length || showCompat" class="tree">
       <NwtDirectoryGroup v-if="showCompat" :managing="managingCompat" :expanded="nwt.directoryExpanded"
-        :peers="nwt.directoryPeers" :groups="nwt.directoryGroups" :online="nwt.onlinePeers" :mode="nwt.view.mode"
-        @toggle="nwt.directoryExpanded = !nwt.directoryExpanded" @open="key => emit('compat', key)" @manage="emit('manageCompat')" />
+        :peers="nwt.directoryPeers" :groups="nwt.directoryGroups" :online="nwt.onlinePeers" :mode="nwt.view.mode" :can-create="nwt.view.running && nwt.view.mode === 'native'"
+        @create="emit('createCompat')" @toggle="nwt.directoryExpanded = !nwt.directoryExpanded" @open="key => emit('compat', key)" @manage="emit('manageCompat')" />
       <PeerDirectoryBranch
         v-for="branch in branches"
         :key="branch.key"

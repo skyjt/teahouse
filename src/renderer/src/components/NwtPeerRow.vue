@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { isNwtGroup, nwtAvatarUrl, nwtKey, nwtNoticeText, type NwtNotice, type NwtContact } from '../../../shared/nwt'
+import GroupAvatar from './GroupAvatar.vue'
 import AvatarMark from './AvatarMark.vue'
 import { tr } from '../utils/i18n'
 import { listTime } from '../utils/time'
@@ -11,7 +12,8 @@ defineEmits<{ open: [ip: string] }>()
 <template>
   <button type="button" class="nwt-row" :class="{ active }" :aria-current="active ? 'true' : undefined"
     @click="$emit('open', nwtKey(peer))">
-    <AvatarMark class="avatar" :name="peer.name" :avatar="-1" :compat-photo="nwtAvatarUrl(peer)" :presence="peer.online ? 'online' : 'offline'" />
+    <GroupAvatar v-if="isNwtGroup(peer)" class="avatar" :icon-size="22" />
+    <AvatarMark v-else class="avatar" :name="peer.name" :avatar="-1" :compat-photo="nwtAvatarUrl(peer)" :presence="peer.profilePending ? undefined : peer.online ? 'online' : 'offline'" />
     <span class="details">
       <span class="line">
         <strong :title="peer.name">{{ peer.name }}</strong>
@@ -19,7 +21,7 @@ defineEmits<{ open: [ip: string] }>()
         <span v-if="lastAt" class="conv-time">{{ listTime(lastAt) }}</span>
       </span>
       <span class="line">
-        <span class="sub">{{ notice ? tr(nwtNoticeText[notice]) : summary || (isNwtGroup(peer) ? (peer.state === 'invited' ? tr('群邀请') : tr('{0} 位成员', { 0: peer.members.length })) : peer.ip) }}</span>
+        <span class="sub">{{ notice ? tr(nwtNoticeText[notice]) : summary || (isNwtGroup(peer) ? (peer.state === 'invited' ? tr('群邀请') : tr('{0} 位成员', { 0: peer.members.length })) : peer.profilePending ? tr('等待资料') : peer.ip) }}</span>
         <span v-if="unread" class="badge" role="img" :aria-label="tr('{0} 条未读消息', { 0: unread })">{{ unread > 99 ? '99+' : unread }}</span>
       </span>
     </span>
