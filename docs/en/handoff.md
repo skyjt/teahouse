@@ -32,16 +32,16 @@ OCR now starts manually on every platform and restores cached results directly a
 
 | Area | State |
 |---|---|
-| Version | 0.67.0 adds direct screenshot saving and fixes OCR selection highlighting. [Release notes](../../.github/release-notes/v0.67.0.md) |
+| Version | 0.70.0 introduces native Neiwangtong interoperability. [Release notes](../../.github/release-notes/v0.70.0.md) |
 | Branch/release base | Verify from `git log` and live GitHub Release state; design documentation does not establish release completion |
 | Core messaging | Private/group text, images, files, stickers, recall, forwarding, mentions, nudge, PK, offline retry |
 | Discovery | Same-subnet broadcast, manual IP/CIDR, gossip, scan-range sharing, confirmed global refresh |
 | Storage | SQLite WAL, append-only migrations, local history/search/transfers/settings |
 | File cabinet | Complete P1 browse/download/upload flow; now the third main-window tab |
 | Avatars/OCR/media | Managed custom avatars; PaddleOCR PP-OCRv6 tiny through local onnxruntime-web; bounded image metadata and thumbnails |
-| Platforms | Windows x64/ia32, Linux x64/arm64, macOS arm64 CI packaging |
+| Platforms | Windows x64/ia32, Linux x64/arm64, macOS arm64/x64 CI packaging |
 | Documentation | Chinese canonical set plus maintained English current specifications and locale checks |
-| Neiwangtong compatibility | Design only; implementation paused by #199 |
+| Neiwangtong compatibility | Opt in during setup or in Settings → Network. Discover peers, exchange messages, pictures and files in private chats, and join native groups. [Interoperability notes](nwt-compat-design.md) |
 | Peer updater | Discovery/request/hidden package transfer foundation exists; package creation/apply/restart UX remains incomplete |
 
 Decision #287 resolves Issue #30: the sticker panel imports multiple local images through a dedicated one-time path grant, reuses the existing WebP/GIF collection pipeline, keeps square grid rows non-overlapping with vertical overflow, and enables saved stickers in groups through the existing online-member media path. Protocol v0.50 and SQLite v14 remain unchanged.
@@ -123,12 +123,12 @@ Layer rules:
 
 - Finish the peer-update loop: retain/rebuild installer packages, verify package version/format, apply with platform authorization, restart, show progress, retry, and recover failures.
 - Complete v1.0 target validation: Windows 7 x64/ia32, UOS/Debian x64/arm64, macOS, tray/notifications/capture/input methods/firewall behavior.
-- Evaluate macOS universal or Intel packaging as a dedicated task.
+- Evaluate macOS universal packaging as a dedicated task.
 - Continue storage/cache/diagnostic Settings polish only after a new scoped decision.
 
-### 4.3 Paused work
+### 4.3 Neiwangtong interoperability testing
 
-Neiwangtong compatibility (#194–#196) is a design-only long-term item. Decision #199 explicitly pauses implementation. Do not add `net/compat` or schedule VM investigation until the user reopens the product decision. Resume from [nwt-compat-design.md](nwt-compat-design.md) §15.
+When testing on target machines, exercise pasted Windows screenshots, private file receipts and native group messaging against the original 3.4.3055 client. [Interoperability test records](nwt-compat-design.md)
 
 ## 5. Known non-blocking items
 

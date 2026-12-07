@@ -15,7 +15,7 @@
 > 本轮入口：`services/diagnostics.ts`（日志与脱敏）→ `diagnostics-ui.ts` / Worker（导出）→ `DiagnosticsPanel.vue`（设置关于页）；无迁移/线上协议变更。下一决议 **#316**。
 > 当前补充：2026-07-03（**v0.31.3，密码组群管理入口已修复**）：v0.31.1 修复图片查看器小图窗口最小尺寸；v0.31.2 实现决议 #192，会话列表 / 联系人 / 通知 / 托盘 / 震动等入口默认重载最新 50 条并滚到底部；v0.31.3 实现决议 #193，群成员面板对有管理密码的讨论组改为内嵌密码输入框，改名、添加成员、移出成员均复用该输入并使用行内失败提示。
 > 当前补充：2026-07-09（**v0.32.3 已发布**）：含全局刷新二次确认（#197）与群成员上限 200（#198）。
-> 当前补充：2026-07-09（**决议 #199，内网通兼容暂缓**）：内网通兼容仅有设计落档（#194/#195/#196 + [nwt-compat-design.md](nwt-compat-design.md)），**代码零实现**；用户明确列为**长期待办 / 暂不排期**——调研与 VM 复测周期长，日常开发不要把它当「下一步」。需要再开时先从设计文档与 §15 取舍恢复。
+> 历史记录：2026-07-09（**决议 #199，当时暂缓内网通兼容**）：内网通兼容仅有设计落档（#194/#195/#196 + [nwt-compat-design.md](nwt-compat-design.md)），**代码零实现**；用户明确列为**长期待办 / 暂不排期**——调研与 VM 复测周期长，日常开发不要把它当「下一步」。需要再开时先从设计文档与 §15 取舍恢复。
 > 当前补充：2026-07-09（**决议 #200，代码优化方案落档**）：全库审查产出 [optimization-plan.md](optimization-plan.md)（P0 群 200 上限三处漏改、传输层健壮性、messages 索引缺失等 18 项分级待办）；跟进优化的代理从该文档开工，逐项执行并回写状态。
 > 当前补充：2026-07-09（**决议 #202，文档漂移修正**）：当前图片 OCR 引擎为内置 PaddleOCR PP-OCRv6 tiny + onnxruntime-web 本地 wasm；数据库迁移版本以 `src/main/store/migrations.ts` 与 `PRAGMA user_version` 为准，交接文档不再手写具体迁移号。
 > 当前补充：2026-07-10（**v0.33.0，决议 #208/#209 优先修复批次**）：完成 TCP 帧严格白名单与失败隔离、自更新一次性请求授权 / 精确包名 / 512 MiB 上限、版本 / tag / artifact CI 一致性门禁、文件供流资源预算、会话导航竞态防护、截图工具条视口定位和截图窗口导航拦截；用户按改动规模将最终发布版本调整为 0.33.0，专项 109 测试与常规五连验证均通过。
@@ -91,7 +91,7 @@
 
 1. **[AGENTS.md](../AGENTS.md)** —— 9 条硬性红线（Electron 22.3.27 焊死、纯内网、分层铁律等），违反即错误；
 2. 本文 —— 状态、工作流、下一步；
-3. 设计四件套（按需细读）：[requirements.md](requirements.md)（功能与决议，已至 #321）→ [protocol.md](protocol.md)（主协议 v0.52）→ [ui-design.md](ui-design.md)（界面）→ [tech-design.md](tech-design.md)（选型/分层/库表）；英文当前规范从 [docs/en/README.md](en/README.md) 进入；内网通兼容专项见 [nwt-compat-design.md](nwt-compat-design.md)（**决议 #199：暂缓实现，仅设计待办**）；
+3. 设计四件套（按需细读）：[requirements.md](requirements.md)（功能与决议，已至 #321）→ [protocol.md](protocol.md)（主协议 v0.52）→ [ui-design.md](ui-design.md)（界面）→ [tech-design.md](tech-design.md)（选型/分层/库表）；英文当前规范从 [docs/en/README.md](en/README.md) 进入；内网通兼容的实现和联机实测记录见 [nwt-compat-design.md](nwt-compat-design.md)。
 4. `git log --oneline` —— 提交历史就是完整开发史，每条 commit message 都是一份增量说明。
 
 > 当前补充：2026-09-06（**v0.55.0，决议 #303**）：独立图片窗口新增上一张 / 下一张按钮，按同一会话完整本地消息顺序浏览可用图片，首末边界置灰；保留窗口位置尺寸、原方向键平移与受管图片校验，切图重置图片与 OCR 状态。无线上协议、数据库迁移或依赖变化。
@@ -101,9 +101,7 @@
 ## 1. 项目状态一览
 
 纯内网、无服务器、基于 IP 的局域网 IM + 文件传输（Electron 22 / Vue 3 / better-sqlite3）。
-**v0.1–v0.4/P1 主链路已完成，当前代码版本 v0.67.0**。本版支持截图直接保存并修复 OCR 拖选遮字。[发布说明](../.github/release-notes/v0.67.0.md)
-
-**内网通兼容：仅设计落档，代码未写，决议 #199 暂缓、不排近期**（对照 tech-design §12）。Windows / Debian / UOS 真实打包运行测试留给目标平台执行：
+**v0.1–v0.4/P1 主链路已完成，当前代码版本 v0.70.0**。本版新增内网通原生互通，可在首次启动向导或「设置 → 网络」中开启。[发布说明](../.github/release-notes/v0.70.0.md)
 
 | 已交付 | 说明 |
 |---|---|
@@ -118,7 +116,7 @@
 | v0.32.x 已交付 | 全局刷新二次确认（#197）、群成员上限 200（#198）；发布 v0.32.3 |
 | v0.33.0 已交付 | 决议 #208/#209 七项优先修复：TCP 入站与资源预算、自更新请求授权、版本一致性 CI、会话竞态、截图工具条定位与截图窗口导航安全 |
 | v0.33.1 已交付 | 决议 #210 第二批优化：四窗口根组件动态加载、OCR 16 项 LRU 与初始化失败重试、renderer bundle 200 KiB 构建门禁 |
-| 内网通兼容 · **暂缓** | 决议 #194/#195/#196 设计已落档，**#199 明确暂不实现**（调研周期长）；代码零落地；详见 [nwt-compat-design.md](nwt-compat-design.md)，需要时再启动 |
+| 内网通兼容 | 同网段互相发现，私聊收发文字、表情、图片、文件和窗口震动，原生群聊收发文字、表情和图片。[兼容记录](nwt-compat-design.md) |
 | 内置截图 | 全局快捷键 Ctrl/Cmd+Alt+A、框选窗、剪贴板+直发会话、截图隐藏主窗（可配）；Wayland 启用 PipeWire 后实际探测，Linux 等待主窗隐藏/合成器退场，失败提供应用内或系统通知退路（决议 #286）|
 | 撤回 | 自己文本/群文本/PK 消息 5 分钟内可撤（决议 #63/#139，右键菜单实时倒计时 mm:ss、超时变灰）；`msg.kind:"recall"` 可靠投递 + 离线补发；本地/对端隐藏原消息并插系统提示，撤回 PK 不级联影响别人之后另发的 PK |
 | PK 分歧解决 | 输入区 `PK` 入口（表情后、窗口震动前），线性拳头相碰图标 + 并排「猜拳 / 骰子」浮层；结果由主进程随机，气泡本地播放约 1.5s 动画后定格。他人的 PK 旁显示「我也来 / 掷一下」按钮，每次参与发一条新消息；单聊仅对方在线可发，群聊只发给当时在线成员；通知 / 预览 / 搜索不透结果，PK 可撤回但不可复制 / 转发 |
@@ -155,7 +153,7 @@ shared/    protocol.ts(协议TS化·唯一来源) ipc.ts(IPC契约·唯一来源
 main/
   net/     codec(校验白名单) udp(限速/广播) discovery(发现/gossip/探活)
            messenger(可靠投递·等待表与队列按"消息×收件人"复合键) transfer(TCP数据面) frame cidr
-           （compat 目录规划中：内网通适配器，决议 #199 暂缓，勿提前写代码）
+           compat/ 内网通会话、端口检查和传输适配，原生通信端点见仓库根目录 native/nwt/
   store/   db(WAL) migrations(只追加·当前版本见 migrations.ts) peers/conv/msg/queue/dedup/group/transfer/sticker-repo
            fts(中文按字) app-state(identity/config) db-selftest(test:db 入口)
   services/ chat groups files search —— 用例编排层；业务禁入 ipc 层（AI 接口预留，决议#21）
@@ -195,7 +193,7 @@ renderer/  main.ts 公共 bootstrap；renderer-entry.ts 按 hash 动态加载 Ap
 2. **代码优化状态（决议 #200/#210）**：[optimization-plan.md](optimization-plan.md) 的 18 项首批优化与 #210 第二批渲染性能优化均已完成；下一批开始前先按用户确认的范围新增决议与设计记录。
 3. **目标平台打包测试**：GitHub Actions 已产出多平台包；真实启动、收发、托盘、通知、防火墙/权限仍交给对应目标环境按 [packaging-test.md](packaging-test.md) 冒烟。
 4. **v1.0 打磨项**：macOS universal 包专项、Win7 / UOS 真实平台复测（本地 SVG emoji/头像、软渲染、SHA-2 KB 提示文案）；自更新闭环（备包 / 校验 / 安装重启）。
-5. **内网通兼容（决议 #199 · 暂缓，勿当下一步）**：设计见 [nwt-compat-design.md](nwt-compat-design.md)；未完成 VM 链路与产品取舍前**不写代码、不排期**。
+5. **内网通互通复测**可参照原厂 3.4.3055 的联机记录，在目标机器验证截图粘贴、私聊文件回执和原生群聊。[兼容记录](nwt-compat-design.md)
 
 ## 5. 已知遗留 / TODO（非阻塞）
 
@@ -207,7 +205,6 @@ renderer/  main.ts 公共 bootstrap；renderer-entry.ts 按 hash 动态加载 Ap
 - Linux arm64 产物已进入 Release workflow；真实 UOS / Debian arm64 桌面冒烟仍需目标机器按 packaging-test 执行。
 - 局域网 P2P 自更新已完成发现提示、主动检测 / 索包请求、`update req` 可靠投递、已有本地安装包的隐藏 `purpose:"update"` 回传与隔离接收；仍缺 A 侧备包（nsis 自留 / deb 自重打包）、B 侧包格式与版本核对、安装重启、进度呈现与失败重试闭环。
 - Windows ia32（32 位）已进入 GitHub Release workflow；CI 会校验 better-sqlite3 的 x86 PE 架构，真实 Win7 SP1 32 位桌面冒烟仍需目标机器按 packaging-test 执行。
-- **内网通兼容（长期待办 / #199 暂缓）**：设计已落档，**代码零实现**；调研与 VM 复测周期长，日常迭代不要启动。恢复时从 nwt-compat-design §15 与决议 #196 阻塞项接着做。
 - 图片 OCR 使用内置 PaddleOCR PP-OCRv6 tiny + onnxruntime-web 本地 wasm，在单个本地 Worker 中按需执行。全平台手动触发，缓存命中直接恢复图片内原生文字层；切图/关闭取消未完成推理。文字层按扩边恢复后的检测行框与原生文字盒拟合，每行一个节点，特殊字体/字距/倾斜文本仍可能有位置偏差；不做逐字符命中循环、不落库、不做全文索引。缓存为renderer 16项和主进程128项，同一图片重开优先复用；后续扩展模型仍须本地复制并评估冷启动、包体和低配CPU。
 
 ## 6. 环境与坑（新机器上手）
