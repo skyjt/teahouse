@@ -121,7 +121,20 @@ export interface NwtMessage {
 export type NwtEnableIssue = 'client-running' | 'udp-9011-busy' | 'udp-9012-busy' | 'udp-2425-busy' | 'tcp-2425-busy' | 'native-ports-busy' | 'check-unavailable' | 'compat-start-failed' | 'compat-save-failed'
 export interface NwtControlState { running: boolean; mode: NwtMode; issue: NwtEnableIssue | null; nativeAvailable?: boolean }
 
+export interface NwtHistoryEntry {
+  revision: number
+  contact: NwtContact
+  opened: number
+  unread: number
+  last?: NwtMessage
+  lastReceivedId?: string
+}
+export interface NwtHistoryPage { messages: NwtMessage[]; before: number | null }
+
 export interface NwtView {
+  history?: NwtHistoryEntry[]
+  historyRevision?: number
+  historyStorageError?: boolean
   selfUid?: string
   mode?: NwtMode
   nativeAvailable?: boolean

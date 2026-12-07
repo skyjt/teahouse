@@ -174,8 +174,8 @@ async function chatWith(nodeId: string): Promise<void> {
   chatPane.value?.focusInput()
 }
 
-async function chatWithNwtMember(uid: string): Promise<void> {
-  nwt.openMember(uid)
+async function chatWithNwtMember(uid: string, source?: {id: string; name: string}): Promise<void> {
+  nwt.openMember(uid, source)
   if (nwt.activeKey !== 'nwt:' + uid) return
   await nextTick()
   nwtChatPane.value?.focusInput()

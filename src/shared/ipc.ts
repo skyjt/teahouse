@@ -1,4 +1,4 @@
-import type { NwtClipboardFile, NwtControlState, NwtInlineImage, NwtMode, NwtResult, NwtView } from './nwt'
+import type { NwtHistoryPage, NwtClipboardFile, NwtControlState, NwtInlineImage, NwtMode, NwtResult, NwtView } from './nwt'
 import type { Language, SystemMessage } from './i18n'
 import type { ScanRangeImportOutcome } from './cidr'
 // IPC 契约：main 与 renderer 之间唯一的对话词汇表（tech-design §4）。
@@ -10,7 +10,7 @@ import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenI
 
 export const IpcChannels = {
   nwtRead: 'nwt:read', nwtImage: 'nwt:image', nwtRetryImage: 'nwt:retry-image', nwtMode: 'nwt:mode', nwtNudge: 'nwt:nudge', nwtGroupAnswer: 'nwt:group-answer', nwtGroupCreate: 'nwt:group-create',
-  nwtView: 'nwt:view', nwtControl: 'nwt:control', nwtAvailability: 'nwt:availability', nwtGuideComplete: 'nwt:guide-complete', nwtEnable: 'nwt:enable', nwtTarget: 'nwt:target', nwtRefresh: 'nwt:refresh', nwtSend: 'nwt:send', nwtSaveFile: 'nwt:save-file', nwtDeclineFile: 'nwt:decline-file', nwtCancelFile: 'nwt:cancel-file', nwtOfferFile: 'nwt:offer-file', nwtClipboardFiles: 'nwt:clipboard-files', nwtHasClipboardFiles: 'nwt:has-clipboard-files', nwtSendImageBytes: 'nwt:send-image-bytes', nwtStickerSource: 'nwt:sticker-source',
+  nwtHistory: 'nwt:history', nwtOpenChat: 'nwt:open-chat', nwtView: 'nwt:view', nwtControl: 'nwt:control', nwtAvailability: 'nwt:availability', nwtGuideComplete: 'nwt:guide-complete', nwtEnable: 'nwt:enable', nwtTarget: 'nwt:target', nwtRefresh: 'nwt:refresh', nwtSend: 'nwt:send', nwtSaveFile: 'nwt:save-file', nwtDeclineFile: 'nwt:decline-file', nwtCancelFile: 'nwt:cancel-file', nwtOfferFile: 'nwt:offer-file', nwtClipboardFiles: 'nwt:clipboard-files', nwtHasClipboardFiles: 'nwt:has-clipboard-files', nwtSendImageBytes: 'nwt:send-image-bytes', nwtStickerSource: 'nwt:sticker-source',
   diagnosticsExport: 'diagnostics:export',
   diagnosticsCopy: 'diagnostics:copy',
   diagnosticsReveal: 'diagnostics:reveal',
@@ -832,6 +832,8 @@ export interface PantryApi {
   nudgeNwt(target: string): Promise<NwtResult>
   respondNwtGroup(gid: string, accept: boolean): Promise<NwtResult>
   createNwtGroup(name: string, invitees: string[], groupId?: string): Promise<NwtResult>
+  getNwtHistory(mode: NwtMode, key: string, before: number | null): Promise<NwtHistoryPage | undefined>
+  openNwtChat(mode: NwtMode, key: string, fromGroup?: string, messageId?: string): Promise<void>
   getNwt(): Promise<NwtView>
   getNwtControl(): Promise<NwtControlState>
   checkNwtAvailability(): Promise<NwtResult>

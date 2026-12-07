@@ -1,3 +1,5 @@
+import { appendNwtBackup, exportNwtHistory, importNwtBackup } from './nwt-backup'
+import { isNwtGroup, nwtKey, nwtMessageKey, nwtNoticeText } from '../../shared/nwt'
 import { tr, getLanguage, formatTemplate } from '../../i18n'
 import { messageText, parseSystemMessage, pkResultText, screenDuration, screenRecordText } from '../../i18n/messages'
 import type DatabaseT from 'better-sqlite3'
@@ -158,6 +160,15 @@ export class PorterService {
       return
     }
     const messages = this.messages(options)
+    const nwt = exportNwtHistory(this.db, options)
+    const names = new Map(nwt.contacts.map(c => [c.mode + '/' + nwtKey(c.contact), c.contact.name]))
+    for (const {mode, message: m} of nwt.messages) {
+      const content = m.parts?.length ? m.parts.map(p => p.kind === 'text' ? p.text : tr('[图片]')).join(' ') :
+        m.file ? tr('[文件]') + ' ' + m.file.name : m.notice ? tr(nwtNoticeText[m.notice]) : m.text
+      messages.push({ id:m.id, convId:'compat:'+nwtMessageKey(m), senderId:m.sender || names.get(mode+'/'+nwtMessageKey(m)) || m.ip,
+        isMine:m.state !== 'received', kind:'text', content, fileRef:null, ts:m.at, status:m.state })
+    }
+    if (nwt.messages.length) messages.sort((a,b) => a.ts-b.ts)
     writeFileSync(path, format === 'html' ? this.renderHtml(messages) : this.renderText(messages))
   }
 
@@ -194,7 +205,8 @@ export class PorterService {
           skipped += 1
         }
       }
-      return { imported, skipped }
+      const nwt = importNwtBackup(this.db, entries)
+      return { imported: imported + nwt.imported, skipped: skipped + nwt.skipped }
     })
     const result = tx() as DataImportResult
     if (
@@ -246,6 +258,11 @@ export class PorterService {
       const entry = this.avatarEntry(hash)
       if (entry) entries.push(entry)
     }
+    const nwt = exportNwtHistory(this.db, options)
+    const nwtGroups = nwt.contacts.filter(c => isNwtGroup(c.contact)).length
+    const nwtConversations = new Set(nwt.messages.map(m => m.mode + '/' + nwtMessageKey(m.message)))
+    for (const c of nwt.contacts) if (c.opened || isNwtGroup(c.contact)) nwtConversations.add(c.mode + '/' + nwtKey(c.contact))
+    const mediaCount = entries.length + appendNwtBackup(this.db, nwt, entries)
     const manifest: Manifest = {
       formatVer: 1,
       exportedAt: Date.now(),
@@ -253,13 +270,13 @@ export class PorterService {
       nick: this.nick,
       ...(isAvatarHash(selfAvatar) ? { avatarHash: selfAvatar } : {}),
       counts: {
-        conversations: conversations.length,
-        messages: messages.length,
-        peers: peers.length,
-        groups: groups.length,
+        conversations: conversations.length + nwtConversations.size,
+        messages: messages.length + nwt.messages.length,
+        peers: peers.length + nwt.contacts.length - nwtGroups,
+        groups: groups.length + nwtGroups,
         stickers: stickers.length,
         transfers: transfers.length,
-        media: entries.length
+        media: mediaCount
       }
     }
     const transferMetadata = scoped ? transfers.map((t) => ({ ...t, files: rewriteFilesBlob(t.files, null) })) : transfers

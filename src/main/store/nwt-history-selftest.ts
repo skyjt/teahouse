@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import Database from 'better-sqlite3'
+import { nwtKey, type NwtMessage, type NwtPeer, type NwtGroup } from '../../shared/nwt'
+import { PorterService } from '../services/porter'
+import { readZip } from '../util/zip-store'
+import { openDatabase } from './db'
+import { MIGRATIONS } from './migrations'
+import { NwtHistory } from './nwt-history'
+
+export function verifyNwtHistory(dir: string): void {
+  const path = join(dir, 'nwt-profile.db')
+  const old = new Database(path)
+  for (const sql of MIGRATIONS.slice(0, 16)) old.exec(sql)
+  old.pragma('user_version = 16')
+  old
+    .prepare(
+      "INSERT INTO conversations(id,type,peer_or_group_id,last_ts) VALUES('single:existing','single','existing',100)"
+    )
+    .run()
+  old.close()
+  let db = openDatabase(path)
+  assert.ok(db.prepare("SELECT 1 FROM conversations WHERE id='single:existing'").get())
+  let native = new NwtHistory(db, 'native')
+  const legacy = new NwtHistory(db, 'ipmsg')
+  const peer: NwtPeer = {
+    uid: 'ab'.repeat(16),
+    ip: '192.0.2.10',
+    client: 'nwt',
+    name: '张敏',
+    group: '研发',
+    online: true,
+    seen: 500
+  }
+  const key = nwtKey(peer)
+  const group: NwtGroup = {
+    kind: 'group',
+    id: 'de'.repeat(16),
+    owner: peer.uid!,
+    name: '项目群',
+    state: 'joined',
+    members: [{ id: peer.uid!, name: peer.name }],
+    online: true,
+    seen: 501
+  }
+  const groupKey = nwtKey(group)
+  const generic = { ...peer, uid: undefined, client: 'ipmsg' as const }
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aEkAAAAAASUVORK5CYII=',
+    'base64'
+  )
+  const digest = createHash('md5').update(png).digest('hex')
+  native.contact({ ...peer, avatarDigest: digest }, true)
+  native.contact(group)
+  native.contact({ ...peer, uid: 'ca'.repeat(16), name: '只打开过的同事' }, true)
+  native.contact({ ...peer, uid: 'aa'.repeat(16), name: '未聊过的同事' })
+  legacy.contact(generic, true)
+  const message = (id: string, conversation: string): NwtMessage => ({
+    id,
+    ip: peer.ip,
+    at: 100,
+    conversation,
+    state: 'received',
+    text: '你好 Hello 🙂 ' + id
+  })
+  db.transaction(() => {
+    for (let i = 1; i <= 330; i++) native.add(message('m' + i, key))
+  })()
+  native.add(message('m1', key))
+  native.markRead(key, 'm310')
+  const v1 = 'nwt-img-' + randomUUID(),
+    v2 = 'nwt-img-' + randomUUID(),
+    v3 = 'nwt-img-' + randomUUID(),
+    imgKey = peer.uid + '/' + digest
+  const imagePart = (viewerId: string) => ({
+    kind: 'image' as const,
+    key: imgKey,
+    viewerId,
+    state: 'ready' as const
+  })
+  native.storeMedia(digest, png, 'image/png', true)
+  native.add({
+    ...message('g', groupKey),
+    sender: peer.name,
+    senderUid: peer.uid,
+    parts: [imagePart(v1), { kind: 'text', text: '说明' }, imagePart(v2)]
+  })
+  native.add({ ...message('photo', key), parts: [imagePart(v3)] })
+  native.add({ ...message('offered', key), file: { name: '资料.pdf', size: 4, state: 'offered' } })
+  native.add({ ...message('saved', key), file: { name: '已保存.txt', size: 7, state: 'saved' } })
+  native.add({ ...message('receipt', key), state: 'pending' })
+  native.add({
+    ...message('partial-image', key),
+    parts: [
+      {
+        kind: 'image',
+        key: peer.uid + '/' + 'ff'.repeat(16),
+        viewerId: 'nwt-img-' + randomUUID(),
+        state: 'loading'
+      }
+    ]
+  })
+  legacy.add({ ...message('m1', peer.ip), conversation: undefined, notice: 'nudge' })
+  db.close()
+  db = openDatabase(path)
+  native = new NwtHistory(db, 'native')
+  native.recoverInterrupted()
+  const direct = native.list().find((e) => nwtKey(e.contact) === key)!
+  assert.deepEqual(
+    [direct.contact.name, direct.contact.online, direct.unread, direct.lastReceivedId],
+    ['张敏', false, 24, 'partial-image']
+  )
+  assert.ok(native.list().find((e) => e.contact.name === '只打开过的同事')!.opened)
+  assert.equal(native.list().find((e) => e.contact.name === '未聊过的同事')!.opened, 0)
+  const ids: string[] = []
+  let cursor: number | null = null
+  do {
+    const page = native.page(key, cursor)
+    ids.unshift(...page.messages.map((m) => m.id))
+    cursor = page.before
+  } while (cursor)
+  assert.equal(ids.length, 335)
+  assert.equal(ids[0], 'm1')
+  assert.equal(new Set(ids).size, ids.length)
+  assert.equal(native.get('receipt')?.state, 'unconfirmed')
+  assert.equal(native.get('offered')?.file?.state, 'expired')
+  assert.equal(native.get('saved')?.file?.state, 'saved')
+  assert.deepEqual(native.get('partial-image')?.parts?.[0], {
+    ...native.get('partial-image')?.parts?.[0],
+    state: 'failed',
+    reason: 'transfer'
+  })
+  assert.deepEqual(native.viewer(v1)?.bytes, png)
+  assert.deepEqual(native.media(digest, true)?.bytes, png)
+  assert.deepEqual(native.neighbors(v2, groupKey), { previous: v1, next: null })
+  assert.deepEqual(native.neighbors(v3, key), { previous: null, next: null })
+  assert.equal(new NwtHistory(db, 'ipmsg').page(peer.ip, null).messages[0].notice, 'nudge')
+  native.contact({ ...peer, ip: '192.0.2.42', name: '新名字', avatarDigest: digest })
+  assert.equal(native.list().filter((e) => nwtKey(e.contact) === key).length, 1)
+  assert.equal(native.page(key, null).messages.length, 60)
+  const zip = join(dir, 'with-nwt.pantry-bak'),
+    text = join(dir, 'with-nwt.txt'),
+    subset = join(dir, 'ordinary-only.bak')
+  const porter = new PorterService(db, 'self', '我', dir)
+  porter.export('backup', zip)
+  porter.export('txt', text)
+  assert.ok(readFileSync(text, 'utf8').includes('你好 Hello 🙂 m1'))
+  porter.export('backup', subset, { convId: 'single:existing' })
+  assert.equal(readZip(subset).has('nwt/history.json'), false)
+  const restoredDb = openDatabase(join(dir, 'restored-nwt.db'))
+  const importer = new PorterService(restoredDb, 'another', '另一个设备', dir)
+  assert.equal(importer.importBackup(zip).imported, 337)
+  assert.equal(importer.importBackup(zip).skipped, 337)
+  const restored = new NwtHistory(restoredDb, 'native')
+  assert.equal(restored.list().find((e) => nwtKey(e.contact) === key)?.unread, 24)
+  const image = restored.page(groupKey, null).messages[0].parts?.[0]
+  assert.ok(image?.kind === 'image' && image.viewerId)
+  assert.deepEqual(restored.viewer(image.viewerId)?.bytes, png)
+  assert.equal(restored.list().find((e) => nwtKey(e.contact) === key)?.contact.name, '新名字')
+  db.close()
+  restoredDb.close()
+  console.log(
+    '[db-selftest] Internal and legacy chat history: v16 upgrade, offline profiles, >256 messages, image originals, receipt recovery, read cursors and backup round trip PASS'
+  )
+}

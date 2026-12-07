@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useNwtHistory } from '../utils/use-nwt-history'
 import NwtMark from './NwtMark.vue'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
@@ -7,7 +8,6 @@ import {
   isNwtGroup,
   nwtAvatarUrl,
   nwtKey,
-  nwtMessageKey,
   nwtImageFailureText,
   nwtNoticeText,
   type NwtMessage,
@@ -42,7 +42,7 @@ const NwtGroupMembers = defineAsyncComponent(() => import('./NwtGroupMembers.vue
 const showRoster = ref(false)
 const props = defineProps<{ peer: NwtContact; view: NwtView; sendKey?: 'enter' | 'ctrlEnter' }>()
 const api = window.pantry
-const emit = defineEmits<{ read: [ip: string]; chat: [uid: string] }>()
+const emit = defineEmits<{ read: [ip: string]; chat: [uid: string, source?: {id: string; name: string}] }>()
 const store = useNwtStore()
 const conversationKey = nwtKey(props.peer)
 const savedDraft = store.drafts.get(conversationKey)
@@ -83,12 +83,18 @@ const key = computed(() => nwtKey(props.peer))
 const group = computed(() => isNwtGroup(props.peer) ? props.peer : undefined)
 const direct = computed(() => isNwtGroup(props.peer) ? undefined : props.peer)
 const waitingForMember = computed(() => group.value?.pendingInvitations !== undefined && group.value.members.length < 2)
-const messages = computed(() => props.view.messages.filter(m => nwtMessageKey(m) === key.value))
-type DisplayBubble = NwtMessage & { imageKey?: string; viewerId?: string; loadingImage?: boolean; imageReadId?: string; imageError?: string; imagePort?: number; retryKey?: string }
+const { messages, before, loading, loadOlder } = useNwtHistory(() => props.view, () => key.value)
+async function earlier(): Promise<void> {
+  const el = log.value
+  if (!el) return
+  const height = el.scrollHeight, top = el.scrollTop
+  if (await loadOlder()) { await nextTick(); el.scrollTop = top + el.scrollHeight - height }
+}
+type DisplayBubble = NwtMessage & { sourceId?: string; imageKey?: string; viewerId?: string; loadingImage?: boolean; imageReadId?: string; imageError?: string; imagePort?: number; retryKey?: string }
 const bubbles = computed(() => messages.value.flatMap<DisplayBubble>(m => {
   if (!m.parts?.length) return [m]
   return m.parts.map((part, index) => ({
-    ...m, id: m.id + '/' + index,
+    ...m, sourceId: m.id, id: m.id + '/' + index,
     text: part.kind === 'text' ? part.text : '',
     imageKey: part.kind === 'image' && part.state === 'ready' ? part.key : undefined,
     viewerId: part.kind === 'image' ? part.viewerId : undefined,
@@ -453,6 +459,8 @@ function onKey(event: KeyboardEvent): void {
     <NwtGroupMembers v-if="showRoster && group?.state === 'joined'" :group="group" :view="view" @chat="emit('chat', $event)" @close="showRoster = false" />
 
     <div ref="log" class="msgs" role="log" @scroll.passive="onScroll" :aria-label="tr('兼容会话')">
+      <p v-if="view.historyStorageError" class="contextual" role="alert">{{ tr('本机聊天记录保存异常，请检查磁盘空间和数据目录权限。') }}</p>
+      <button v-if="before" type="button" class="history-earlier" :disabled="loading" @click="earlier">{{ tr('加载更早的记录') }}</button>
       <MessageTimeline>
       <template v-for="(m, index) in bubbles" :key="m.id">
         <div v-if="shouldShowSeparator(m.at, index ? bubbles[index - 1].at : null)" class="sep">{{ separatorTime(m.at) }}</div>
@@ -460,7 +468,7 @@ function onKey(event: KeyboardEvent): void {
           <div class="message-stack" :class="{ 'file-stack': m.file }">
             <template v-if="group && m.sender && m.state === 'received'">
               <button v-if="m.senderUid && m.senderUid !== view.selfUid" type="button" class="sender" :disabled="attachmentsSending"
-                :title="tr('与{0}私聊', { 0: m.sender })" @click="emit('chat', m.senderUid)">{{ m.sender }}</button>
+                :title="tr('与{0}私聊', { 0: m.sender })" @click="emit('chat', m.senderUid, { id: m.sourceId ?? m.id, name: m.sender })">{{ m.sender }}</button>
               <span v-else class="sender">{{ m.sender }}</span>
             </template>
             <NwtInlineImage v-if="m.imageKey" :viewer-id="m.viewerId" :mine="m.state !== 'received'" @loaded="onImageLoaded(m.imageReadId)" />
@@ -502,6 +510,7 @@ function onKey(event: KeyboardEvent): void {
       <div v-else-if="waitingForMember" class="contextual" role="status">
         {{ tr(group?.pendingInvitations ? '群邀请已发出，等待对方接受。' : '群内尚无其他成员。') }}
       </div>
+      <div v-else-if="group?.state === 'left'" class="contextual">{{ tr('已退出此群，仍可查看聊天记录。') }}</div>
       <div v-else-if="group && group.state !== 'joined'" class="invite-state">
         <p>{{ group.state === 'invited' && ownerName ? tr('{0} 邀请你加入这个群', { 0: ownerName }) : tr(group.state === 'invited' ? '收到内网通群邀请' : '等待群主同步成员名单') }}</p>
         <div v-if="group.state === 'invited'" class="invite-actions">
@@ -568,6 +577,7 @@ function onKey(event: KeyboardEvent): void {
 .nwt-chat .title { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nwt-chat .title-text { flex: 1; }
 .nwt-chat .subtitle { display: block; overflow: hidden; text-overflow: ellipsis; }
+.history-earlier { display: block; margin: 8px auto; color: var(--primary); background: transparent; border: none; font: inherit; cursor: pointer; }
 .msgs { background: var(--bg-chat); }
 .bubble { margin: 0; }
 .bubble.image-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-2); font-size: var(--font-sm); }

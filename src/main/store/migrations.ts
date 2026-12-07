@@ -205,6 +205,29 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   `
   ALTER TABLE groups ADD COLUMN description TEXT NOT NULL DEFAULT '';
   ALTER TABLE groups ADD COLUMN announce TEXT NOT NULL DEFAULT '';
+  `,
+  // v17：内网通聊天随用户资料保存。消息序号独立于时间和对方的网络地址。
+  `
+  CREATE TABLE nwt_contacts (
+    mode TEXT NOT NULL, key TEXT NOT NULL, profile TEXT NOT NULL,
+    opened INTEGER NOT NULL DEFAULT 0, read_seq INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (mode, key)
+  );
+  CREATE TABLE nwt_messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT NOT NULL, conversation TEXT NOT NULL,
+    id TEXT NOT NULL, received INTEGER NOT NULL, transient INTEGER NOT NULL, payload TEXT NOT NULL,
+    UNIQUE (mode, id)
+  );
+  CREATE INDEX nwt_conversation_page ON nwt_messages(mode, conversation, seq);
+  CREATE INDEX nwt_received ON nwt_messages(mode, conversation, received, seq);
+  CREATE INDEX nwt_interrupted ON nwt_messages(mode, seq) WHERE transient = 1;
+  CREATE TABLE nwt_media (digest TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL, avatar INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE nwt_images (
+    viewer_id TEXT PRIMARY KEY, seq INTEGER NOT NULL REFERENCES nwt_messages(seq) ON DELETE CASCADE,
+    position INTEGER NOT NULL, key TEXT NOT NULL
+  );
+  CREATE INDEX nwt_image_occurrences ON nwt_images(key, seq);
+  CREATE INDEX nwt_image_order ON nwt_images(seq, position);
   `
 ]
 

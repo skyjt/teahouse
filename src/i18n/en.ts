@@ -245,6 +245,8 @@ const english: Record<string, string> = {
   "从新到旧": "Newest first",
   "全部聊天": "All chats",
   "刷新结果": "Refresh results",
+  "本机聊天记录保存异常，请检查磁盘空间和数据目录权限。": "Chat history could not be saved locally. Check disk space and data folder permissions.",
+  "已退出此群，仍可查看聊天记录。": "You left this group. Its chat history is still available.",
   "加载更早的记录": "Load older results",
   "发送人": "Sender",
   "在全部聊天中查找": "Search all chats",

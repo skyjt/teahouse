@@ -24,7 +24,7 @@ import { hostname, networkInterfaces } from 'node:os'
 import { NwtSession } from './net/compat/nwt'
 import { NativeSession } from './net/compat/native-session'
 import { checkNwtAvailability as inspectNwtAvailability } from './net/compat/availability'
-import { isNwtViewerId, parseNwtAvatarUrl, type NwtControlState, type NwtEnableIssue, type NwtMode, type NwtResult } from '../shared/nwt'
+import { isNwtGroup, nwtKey, isNwtViewerId, parseNwtAvatarUrl, type NwtControlState, type NwtEnableIssue, type NwtMode, type NwtResult } from '../shared/nwt'
 import { readGnomeCopiedFiles, readMacCopiedFiles } from './net/compat/clipboard-files'
 import { atomicWriteJson } from './util/atomic-write'
 import { isIPv4 } from 'node:net'
@@ -155,6 +155,7 @@ import { GroupsService } from './services/groups'
 import { ForwardService } from './services/forward'
 import { PorterService } from './services/porter'
 import { SearchService } from './services/search'
+import { NwtHistory } from './store/nwt-history'
 import { openDatabase, openMemoryDatabase, type AppDatabase } from './store/db'
 import { PeersRepo } from './store/peers-repo'
 import { ShareGrantsRepo } from './store/share-grants-repo'
@@ -347,12 +348,16 @@ if (!gotLock) {
       sendNwtControl()
     }, 40)
   }
+  let nativeHistory: NwtHistory | undefined
+  let legacyHistory: NwtHistory | undefined
   const legacyNwt = new NwtSession({
+    history: () => legacyHistory,
     onNudge: shakeMainWindowForNudge, changed: nwtChanged,
     identity: () => ({ nick: appState?.config.nick || 'Teahouse', host: hostname() })
   })
   const nwtRoot = app.isPackaged ? join(process.resourcesPath, 'nwt') : join(app.getAppPath(), 'build/nwt-runtime')
   const nativeNwt = new NativeSession({
+    history: () => nativeHistory,
     root: nwtRoot,
     python: app.isPackaged ? join(nwtRoot, 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3.11') : undefined,
     groupFile: join(app.getPath('userData'), 'nwt-groups.json'),
@@ -361,6 +366,7 @@ if (!gotLock) {
     onNudge: shakeMainWindowForNudge, changed: nwtChanged
   })
   let nwt: NativeSession | NwtSession = legacyNwt
+  const currentNwtHistory = () => nwt === nativeNwt ? nativeHistory : legacyHistory
   let nwtChanging: Promise<unknown> = Promise.resolve()
   let nwtEnableIssue: NwtEnableIssue | null = null
   let nwtStartupIssue: NwtEnableIssue | undefined
@@ -1406,6 +1412,11 @@ if (!gotLock) {
       }
     }
     if (db) {
+      nativeHistory = new NwtHistory(db, 'native')
+      legacyHistory = new NwtHistory(db, 'ipmsg')
+      nativeNwt.restoreGroupContacts()
+      nativeHistory.recoverInterrupted()
+      legacyHistory.recoverInterrupted()
       peersRepo = new PeersRepo(db)
       groupRepo = new GroupRepo(db)
       registry.seed(peersRepo.loadAll()) // 历史联系人以离线态回灌（F-DISC-7）
@@ -2033,8 +2044,35 @@ if (!gotLock) {
   })
   ipcMain.handle(IpcChannels.nwtView, () => ({
     ...nwt.snapshot(), mode: currentNwtMode(), nativeAvailable,
+    history: currentNwtHistory()?.list(), historyRevision: currentNwtHistory()?.revision,
+    historyStorageError: databaseMode !== 'file' || currentNwtHistory()?.failed,
     ...(nwtStartupIssue ? { startupIssue: nwtStartupIssue } : {})
   }))
+  ipcMain.handle(IpcChannels.nwtHistory, (event, mode: unknown, key: unknown, before: unknown) => {
+    if (trustedMainNwtSender(event.sender) && mode === currentNwtMode() && typeof key === 'string' && key.length <= 64 &&
+      (before === null || (typeof before === 'number' && Number.isSafeInteger(before) && before > 0))) {
+      return currentNwtHistory()?.page(key, before)
+    }
+  })
+  ipcMain.handle(IpcChannels.nwtOpenChat, (event, mode: unknown, key: unknown, fromGroup: unknown, messageId: unknown) => {
+    const history = currentNwtHistory()
+    if (!history || !trustedMainNwtSender(event.sender) || mode !== currentNwtMode() || typeof key !== 'string') return
+    const view = nwt.snapshot()
+    const known = history.findContact(key)
+    let contact = [...view.peers, ...(view.groups ?? [])].find(p => nwtKey(p) === key)
+    if (!contact || (!isNwtGroup(contact) && contact.profilePending)) contact = known ?? contact
+    if (!contact && key.startsWith('nwt:') && typeof fromGroup === 'string') {
+      const uid = key.slice(4)
+      const group = view.groups?.find(g => nwtKey(g) === fromGroup) ?? history.findContact(fromGroup)
+      const name = group && isNwtGroup(group) && group.members.find(m => m.id === uid)?.name
+      const archived = typeof messageId === 'string' ? history.get(messageId) : undefined
+      const sender = archived?.conversation === fromGroup && archived.senderUid === uid ? archived.sender :
+        view.messages.find(m => m.conversation === fromGroup && m.senderUid === uid)?.sender
+      if (name || sender) contact = { uid, ip: '', client: 'nwt', name: name || sender!, group: '', online: false, seen: 0 }
+    }
+    if (!contact && view.targets.includes(key)) contact = { ip: key, name: key, client: mode === 'native' ? 'unknown' : 'ipmsg', group: '', online: false, seen: 0 }
+    if (contact) { history.contact(contact, true); nwtChanged() }
+  })
   ipcMain.handle(IpcChannels.nwtControl, event => trustedNwtControlSender(event.sender) ? nwtControlState() : { running: false, mode: currentNwtMode(), issue: 'check-unavailable' as const })
   ipcMain.handle(IpcChannels.nwtAvailability, event => changeNwt(async (): Promise<NwtResult> => {
     if (!appState || isQuitting || !trustedNwtControlSender(event.sender)) return 'disabled'
@@ -2109,8 +2147,10 @@ if (!gotLock) {
     mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt
       ? nativeNwt.createGroup(name, invitees, groupId) : 'disabled')
   ipcMain.handle(IpcChannels.nwtRead, (event, target: unknown, lastId: unknown) => {
-    if (mainWindow?.isFocused() && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt)
-      nativeNwt.markRead(target, lastId)
+    if (!mainWindow?.isFocused() || event.sender !== mainWindow.webContents || isQuitting || typeof target !== 'string' || typeof lastId !== 'string') return
+    currentNwtHistory()?.markRead(target, lastId)
+    if (nwt === nativeNwt) nativeNwt.markRead(target, lastId)
+    nwtChanged()
   })
   ipcMain.handle(IpcChannels.nwtRetryImage, (event, key: unknown) =>
     mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt ? nativeNwt.retryImage(key) : 'disabled')
@@ -2911,6 +2951,9 @@ if (!gotLock) {
     if (result.canceled || result.filePaths.length === 0) return null
     try {
       const imported = porter.importBackup(result.filePaths[0])
+      nativeHistory?.invalidate()
+      legacyHistory?.invalidate()
+      nwtChanged()
       if (appState && imported.profileAvatarHash) {
         saveProfile(appState, {
           nick: appState.config.nick,
@@ -3654,7 +3697,6 @@ if (!gotLock) {
     ], app.getPreferredSystemLanguages()[0] || app.getLocale())
     nwt = nativeAvailable && appState.config.nwtMode !== 'ipmsg' ? nativeNwt : legacyNwt
     nwt.replaceTargets(Array.isArray(appState.config.nwtTargets) ? appState.config.nwtTargets : [])
-    if (!process.env.PANTRY_SMOKE && appState.config.setupDone && appState.config.nwtEnabled === true) void changeNwt(() => applyNwtEnabled(true, true))
     diagnostics.checkpoint('profile', 'ready')
     beginStage('language')
     await setLanguage(appState.config.language)
@@ -3778,6 +3820,8 @@ if (!gotLock) {
     diagnostics.checkpoint('network', 'starting')
     void startNet().then(() => diagnostics.checkpoint('network', netState.ok ? 'ready' : 'failed'),
       error => diagnostics.checkpoint('network', 'failed', undefined, error))
+
+    if (!process.env.PANTRY_SMOKE && appState.config.setupDone && appState.config.nwtEnabled === true) void changeNwt(() => applyNwtEnabled(true, true))
 
     // 成品与开发环境走同一启动检查。窗口只创建但未挂载、SQLite 加载失败都应使 CI 失败。
     if (process.env['PANTRY_SMOKE']) {
