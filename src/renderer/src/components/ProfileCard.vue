@@ -197,20 +197,26 @@ function lastSeenLabel(peer: PeerView): string {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--bg-window);
+  background: var(--bg-chat);
   display: flex;
   justify-content: center;
 }
 .profile-sheet {
-  width: min(560px, calc(100% - 72px));
-  padding: 56px 0 44px;
+  width: min(600px, calc(100% - 48px));
+  margin: 50px auto 24px;
+  align-self: flex-start;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--bg-window);
 }
 .profile-hero {
   display: flex;
   align-items: center;
   gap: 18px;
-  padding-bottom: 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 22px 24px;
+  border-bottom: 1px solid var(--primary-border);
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  background: var(--primary-weak);
 }
 .avatar {
   width: 68px;
@@ -276,7 +282,8 @@ h2 {
   white-space: nowrap;
 }
 .profile-section {
-  padding: 22px 0;
+  margin: 0 24px;
+  padding: 18px 0;
   border-bottom: 1px solid var(--line);
 }
 .section-head {
@@ -339,7 +346,7 @@ h2 {
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  padding-top: 18px;
+  padding: 12px 24px;
 }
 .save-state {
   flex: 1;
@@ -352,10 +359,11 @@ h2 {
 }
 @container (max-width: 480px) {
   .profile-sheet {
-    width: calc(100% - 32px);
-    padding: 32px 0;
+    width: calc(100% - 24px);
+    margin-top: 40px;
   }
   .profile-hero {
+    padding: 16px;
     align-items: flex-start;
   }
   .identity-row h2 { max-width: 100%; }

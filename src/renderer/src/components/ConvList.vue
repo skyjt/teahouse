@@ -227,7 +227,7 @@ function confirmRemove(): void {
   overflow-y: auto;
   overscroll-behavior: contain;
   flex: 1;
-  padding: 4px 6px 10px;
+  padding: 0 8px 10px;
 }
 .conv {
   width: 100%;
@@ -238,9 +238,9 @@ function confirmRemove(): void {
   text-align: left;
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 58px;
-  padding: 8px 9px;
+  gap: 11px;
+  min-height: 62px;
+  padding: 8px 11px;
   border-radius: var(--radius-control);
   cursor: pointer;
   transition: background-color var(--motion-feedback) ease;
@@ -252,11 +252,11 @@ function confirmRemove(): void {
 .conv:hover {
   background: var(--surface-hover);
 }
-/* 浅蓝整行选中，依靠底色与字重区分当前会话。 */
+/* 短边实线让低对比显示器也能辨认当前行。 */
 .conv.active,
 .conv.active:hover {
   background: var(--surface-selected);
-  box-shadow: inset 0 0 0 1px var(--primary-border);
+  box-shadow: inset 3px 0 var(--primary);
 }
 .conv.active .conv-name {
   font-weight: 650;
@@ -306,7 +306,7 @@ function confirmRemove(): void {
   gap: 8px;
 }
 .conv-name {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;

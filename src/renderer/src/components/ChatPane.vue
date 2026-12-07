@@ -2,7 +2,7 @@
 import PresenceDot from './PresenceDot.vue'
 import { tr } from '../utils/i18n'
 import type { ScreenState, ScreenAvailability } from '../../../shared/remote-view'
-import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { usePeersStore } from '../stores/peers'
 import { useChatStore } from '../stores/chat'
 import { useGroupsStore } from '../stores/groups'
@@ -43,7 +43,6 @@ import GroupPanel from './GroupPanel.vue'
 import FileCabinetPanel from './FileCabinetPanel.vue'
 import GroupAvatar from './GroupAvatar.vue'
 import ForwardDialog from './ForwardDialog.vue'
-import ScreenRequestDialog from './ScreenRequestDialog.vue'
 import PantryIcon from './PantryIcon.vue'
 import PendingAttachments from './PendingAttachments.vue'
 import { usePendingAttachments, type PendingAttachment } from '../utils/pending-attachments'
@@ -65,6 +64,8 @@ import {
   TEXT_TCP_LIMIT,
   TEXT_UDP_LIMIT
 } from '../../../shared/protocol'
+
+const ScreenRequestDialog = defineAsyncComponent(() => import('./ScreenRequestDialog.vue'))
 
 const props = withDefaults(defineProps<{ win7ImeCompat?: boolean; historyOpen?: boolean }>(), {
   win7ImeCompat: false
@@ -1572,9 +1573,9 @@ async function onDrop(event: DragEvent): Promise<void> {
         />
         <span class="title-block">
           <span class="title">{{ peerName }}</span>
+          <span v-if="isGroup" class="subtitle">{{ tr('{0} 位成员', { 0: group?.members.length ?? 0 }) }}</span>
         </span>
       </template>
-      <span v-if="isGroup" class="state">{{ tr('{0} 人', { 0: group?.members.length ?? 0 }) }}</span>
       <span class="head-spacer"></span>
       <div class="head-actions">
         <button ref="findButton" type="button" class="icon-control head-btn find-button"
@@ -2516,13 +2517,6 @@ async function onDrop(event: DragEvent): Promise<void> {
   opacity: 0.55;
   cursor: default;
 }
-.state {
-  font-size: 12px;
-  color: var(--text-3);
-}
-.state.on {
-  color: var(--online);
-}
 .body-wrap {
   display: flex;
   flex: 1 1 auto;
@@ -2538,7 +2532,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 .head-spacer {
   flex: 1;
 }
-.head-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.head-actions { display: flex; align-items: center; gap: 4px; flex: none; border-left: 1px solid var(--line); padding-left: 8px; }
 .sep {
   text-align: center;
   font-size: 11px;

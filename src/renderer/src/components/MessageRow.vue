@@ -285,9 +285,9 @@ const replyMeta = computed((): ReplyMeta => {
   text-align: start;
   max-width: 100%;
   padding: 5px 9px;
-  border-radius: 8px;
+  border-radius: 3px 6px 6px 3px;
   border-left: 2px solid var(--primary);
-  background: rgb(0 0 0 / 6%);
+  background: var(--surface-hover);
   font-size: 12px;
   line-height: 1.4;
   color: var(--text-2);

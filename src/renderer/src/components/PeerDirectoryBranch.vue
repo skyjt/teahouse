@@ -101,7 +101,7 @@ function displayName(peer: PeerView): string {
 }
 .tree-row:hover { background: var(--surface-hover); }
 .tree-row.peer { min-height: 52px; gap: 10px; }
-.tree-row.peer[aria-current='true'] { background: var(--surface-selected); box-shadow: inset 0 0 0 1px var(--primary-border); }
+.tree-row.peer[aria-current='true'] { background: var(--surface-selected); box-shadow: inset 3px 0 var(--primary); }
 .tree-row:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .tree-row:active { background: var(--surface-pressed); }
 .arrow { flex: none; color: var(--text-3); transition: transform var(--motion-feedback) var(--ease-out); }

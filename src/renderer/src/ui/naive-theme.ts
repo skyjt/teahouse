@@ -94,7 +94,7 @@ export const teahouseDarkThemeOverrides: GlobalThemeOverrides = {
     textColor1: '#e6edf6',
     textColor2: '#b2bfd0',
     textColor3: '#9ba9bc',
-    placeholderColor: '#8290a3',
+    placeholderColor: '#91a0b5',
     borderColor: '#465a72',
     dividerColor: '#334154',
     bodyColor: '#171e29',
