@@ -70,7 +70,7 @@ export class NativeSession {
       const online = this.running && (g.state === 'joined' ? offlineMembers < others.length : !!this.peers.get(g.owner)?.online)
       return { ...g, online, offlineMembers }
     })
-    return { mode: 'native', groupStorageError: this.groupStorageError, running: this.running, error: this.error, targets: [...this.targets],
+    return { mode: 'native', selfUid: own, groupStorageError: this.groupStorageError, running: this.running, error: this.error, targets: [...this.targets],
       peers: [...this.peers.values()], groups, messages: this.messages }
   }
 
@@ -125,6 +125,7 @@ export class NativeSession {
         clearInterval(this.refreshTimer)
         for (const [uid, peer] of this.peers) {
           peer.online = false
+          peer.profilePending = false
           this.avatars.offline(uid)
         }
         for (const m of this.messages) {
@@ -320,14 +321,18 @@ export class NativeSession {
       if (e.event === 'peer' && typeof e.name === 'string') {
         const avatarDigest = id(e.avatar) ? e.avatar : undefined
         if (p.avatarDigest !== avatarDigest) this.avatars.forget(uid)
-        Object.assign(p, { ip: e.ip, name: e.name, avatarDigest, online: true, supportsFile: e.file === true,
+        Object.assign(p, { ip: e.ip, name: e.name, avatarDigest, online: true, profilePending: false, supportsFile: e.file === true,
           supportsNudge: e.nudge === true, supportsGroup: e.groupChat === true })
+      } else if (e.event === 'discovered' && !p.online) {
+        if (p.name === p.ip) p.name = e.ip
+        p.ip = e.ip
+        p.profilePending = true
       }
       p.seen = at
       return
     }
     if (!p) return
-    if (e.event === 'offline') { p.online = false; this.avatars.offline(uid); return }
+    if (e.event === 'offline') { p.online = false; p.profilePending = false; this.avatars.offline(uid); return }
     if (e.event === 'image' && id(e.key)) { this.imageResult(uid, e.key, e); return }
     if (e.event === 'ack' && typeof e.num === 'string') {
       const key = conversation + '/' + e.num, m = this.messages.find(x => x.id === key)
@@ -432,13 +437,13 @@ export class NativeSession {
   declineFile(key: unknown): Promise<NwtResult> { return this.request('decline', { key }) }
   cancelFile(key: unknown): Promise<NwtResult> { return this.request('cancel', { key }) }
   answer(gid: unknown, accept: boolean): Promise<NwtResult> { return this.request('groupAnswer', { gid, accept }) }
-  createGroup(name: unknown, invitees: unknown): Promise<NwtResult> {
+  createGroup(name: unknown, invitees: unknown, groupId?: unknown): Promise<NwtResult> {
     if (typeof name !== 'string' || !name.trim() || [...name].length > 64 ||
-        !Array.isArray(invitees) || !invitees.length || invitees.length > 32 ||
+        (groupId !== undefined && !id(groupId)) || !Array.isArray(invitees) || !invitees.length || invitees.length > 32 ||
         !invitees.every(uid => id(uid) && this.peers.get(uid)?.supportsGroup && this.peers.get(uid)?.online)) {
       return Promise.resolve('group-unavailable')
     }
-    return this.request('groupCreate', { name: name.trim(), invitees })
+    return this.request('groupCreate', { name: name.trim(), invitees, gid: groupId })
   }
   async nudge(target: unknown): Promise<NwtResult> {
     const p = this.contact(target)

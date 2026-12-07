@@ -9,13 +9,14 @@ export const useNwtStore = defineStore('nwt', () => {
   const directoryExpanded = ref(false)
   const opened = ref<Record<string, number>>({})
   const lastRead = ref<Record<string, string>>({})
+  const nameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
   const contacts = computed(() => {
     const contacts: NwtContact[] = [...view.value.peers, ...(view.value.groups ?? []).filter(g => g.state !== 'left')]
     const known = new Set(view.value.peers.map(p => p.ip))
     for (const ip of view.value.targets) {
       if (!known.has(ip)) contacts.push({ ip, name: ip, client: view.value.mode === 'native' ? 'unknown' : 'ipmsg', group: '', online: false, seen: 0 })
     }
-    return contacts.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name))
+    return contacts.sort((a, b) => Number(b.online) - Number(a.online) || nameOrder.compare(a.name, b.name))
   })
   const byKey = computed(() => new Map(contacts.value.map(p => [nwtKey(p), p])))
   const directoryPeers = computed(() => contacts.value.filter((p): p is NwtPeer => !isNwtGroup(p)))
@@ -45,6 +46,13 @@ export const useNwtStore = defineStore('nwt', () => {
     if (run !== generation) return
     view.value = next
     if (activeKey.value && !byKey.value.has(activeKey.value)) activeKey.value = ''
+  }
+  function openCreatedGroup(id: string): void {
+    const key = 'group:' + id
+    opened.value[key] = Date.now()
+    activeKey.value = key
+    // The native create reply follows the group event. Supersede any pre-invite snapshot.
+    void reload()
   }
   function start(): void {
     if (unsubscribe) return
@@ -77,5 +85,5 @@ export const useNwtStore = defineStore('nwt', () => {
     })
   }
   return { view, activeKey, contacts, byKey, directoryExpanded, directoryPeers, directoryGroups, onlinePeers,
-    recent, totalUnread, markRead, match, start, stop, open, reload }
+    recent, totalUnread, markRead, match, start, stop, open, openCreatedGroup, reload }
 })

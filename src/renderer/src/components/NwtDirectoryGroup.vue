@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { nwtKey, type NwtGroup, type NwtMode, type NwtPeer } from '../../../shared/nwt'
-import { defineAsyncComponent } from 'vue'
+import { defineAsyncComponent, ref, watch } from 'vue'
 import { tr } from '../utils/i18n'
 import PantryIcon from './PantryIcon.vue'
 
-defineProps<{ peers: NwtPeer[]; groups: NwtGroup[]; online: number; mode?: NwtMode; expanded: boolean; managing: boolean }>()
-const emit = defineEmits<{ open: [key: string]; manage: []; toggle: [] }>()
+const props = defineProps<{ canCreate: boolean; peers: NwtPeer[]; groups: NwtGroup[]; online: number; mode?: NwtMode; expanded: boolean; managing: boolean }>()
+const emit = defineEmits<{ open: [key: string]; manage: []; toggle: []; create: [] }>()
+const visiblePeers = ref(40)
+watch(() => props.expanded, expanded => { if (!expanded) visiblePeers.value = 40 })
 const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
 </script>
 
@@ -22,15 +24,14 @@ const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
     </button>
     <div v-show="expanded" id="compat-directory-members">
       <template v-if="expanded">
-        <button type="button" class="manage" :aria-pressed="managing" @click="emit('manage')">
-          <PantryIcon name="settings" :size="15" />{{ tr('发现与管理联系人') }}
-        </button>
-        <ul v-if="peers.length" class="members">
-          <li v-for="peer in peers" :key="nwtKey(peer)">
-            <NwtPeerRow :peer="peer" @open="key => emit('open', key)" />
-          </li>
-        </ul>
-        <p v-else-if="!groups.length" class="empty">{{ tr('暂未发现兼容联系人') }}</p>
+        <div class="directory-actions">
+          <button type="button" class="manage" :aria-pressed="managing" @click="emit('manage')">
+            <PantryIcon name="settings" :size="15" />{{ tr('发现与管理联系人') }}
+          </button>
+          <button v-if="canCreate" type="button" class="manage create" @click="emit('create')">
+            <PantryIcon name="users" :size="15" />{{ tr('建群') }}
+          </button>
+        </div>
         <template v-if="groups.length">
           <h3>{{ tr('群聊（{0}）', { 0: groups.length }) }}</h3>
           <ul class="members">
@@ -39,6 +40,16 @@ const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
             </li>
           </ul>
         </template>
+        <h3 v-if="groups.length && peers.length">{{ tr('联系人') }}</h3>
+        <ul v-if="peers.length" class="members">
+          <li v-for="peer in peers.slice(0, visiblePeers)" :key="nwtKey(peer)">
+            <NwtPeerRow :peer="peer" @open="key => emit('open', key)" />
+          </li>
+        </ul>
+        <p v-else-if="!groups.length" class="empty">{{ tr('暂未发现兼容联系人') }}</p>
+        <button v-if="peers.length > visiblePeers" class="manage more" type="button" @click="visiblePeers += 40">
+          {{ tr('显示更多联系人（还有 {0} 人）', { 0: peers.length - visiblePeers }) }}
+        </button>
       </template>
     </div>
   </li>
@@ -92,8 +103,10 @@ const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
   gap: 7px;
   padding: 8px 12px;
   min-height: 34px;
-  border-bottom: 1px solid var(--line);
   background: transparent;
 }
+.directory-actions { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.directory-actions .create { flex: none; width: auto; white-space: nowrap; color: var(--primary-hover); }
+.more { justify-content: center; color: var(--primary-hover); }
 .manage[aria-pressed="true"] { color: var(--primary-hover); }
 </style>

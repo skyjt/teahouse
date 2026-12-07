@@ -25,6 +25,7 @@ from xml.etree import ElementTree
 RUNTIME = Path(os.environ.get("NWT_TEST_RUNTIME", Path(__file__).resolve().parents[1] / "build/nwt-runtime"))
 sys.path.insert(0, str(RUNTIME))
 from endpoint import Endpoint
+from native_transport import Transport
 from groups import Groups
 from images import MAX_IMAGE, ConnectFailure, ImageFailure, Images, download
 from files import Files, packet, frame, serve_stream
@@ -131,6 +132,54 @@ class Client:
 
 
 class NativeTest(unittest.TestCase):
+    def test_320_simultaneous_native_sessions_exchange_data_in_both_directions(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reserve:
+            reserve.bind(("127.0.0.1", 0))
+            port = reserve.getsockname()[1]
+        receiver = Transport("127.0.0.1", port)
+        self.addCleanup(receiver.close)
+        sender = Transport("127.0.0.1", 0)
+        self.addCleanup(sender.close)
+        slots = {sender.connect("127.0.0.1", port) for _ in range(320)}
+        self.assertNotIn(-1, slots)
+        self.assertEqual(len(slots), 320)
+        echoed = set()
+        deadline = time.monotonic() + 20
+        while echoed != slots and time.monotonic() < deadline:
+            for kind, slot, _, _, data in sender.events():
+                if kind == 1:
+                    self.assertTrue(sender.send(slot, struct.pack("!I", slot)))
+                elif kind == 3:
+                    self.assertEqual(data, struct.pack("!I", slot))
+                    echoed.add(slot)
+            for kind, slot, _, _, data in receiver.events():
+                if kind == 3:
+                    self.assertTrue(receiver.send(slot, data))
+            time.sleep(0.002)
+        self.assertEqual(len(echoed), 320)
+
+    def test_single_discovery_reply_retries_without_starving_new_contacts(self):
+        ep = Endpoint.__new__(Endpoint)
+        ep.slots, ep.pending_dials, ep.by_uid, ep.retry_at = {}, {}, {}, {}
+        ep.announced = {str(i): (str(i), 10, 9012) for i in range(40)}
+        ep.allowed = lambda ip: ip != "39"
+        ep.net = Mock()
+        ep.net.connect.return_value = -1
+        for now in (10, 10.25, 10.5):
+            ep.dial_contacts(now)
+        self.assertEqual([c.args[0] for c in ep.net.connect.call_args_list], [str(i) for i in range(39)])
+        ep.announced["new"] = ("new", 13, 9012)
+        ep.net.connect.reset_mock()
+        ep.dial_contacts(13)
+        ep.dial_contacts(13.25)
+        ep.dial_contacts(13.5)
+        called = [c.args[0] for c in ep.net.connect.call_args_list]
+        self.assertIn("new", called)
+        self.assertIn("0", called)
+        ep.net.connect.reset_mock()
+        ep.dial_contacts(700)
+        ep.net.connect.assert_not_called()
+
     def test_routed_probes_use_the_configured_networks_and_manual_addresses(self):
         endpoint = Endpoint.__new__(Endpoint)
         endpoint.temporary_ranges, endpoint.scan_ranges = OrderedDict(), set()
@@ -187,8 +236,11 @@ class NativeTest(unittest.TestCase):
             self.addCleanup(b.close)
             self.assertTrue(a.take("peer", uid=b.uid)["file"])
             self.assertTrue(b.take("peer", uid=a.uid)["file"])
-            self.assertEqual(a.request("groupCreate", name="中英 <&> Group", invitees=[b.uid]), "ok")
+            gid = uuid.uuid4().hex
+            self.assertEqual(a.request("groupCreate", name="中英 <&> Group", invitees=[b.uid], gid=gid), "ok")
+            self.assertEqual(a.request("groupCreate", name="重复", invitees=[b.uid], gid=gid), "group-unavailable")
             incoming = b.take("group", state="invited", name="中英 <&> Group")
+            self.assertEqual(incoming["id"], gid)
             gid = incoming["id"]
             self.assertEqual(b.request("groupAnswer", gid=gid, accept=True), "ok")
             self.assertEqual(len(b.take("group", id=gid, state="joined")["members"]), 2)
@@ -440,6 +492,7 @@ class NativeTest(unittest.TestCase):
         uid, ip = "a" * 32, "127.0.0.2"
         contact = {"uid": uid, "ip": ip, "name": "Contact"}
         endpoint.slots = {0: contact}
+        endpoint.by_uid = {uid: 0}
         endpoint.register, endpoint.images, endpoint.allowed = Mock(), Mock(), Mock(return_value=True)
         digest = "54f752a8d4ac69dcd2cefff1b3117c44"
         face = '<USER_FACE id="1694">' + digest + '</USER_FACE>'

@@ -164,6 +164,23 @@ try {
   await evaluate(`document.querySelector('.directory-toggle').click()`)
   await until(() => evaluate(`[...document.querySelectorAll('#compat-directory-members .nwt-row')].some(b => b.innerText.includes('Clipboard QA'))`),
     'Opening the compatible section did not reveal the peer')
+  await evaluate("document.querySelector('.compat-directory .create').click()")
+  await until(() => evaluate("document.querySelector('.nwt-create')?.open && document.activeElement.id === 'nwt-create-name'"),
+    'The native group picker did not open with the group name focused')
+  await evaluate(`(() => {
+    const search = document.querySelector('#nwt-member-search')
+    search.value = 'Clipboard QA'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await until(() => evaluate("document.querySelectorAll('.nwt-create .choice').length === 1"), 'The native group picker did not find the named peer')
+  await evaluate("document.querySelector('.nwt-create .choice input').click()")
+  await until(() => evaluate("document.querySelector('.nwt-create .chips button')?.textContent.includes('Clipboard QA')"),
+    'The selected contact is missing from the invitation list')
+  assert.equal(await evaluate("document.querySelector('.nwt-create button[type=submit]').disabled"), true)
+  await evaluate("document.querySelector('.nwt-create .chips button').click()")
+  await until(() => evaluate("!document.querySelector('.nwt-create .choice input').checked"), 'Removing an invitee did not clear its checkbox')
+  await evaluate("document.querySelector('.nwt-create header button').click()")
+  await until(() => evaluate("!document.querySelector('.nwt-create')"), 'Closing the group picker did not restore the directory')
   await evaluate("document.querySelector('.compat-directory .manage').click()")
   await until(() => evaluate("!!document.querySelector('.nwt-pane .settings-link')"), 'Contact discovery actions did not open')
   await evaluate(`[...document.querySelectorAll('#compat-directory-members .nwt-row')].find(b => b.innerText.includes('Clipboard QA')).click()`)

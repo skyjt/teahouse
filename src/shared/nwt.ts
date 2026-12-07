@@ -10,6 +10,7 @@ export interface NwtPeer {
   seen: number
   /** Native discovery is fresh but the IP Messenger chat channel has not answered. */
   nativeOnly?: true
+  profilePending?: boolean
   uid?: string
   /** MD5 advertised by Classic for this peer's custom photo. */
   avatarDigest?: string
@@ -116,6 +117,7 @@ export type NwtEnableIssue = 'client-running' | 'udp-9011-busy' | 'udp-9012-busy
 export interface NwtControlState { running: boolean; mode: NwtMode; issue: NwtEnableIssue | null; nativeAvailable?: boolean }
 
 export interface NwtView {
+  selfUid?: string
   mode?: NwtMode
   nativeAvailable?: boolean
   groups?: NwtGroup[]

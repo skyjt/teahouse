@@ -45,10 +45,19 @@ import {
   teahouseLightThemeOverrides
 } from './ui/naive-theme'
 
+const NwtGroupMenu = defineAsyncComponent(() => import('./components/NwtGroupMenu.vue'))
+const NwtGroupCreator = defineAsyncComponent(() => import('./components/NwtGroupCreator.vue'))
 const NwtCompatPanel = defineAsyncComponent(() => import('./components/NwtCompatPanel.vue'))
 const NwtChatPane = defineAsyncComponent(() => import('./components/NwtChatPane.vue'))
 const nwt = useNwtStore()
 const nwtSelected = ref(false)
+const showNwtCreator = ref(false)
+const nativeGroupsEnabled = computed(() => nwt.view.running && nwt.view.mode === 'native')
+function openCreatedNwtGroup(id: string): void {
+  showNwtCreator.value = false
+  nwt.openCreatedGroup(id)
+  openNwtChat('group:' + id)
+}
 const ContactDiscovery = defineAsyncComponent(() => import('./components/ContactDiscovery.vue'))
 
 type Tab = 'chat' | 'contacts' | 'cabinet'
@@ -760,7 +769,8 @@ onUnmounted(() => {
       <div v-show="!history" class="list-home">
       <header v-if="tab !== 'cabinet'" class="list-heading">
         <h2>{{ tab === 'chat' ? tr('最近会话') : tr('通讯录') }}</h2>
-        <NButton v-if="!nwtChat"
+        <NwtGroupMenu v-if="nativeGroupsEnabled" @native="showGroupCreator = true" @compat="showNwtCreator = true" />
+        <NButton v-else-if="!nwtChat"
           class="new-group"
           size="small"
           :title="tr('发起讨论组')"
@@ -797,6 +807,8 @@ onUnmounted(() => {
         @click="findEverywhere">
         <PantryIcon name="search" :size="16" /><span>{{ tr('在全部聊天中查找') }}</span><PantryIcon name="chevron-right" :size="14" />
       </button>
+      <NwtGroupCreator v-if="showNwtCreator && nativeGroupsEnabled" :peers="nwt.directoryPeers"
+        @created="openCreatedNwtGroup" @close="showNwtCreator = false" />
       <GroupCreator v-if="showGroupCreator" @created="showChat" @close="showGroupCreator = false" />
       <!-- <MassSender v-if="showMassSender" @close="showMassSender = false" /> 群发已停用（决议 #62） -->
       <SearchPanel
@@ -809,7 +821,7 @@ onUnmounted(() => {
       <CabinetList v-else-if="tab === 'cabinet'" />
       <ConvList v-else-if="tab === 'chat'" @compat="openNwtChat" @native="nwt.activeKey = ''" />
       <PeerList v-else ref="contactsList" :selected-id="selectedPeerId" :show-compat="Boolean(nwt.view.running || nwtSelected || nwt.contacts.length)"
-        :managing-compat="showNwt" @manage-compat="nwtSelected = true; selectedPeerId = null"
+        :managing-compat="showNwt" @create-compat="showNwtCreator = true" @manage-compat="nwtSelected = true; selectedPeerId = null"
         @compat="openNwtChat" @select="onSelectPeer" @chat="chatWith" />
       </div>
     </aside>
@@ -817,7 +829,7 @@ onUnmounted(() => {
     <main class="content">
       <CabinetPane v-if="tab === 'cabinet'" @chat="chatWith" />
       <NwtChatPane v-else-if="nwtChat" :key="nwtKey(nwtChat)" :peer="nwtChat" :view="nwt.view" @read="nwt.markRead" :send-key="settings?.sendKey" />
-      <NwtCompatPanel v-else-if="showNwt" :view="nwt.view" @changed="nwt.reload" @refresh-ranges="askRefreshAllUsers()" />
+      <NwtCompatPanel v-else-if="showNwt" :view="nwt.view" @create="showNwtCreator = true" @changed="nwt.reload" @refresh-ranges="askRefreshAllUsers()" />
       <ContactDiscovery v-else-if="showContactDiscovery" :local-ip="info?.localIp" />
       <ProfileCard
         v-else-if="tab === 'contacts' && selectedPeer"

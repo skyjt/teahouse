@@ -2096,9 +2096,9 @@ if (!gotLock) {
   ipcMain.handle(IpcChannels.nwtGroupAnswer, (event, gid: unknown, accept: unknown) =>
     mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt && typeof gid === 'string' && typeof accept === 'boolean'
       ? nativeNwt.answer(gid, accept) : 'disabled')
-  ipcMain.handle(IpcChannels.nwtGroupCreate, (event, name: unknown, invitees: unknown) =>
+  ipcMain.handle(IpcChannels.nwtGroupCreate, (event, name: unknown, invitees: unknown, groupId?: unknown) =>
     mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt
-      ? nativeNwt.createGroup(name, invitees) : 'disabled')
+      ? nativeNwt.createGroup(name, invitees, groupId) : 'disabled')
   ipcMain.handle(IpcChannels.nwtRead, (event, target: unknown, lastId: unknown) => {
     if (mainWindow?.isFocused() && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt)
       nativeNwt.markRead(target, lastId)
