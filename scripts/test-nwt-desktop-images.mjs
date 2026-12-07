@@ -142,8 +142,12 @@ try {
     const images = received.flatMap(m => m.parts.filter(p => p.kind === 'image'))
     if (!images.some(p => p.state === 'ready') || !images.some(p => p.state === 'failed' && ['refused', 'connect', 'unreachable', 'timeout'].includes(p.reason))) return false
     const row = [...document.querySelectorAll('button.nwt-row')].find(b => b.innerText.includes('Clipboard QA'))
-    if (row) row.click()
-    return Boolean(row)
+    const badge = row?.querySelector('.badge')
+    if (!row?.querySelector('.conv-time')?.textContent || !badge ||
+        badge.parentElement !== row.querySelector('.sub').parentElement ||
+        badge.getAttribute('aria-label') !== badge.textContent.trim() + ' 条未读消息') return false
+    row.click()
+    return true
   })()`), 'The chat did not distinguish the first image from the refused transfer')
   await until(() => evaluate(`(() => {
     const origin = document.querySelector('.nwt-chat .head .source')
@@ -244,6 +248,25 @@ try {
   assert.deepEqual(sentFiles.map(m=>m.file.name), names)
   assert.deepEqual(await evaluate(cards), [])
   for (const [i,name] of names.entries()) assert.deepEqual(await readFile(join(profile, 'received-'+name)), contents[i])
+  await evaluate(`(() => {
+    const input = document.querySelector('.nwt-chat textarea.input')
+    input.value = '明天再聊 See you tomorrow'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  const disconnected = once(peer, 'exit')
+  await writeFile(join(profile, 'disconnect-peer'), '')
+  assert.deepEqual(await disconnected, [0, null])
+  peer = undefined
+  const offlineEditor = `(() => {
+    const input = document.querySelector('.nwt-chat textarea.input')
+    if (!input?.disabled) return null
+    return { draft: input.value, reason: document.getElementById(input.getAttribute('aria-describedby'))?.textContent }
+  })()`
+  await until(async () => (await evaluate(offlineEditor))?.reason === '对方离线，上线后才能发送消息。', 'A disconnected contact must explain why the editor is disabled')
+  await evaluate("window.pantry.saveAppSettings({language:'en'})")
+  await until(async () => (await evaluate(offlineEditor))?.reason === 'This contact is offline. You can send messages when they come online.', 'The offline explanation must follow the display language')
+  assert.equal((await evaluate(offlineEditor)).draft, '明天再聊 See you tomorrow')
+  console.log('Graceful peer disconnection preserved the draft and exposed the offline reason in Chinese and English.')
   console.log('Copied two local files, checked the pending list, removed and canceled attachments, then verified both delivered files by content.')
   console.log('Packaged desktop displayed the Windows clipboard sample and a PNG larger than 8 MiB over the reverse connection after clicking Retry with the direct port still closed.')
   console.log('Packaged desktop kept a pasted PNG as a confirmed draft, canceled it, and sent exactly one inline image after explicit confirmation.')

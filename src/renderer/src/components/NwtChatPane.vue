@@ -84,6 +84,13 @@ const bubbles = computed(() => messages.value.flatMap<DisplayBubble>(m => {
 }))
 const available = computed(() => props.view.running && props.peer.online && !direct.value?.nativeOnly &&
   (!group.value || group.value.state === 'joined' && !waitingForMember.value))
+const composerStatus = computed(() => {
+  if (!props.view.running) return tr(props.view.startupIssue
+    ? nwtErrors[props.view.startupIssue] : '内网通兼容未运行，请在「设置 → 网络」中查看。')
+  if (!props.peer.online) return tr(group.value
+    ? '其他群成员均离线，有人上线后即可发送。' : '对方离线，上线后才能发送消息。')
+  return group.value?.offlineMembers ? tr('部分群成员离线') : ''
+})
 const fileCap = computed(() => !!direct.value && (props.view.mode !== 'native' || direct.value.supportsFile === true))
 const imageCap = computed(() => fileCap.value || (props.view.mode === 'native' && !!group.value))
 const clipboardImageCap = computed(() => props.view.mode === 'native' && imageCap.value)
@@ -448,17 +455,17 @@ function onKey(event: KeyboardEvent): void {
         <div v-if="fileCap || nudgeCap || view.mode === 'native'" class="toolbar" role="toolbar" :aria-label="tr('兼容会话')">
           <button v-if="view.mode === 'native' && (group || direct?.uid)" class="icon-control tool" type="button" :aria-label="tr('内网通表情')" :title="tr('内网通表情')" :aria-expanded="showFaces" :disabled="!available" @click="showFaces = !showFaces">
             <PantryIcon name="smile" size="action" /></button>
-          <button v-if="nudgeCap" class="icon-control tool" type="button" :aria-label="tr('发送窗口震动')" :title="tr('发送窗口震动')" :disabled="!available"
-            @click="action(() => api.nudgeNwt(key))"><PantryIcon name="nudge" size="action" /></button>
           <button v-if="imageCap" class="icon-control tool" type="button" :aria-label="tr(imageAction)" :title="tr(imageAction)" :disabled="!available"
             @click="action(() => api.offerNwtFile(key, 'image'))"><PantryIcon name="image" size="action" /></button>
           <button v-if="fileCap" class="icon-control tool" type="button" :aria-label="tr('发送文件')" :title="tr('发送文件')" :disabled="!available"
             @click="action(() => api.offerNwtFile(key))"><PantryIcon name="file" size="action" /></button>
+          <button v-if="nudgeCap" class="icon-control tool" type="button" :aria-label="tr('发送窗口震动')" :title="tr('发送窗口震动')" :disabled="!available"
+            @click="action(() => api.nudgeNwt(key))"><PantryIcon name="nudge" size="action" /></button>
         </div>
         <div v-if="showFaces && available" class="face-row" :aria-label="tr('内网通表情')">
           <button v-for="face in faces" :key="face" type="button" :aria-label="face" @click="chooseFace(face)"><CompatEmoji :emoji="face" /></button>
         </div>
-        <p v-if="group?.offlineMembers" class="contextual">{{ tr(group.online ? '部分群成员离线' : '其他群成员均离线') }}</p>
+        <p v-if="composerStatus" id="nwt-composer-status" class="contextual" role="status">{{ composerStatus }}</p>
         <PendingAttachments
           v-if="pendingAttachments.length"
           :items="pendingAttachments"
@@ -475,9 +482,9 @@ function onKey(event: KeyboardEvent): void {
             class="input"
             :disabled="!available"
             :aria-label="tr('输入消息')"
-            :placeholder="tr('输入消息…')"
-            :title="tr(pasteHint)"
-            aria-describedby="nwt-composer-send-hint"
+            :placeholder="available ? tr('输入消息…') : undefined"
+            :title="available ? tr(pasteHint) : undefined"
+            :aria-describedby="available ? 'nwt-composer-send-hint' : 'nwt-composer-status'"
             @keydown="onKey"
             @paste="onPaste"
             @compositionstart="composing = true"

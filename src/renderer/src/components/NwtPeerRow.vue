@@ -2,8 +2,9 @@
 import { isNwtGroup, nwtKey, nwtNoticeText, type NwtNotice, type NwtContact } from '../../../shared/nwt'
 import AvatarMark from './AvatarMark.vue'
 import { tr } from '../utils/i18n'
+import { listTime } from '../utils/time'
 
-defineProps<{ peer: NwtContact; active?: boolean; summary?: string; notice?: NwtNotice; unread?: number }>()
+defineProps<{ peer: NwtContact; active?: boolean; summary?: string; notice?: NwtNotice; unread?: number; lastAt?: number }>()
 defineEmits<{ open: [ip: string] }>()
 </script>
 
@@ -12,10 +13,16 @@ defineEmits<{ open: [ip: string] }>()
     @click="$emit('open', nwtKey(peer))">
     <AvatarMark class="avatar" :name="peer.name" :avatar="-1" :presence="peer.online ? 'online' : 'offline'" />
     <span class="details">
-      <span class="line"><strong>{{ peer.name }}</strong><small class="source">{{ isNwtGroup(peer) ? tr('内网通群') : peer.client === 'nwt' ? tr('内网通') : peer.client === 'unknown' ? tr('手动地址') : 'IP Messenger' }}</small></span>
-      <span class="sub">{{ notice ? tr(nwtNoticeText[notice]) : summary || (isNwtGroup(peer) ? (peer.state === 'invited' ? tr('群邀请') : tr('{0} 位成员', { 0: peer.members.length })) : peer.ip) }}</span>
+      <span class="line">
+        <strong :title="peer.name">{{ peer.name }}</strong>
+        <small class="source">{{ isNwtGroup(peer) ? tr('内网通群') : peer.client === 'nwt' ? tr('内网通') : peer.client === 'unknown' ? tr('手动地址') : 'IP Messenger' }}</small>
+        <span v-if="lastAt" class="conv-time">{{ listTime(lastAt) }}</span>
+      </span>
+      <span class="line">
+        <span class="sub">{{ notice ? tr(nwtNoticeText[notice]) : summary || (isNwtGroup(peer) ? (peer.state === 'invited' ? tr('群邀请') : tr('{0} 位成员', { 0: peer.members.length })) : peer.ip) }}</span>
+        <span v-if="unread" class="badge" role="img" :aria-label="tr('{0} 条未读消息', { 0: unread })">{{ unread > 99 ? '99+' : unread }}</span>
+      </span>
     </span>
-    <small v-if="unread" class="unread" :aria-label="tr('未读')">{{ unread > 99 ? '99+' : unread }}</small>
   </button>
 </template>
 
@@ -46,12 +53,11 @@ defineEmits<{ open: [ip: string] }>()
 .nwt-row:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .avatar { width: var(--avatar-list); height: var(--avatar-list); flex: none; }
 .details { display: grid; gap: 3px; min-width: 0; flex: 1; }
-.line { display: flex; align-items: center; gap: 6px; }
+.line { display: flex; min-width: 0; align-items: center; gap: 6px; }
 strong, .sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 strong { font-size: 15px; font-weight: 600; }
 .source { flex: none; border: 1px solid var(--primary-border); border-radius: 5px; padding: 0 5px; color: var(--primary-hover); white-space: nowrap; font-size: 11px; }
-.sub { color: var(--text-2); font-size: 13px; }
-.unread { border-radius: 12px; padding: 1px 6px; background: var(--badge); color: var(--on-badge); font-variant-numeric: tabular-nums; }
+.sub { flex: 1; color: var(--text-2); font-size: 13px; }
 @media (prefers-reduced-motion: reduce) {
   .nwt-row { transition: none; }
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import PresenceDot from './PresenceDot.vue'
 import { tr } from '../utils/i18n'
+import { captureShortcutHint } from '../utils/shortcut-label'
 import type { ScreenState, ScreenAvailability } from '../../../shared/remote-view'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { usePeersStore } from '../stores/peers'
@@ -154,6 +155,7 @@ const win7EditorEl = ref<InstanceType<typeof Win7ChatEditor> | null>(null)
 const inputComposing = ref(false)
 const emojiScope = ref<HTMLElement | null>(null)
 const pkScope = ref<HTMLElement | null>(null)
+const pkTrigger = ref<HTMLButtonElement | null>(null)
 const peerProfileScope = ref<HTMLElement | null>(null)
 const inputScrollTop = ref(0)
 const msgMenu = ref<{ x: number; y: number; msg: MessageView } | null>(null)
@@ -276,8 +278,16 @@ const canSendMedia = computed(() =>
 const canSendPk = computed(() =>
   isGroup.value ? canSend.value && onlineGroupRecipientCount.value > 0 : peerOnline.value
 )
-const pkDisabledReason = computed(() => tr('PK 只能和在线的人玩'))
-const pkToolTip = computed(() => (canSendPk.value ? 'PK' : pkDisabledReason.value))
+const pkLabel = computed(() => tr('猜拳或掷骰子'))
+const pkDisabledReason = computed(() => {
+  if (!canSend.value) return tr('你已不在该讨论组，无法发言')
+  return tr(isGroup.value ? '有其他群成员在线时才能猜拳或掷骰子' : '对方上线后即可猜拳或掷骰子')
+})
+const mediaDisabledReason = computed(() => {
+  if (canSendMedia.value) return undefined
+  if (!canSend.value) return tr('你已不在该讨论组，无法发言')
+  return tr(isGroup.value ? '有其他群成员在线时才能发送附件' : '对方离线，附件暂不能发送')
+})
 const nudgeRetryRemainingMs = computed(() => Math.max(0, nudgeRetryUntil.value - nudgeNow.value))
 const canSendNudge = computed(
   () => !isGroup.value && peerOnline.value && !nudgeSending.value && nudgeRetryRemainingMs.value <= 0
@@ -314,9 +324,13 @@ const inputPlaceholder = computed(() => {
   if (!canSend.value) return tr('你已不在该讨论组，无法发言')
   return tr('输入消息…')
 })
-const sendKeyHint = computed(() => settings.value?.sendKey === 'ctrlEnter'
-  ? tr('Ctrl+Enter 发送，Enter 换行')
-  : tr('Enter 发送，Ctrl+Enter 换行'))
+const captureHint = computed(() => captureShortcutHint(settings.value, isMac))
+const sendKeyHint = computed(() => {
+  if (settings.value?.sendKey === 'ctrlEnter') {
+    return tr(isMac ? '⌘+Enter 发送，Enter 换行' : 'Ctrl+Enter 发送，Enter 换行')
+  }
+  return tr(isMac ? 'Enter 发送，⌘+Enter 换行' : 'Enter 发送，Ctrl+Enter 换行')
+})
 const draftEmojiParts = computed(() => splitEmojiText(draft.value))
 // Win7 由系统字体 contenteditable 直接承载 Twemoji 原子节点，不再启用 textarea 镜像（决议 #262）。
 const draftUsesEmojiMirror = computed(() =>
@@ -363,7 +377,7 @@ function onEscape(event: KeyboardEvent): void {
   if (msgMenu.value) msgMenu.value = null
   else if (showMentionPicker.value) closeMentionPicker()
   else if (showEmoji.value) showEmoji.value = false
-  else if (showPk.value) showPk.value = false
+  else if (showPk.value) closePkPicker()
   else if (showPeerProfile.value) closePeerProfile()
   else if (!props.historyOpen && pendingAttachments.value.length && !attachmentsSending.value) cancelAttachments()
   else return
@@ -912,9 +926,14 @@ async function sendNudge(): Promise<void> {
   }
 }
 
+function closePkPicker(): void {
+  if (pkScope.value?.contains(document.activeElement)) pkTrigger.value?.focus()
+  showPk.value = false
+}
+
 async function sendPk(game: PkGame): Promise<void> {
   if (!canSendPk.value) return
-  showPk.value = false
+  closePkPicker()
   await chatStore.sendPk(game)
 }
 
@@ -1718,8 +1737,68 @@ async function onDrop(event: DragEvent): Promise<void> {
             </button>
           </span>
         </span>
+        <span class="tool-wrap" :data-tip="captureHint">
+          <button
+            class="icon-control tool"
+            type="button"
+            :aria-label="captureHint"
+            @click="window_startCapture"
+          >
+            <PantryIcon name="scissors" size="action" />
+          </button>
+        </span>
+        <span class="tool-wrap" :data-tip="mediaDisabledReason || tr('发送图片')">
+          <button
+            class="icon-control tool"
+            type="button"
+            :aria-label="tr('发送图片')"
+            :aria-description="mediaDisabledReason"
+            :disabled="!canSendMedia"
+            @click="sendImage"
+          >
+            <PantryIcon name="image" size="action" />
+          </button>
+        </span>
+        <span class="tool-wrap" :data-tip="mediaDisabledReason || tr('发送文件')">
+          <button
+            class="icon-control tool"
+            type="button"
+            :aria-label="tr('发送文件')"
+            :aria-description="mediaDisabledReason"
+            :disabled="!canSendMedia"
+            @click="sendFiles(false)"
+          >
+            <PantryIcon name="file" size="action" />
+          </button>
+        </span>
+        <span class="tool-wrap" :data-tip="mediaDisabledReason || tr('发送文件夹')">
+          <button
+            class="icon-control tool"
+            type="button"
+            :aria-label="tr('发送文件夹')"
+            :aria-description="mediaDisabledReason"
+            :disabled="!canSendMedia"
+            @click="sendFiles(true)"
+          >
+            <PantryIcon name="folder" size="action" />
+          </button>
+        </span>
         <span ref="pkScope" class="pk-scope">
-          <div v-if="showPk" class="pk-popover">
+          <span class="tool-wrap" :data-tip="canSendPk ? pkLabel : pkDisabledReason">
+            <button
+              class="icon-control tool"
+              type="button"
+              :aria-label="pkLabel"
+              :aria-description="canSendPk ? undefined : pkDisabledReason"
+              ref="pkTrigger"
+              :aria-controls="showPk ? 'chat-pk-options' : undefined"
+              :aria-expanded="showPk ? 'true' : 'false'"
+              @click="showPk = !showPk"
+            >
+              <PantryIcon name="pk" size="action" />
+            </button>
+          </span>
+          <div v-if="showPk" id="chat-pk-options" class="pk-popover" role="group" :aria-label="pkLabel">
             <button
               type="button"
               :disabled="!canSendPk"
@@ -1739,18 +1818,6 @@ async function onDrop(event: DragEvent): Promise<void> {
               <span>{{ tr('骰子') }}</span>
             </button>
           </div>
-          <span class="tool-wrap" :data-tip="pkToolTip">
-            <button
-              class="icon-control tool"
-              type="button"
-              aria-label="PK"
-              aria-haspopup="menu"
-              :aria-expanded="showPk ? 'true' : 'false'"
-              @click="showPk = !showPk"
-            >
-              <PantryIcon name="pk" size="action" />
-            </button>
-          </span>
         </span>
         <span v-if="!isGroup" class="tool-wrap" :data-tip="nudgeToolTip">
           <button
@@ -1763,57 +1830,14 @@ async function onDrop(event: DragEvent): Promise<void> {
             <PantryIcon name="nudge" size="action" />
           </button>
         </span>
-        <span class="tool-wrap" :data-tip="tr('截图')">
-          <button
-            class="icon-control tool"
-            type="button"
-            :aria-label="tr('截图（Ctrl/Cmd+Alt+A）')"
-            @click="window_startCapture"
-          >
-            <PantryIcon name="scissors" size="action" />
-          </button>
-        </span>
-        <span class="tool-wrap" :data-tip="tr('发送图片')">
-          <button
-            class="icon-control tool"
-            type="button"
-            :aria-label="tr('发送图片')"
-            :disabled="!canSendMedia"
-            @click="sendImage"
-          >
-            <PantryIcon name="image" size="action" />
-          </button>
-        </span>
-        <span class="tool-wrap" :data-tip="tr('发送文件')">
-          <button
-            class="icon-control tool"
-            type="button"
-            :aria-label="tr('发送文件')"
-            :disabled="!canSendMedia"
-            @click="sendFiles(false)"
-          >
-            <PantryIcon name="file" size="action" />
-          </button>
-        </span>
-        <span class="tool-wrap" :data-tip="tr('发送文件夹')">
-          <button
-            class="icon-control tool"
-            type="button"
-            :aria-label="tr('发送文件夹')"
-            :disabled="!canSendMedia"
-            @click="sendFiles(true)"
-          >
-            <PantryIcon name="folder" size="action" />
-          </button>
-        </span>
         <span v-if="nudgeFeedback" class="nudge-feedback" :class="nudgeFeedback.kind">
           {{ nudgeFeedback.text }}
         </span>
         <span class="toolbar-spacer"></span>
       </div>
       <span v-if="isGroup && canSend && onlineGroupRecipientCount === 0" class="tool-hint">{{ tr('群成员均离线，文字待成员上线后补发，图片和文件需在线接收。') }}</span>
-      <span v-else-if="isGroup" class="tool-hint">{{ tr('仅在线群成员可接收图片/文件') }}</span>
-      <span v-else-if="!peerOnline" class="tool-hint">{{ tr('对方上线后会收到文字消息。图片和文件需双方在线。') }}</span>
+      <span v-else-if="isGroup && canSend && onlineGroupRecipientCount < mentionMembers.length" class="tool-hint">{{ tr('部分成员离线，附件只发给在线成员。') }}</span>
+      <span v-else-if="!isGroup && !peerOnline" class="tool-hint">{{ tr('对方上线后会收到文字消息。图片和文件需双方在线。') }}</span>
       <div
         v-if="showMentionPicker"
         ref="mentionPickerEl"
@@ -1909,7 +1933,8 @@ async function onDrop(event: DragEvent): Promise<void> {
           :disabled="!canSend"
           :placeholder="inputPlaceholder"
           :title="tr('可粘贴截图或文件')"
-          aria-describedby="composer-send-hint"
+          :aria-label="tr('输入消息')"
+          :aria-describedby="canSend ? 'composer-send-hint' : undefined"
           @update:model-value="onWin7EditorValue"
           @keydown="onKeydown"
           @keyup="syncMentionQuery"
@@ -1928,7 +1953,8 @@ async function onDrop(event: DragEvent): Promise<void> {
           :disabled="!canSend"
           :placeholder="inputPlaceholder"
           :title="tr('可粘贴截图或文件')"
-          aria-describedby="composer-send-hint"
+          :aria-label="tr('输入消息')"
+          :aria-describedby="canSend ? 'composer-send-hint' : undefined"
           @keydown="onKeydown"
           @keyup="syncMentionQuery"
           @mouseup="syncMentionQuery"
@@ -2274,8 +2300,7 @@ async function onDrop(event: DragEvent): Promise<void> {
   text-align: center;
   box-shadow: var(--shadow-soft);
 }
-.emoji-scope .tool-wrap::after,
-.pk-scope .tool-wrap::after {
+.emoji-scope .tool-wrap::after {
   left: 0;
   transform: none;
 }
