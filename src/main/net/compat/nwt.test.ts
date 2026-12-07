@@ -6,6 +6,7 @@ import { IPMSG, readIpmsg, textEncodingError, writeIpmsg } from './ipmsg'
 import { NwtSession } from './nwt'
 import { nativePresenceId } from './native-discovery'
 import { senderFeedback, vendorNotice } from './feedback'
+import { bindLoopbackPeer } from './test/loopback-peer'
 
 const close: Array<() => Promise<void>> = []
 afterEach(async () => { for (const fn of close.splice(0).reverse()) await fn() })
@@ -22,8 +23,7 @@ it('reads shiyeline GBK fields, ordinary text containing colons and UTF-8 peers'
 
 async function fixture(options: { manual?: boolean; onLink?: boolean; nativePort?: number } = {}) {
   const onNudge = vi.fn()
-  const peer = createSocket('udp4')
-  await new Promise<void>(resolve => peer.bind(0, '127.0.0.2', resolve))
+  const peer = await bindLoopbackPeer()
   close.push(() => new Promise<void>(resolve => peer.close(() => resolve())))
   const port = peer.address().port
   const packets: NonNullable<ReturnType<typeof readIpmsg>>[] = []
@@ -166,12 +166,12 @@ function beacon(id = deviceId): Buffer {
 }
 
 async function nativeFixture(onLink = true) {
-  const sender = createSocket('udp4')
-  await new Promise<void>(resolve => sender.bind(0, '127.0.0.2', resolve))
+  const sender = await bindLoopbackPeer()
   close.push(() => new Promise<void>(resolve => sender.close(() => resolve())))
   const port = sender.address().port
-  const session = await fixture({ nativePort: port, onLink, manual: false })
-  return { ...session, announce: (b = beacon()) => sender.send(b, port, '127.0.0.1') }
+  const chat = await fixture({ nativePort: port, onLink, manual: false })
+  expect(chat.session.enableIssue()).toBeUndefined()
+  return { ...chat, announce: (b = beacon()) => sender.send(b, port, '127.0.0.1') }
 }
 
 describe('classic native discovery and the IP Messenger chat channel', () => {

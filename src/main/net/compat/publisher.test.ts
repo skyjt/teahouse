@@ -3,9 +3,9 @@ import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { createSocket } from 'node:dgram'
 import { NwtSession } from './nwt'
 import { IPMSG, readIpmsg, writeIpmsg } from './ipmsg'
+import { bindLoopbackPeer } from './test/loopback-peer'
 
 const close: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const fn of close.splice(0).reverse()) await fn() })
@@ -13,8 +13,7 @@ afterEach(async () => { for (const fn of close.splice(0).reverse()) await fn() }
 async function fileFixture() {
   const root = await mkdtemp(join(tmpdir(), 'nwt-publish-'))
   close.push(() => rm(root, { recursive: true, force: true }))
-  const peer = createSocket('udp4')
-  await new Promise<void>(resolve => peer.bind(0, '127.0.0.2', resolve))
+  const peer = await bindLoopbackPeer()
   close.push(() => new Promise<void>(resolve => peer.close(() => resolve())))
   const port = peer.address().port
   const session = new NwtSession({ identity: () => ({ nick: 'test', host: 'pc' }), changed: () => {}, bindAddress: '127.0.0.1', port, nativePort: 0 })
