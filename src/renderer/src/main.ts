@@ -3,7 +3,7 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { loadRendererRoot, resolveRendererEntry } from './renderer-entry'
 import { installLinuxNumpad } from './utils/linux-numpad'
-import { copyEmojiSelection } from './utils/clipboard'
+import { copyEmojiSelection } from './utils/emoji-selection'
 import './styles/tokens.css'
 
 async function bootstrap(): Promise<void> {

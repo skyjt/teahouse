@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NwtMark from './NwtMark.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { NButton, NInput } from 'naive-ui'
 import { nwtAvatarUrl, type NwtPeer } from '../../../shared/nwt'
@@ -80,7 +81,7 @@ async function create(): Promise<void> {
           <div class="choices" role="group" :aria-label="tr('邀请联系人')">
             <label v-for="p in matches.slice(0, visible)" :key="p.uid" class="choice" :class="{ picked: picked.has(p.uid) }">
               <AvatarMark class="person-avatar" :name="p.name" :avatar="-1" :compat-photo="nwtAvatarUrl(p)" />
-              <span class="identity"><strong>{{ p.name }}</strong><small>{{ p.ip }}</small></span>
+              <span class="identity"><span class="member-name"><strong>{{ p.name }}</strong><NwtMark v-if="p.client === 'nwt'" :size="15" /></span><small>{{ p.ip }}</small></span>
               <input type="checkbox" :checked="picked.has(p.uid)" :disabled="busy || (selected.length >= limit && !picked.has(p.uid))"
                 @change="toggle(p.uid)" />
             </label>
@@ -104,6 +105,7 @@ async function create(): Promise<void> {
 </template>
 
 <style scoped>
+.member-name { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .nwt-create { position: fixed; inset: 0; margin: auto; padding: 0; width: min(456px, calc(100vw - 28px)); max-height: calc(100vh - 28px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-overlay); background: var(--bg-window); color: var(--text-1); box-shadow: var(--shadow-float); }
 .nwt-create::backdrop { background: var(--scrim); }
 .sheet { display: flex; flex-direction: column; margin: 0; }

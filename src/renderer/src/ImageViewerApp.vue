@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { tr, language } from './utils/i18n'
 import { computed, onMounted, ref, watch } from 'vue'
+import { isNwtViewerId } from '../../shared/nwt'
 import ImageViewer from './components/ImageViewer.vue'
 import type { ImageViewerNavigation } from '../../shared/ipc'
 import { applyPerformanceProfile } from './utils/performance-profile'
@@ -11,7 +12,7 @@ const params = computed(() => {
 })
 
 const transferId = ref(params.value.get('transferId') ?? '')
-const src = computed(() => (transferId.value ? `pantry-img://${transferId.value}` : ''))
+const src = computed(() => isNwtViewerId(transferId.value) ? `pantry-nwt-image://${transferId.value}` : (transferId.value ? `pantry-img://${transferId.value}` : ''))
 const navigation = ref<ImageViewerNavigation | null>(null)
 const navigating = ref(false)
 const navigationError = ref('')

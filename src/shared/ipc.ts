@@ -10,7 +10,7 @@ import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenI
 
 export const IpcChannels = {
   nwtRead: 'nwt:read', nwtImage: 'nwt:image', nwtRetryImage: 'nwt:retry-image', nwtMode: 'nwt:mode', nwtNudge: 'nwt:nudge', nwtGroupAnswer: 'nwt:group-answer', nwtGroupCreate: 'nwt:group-create',
-  nwtView: 'nwt:view', nwtControl: 'nwt:control', nwtAvailability: 'nwt:availability', nwtGuideComplete: 'nwt:guide-complete', nwtEnable: 'nwt:enable', nwtTarget: 'nwt:target', nwtRefresh: 'nwt:refresh', nwtSend: 'nwt:send', nwtSaveFile: 'nwt:save-file', nwtDeclineFile: 'nwt:decline-file', nwtCancelFile: 'nwt:cancel-file', nwtOfferFile: 'nwt:offer-file', nwtClipboardFiles: 'nwt:clipboard-files', nwtHasClipboardFiles: 'nwt:has-clipboard-files', nwtSendImageBytes: 'nwt:send-image-bytes',
+  nwtView: 'nwt:view', nwtControl: 'nwt:control', nwtAvailability: 'nwt:availability', nwtGuideComplete: 'nwt:guide-complete', nwtEnable: 'nwt:enable', nwtTarget: 'nwt:target', nwtRefresh: 'nwt:refresh', nwtSend: 'nwt:send', nwtSaveFile: 'nwt:save-file', nwtDeclineFile: 'nwt:decline-file', nwtCancelFile: 'nwt:cancel-file', nwtOfferFile: 'nwt:offer-file', nwtClipboardFiles: 'nwt:clipboard-files', nwtHasClipboardFiles: 'nwt:has-clipboard-files', nwtSendImageBytes: 'nwt:send-image-bytes', nwtStickerSource: 'nwt:sticker-source',
   diagnosticsExport: 'diagnostics:export',
   diagnosticsCopy: 'diagnostics:copy',
   diagnosticsReveal: 'diagnostics:reveal',
@@ -819,6 +819,7 @@ export interface PantryApi {
   offerNwtFile(ip: string, kind?: 'image', grantedPath?: string): Promise<NwtResult>
   hasNwtClipboardFiles(): boolean
   readNwtClipboardFiles(): Promise<NwtClipboardFile[]>
+  getNwtStickerSource(target: string, stickerId: string): Promise<ImageSourceBytes | null>
   sendNwtImageBytes(target: string, bytes: ArrayBuffer): Promise<NwtResult>
   saveNwtFile(id: string): Promise<NwtResult>
   declineNwtFile(id: string): Promise<NwtResult>

@@ -15,11 +15,14 @@ MAX_TEXT = 4096
 IMAGE_REF = re.compile(r"([1-9][0-9]{0,19})\|([0-9a-fA-F]{32})\Z")
 # Classic's shipped palettes refer to local artwork by ID or bare filename, with no file server.
 _catalog = json.loads(Path(__file__).with_name("stock-faces.json").read_text(encoding="utf-8"))
-STOCK_FACES = dict(_catalog["bus"])
-for _number, (_filename, _display) in _catalog["original"].items():
-    STOCK_FACES[_number] = STOCK_FACES[_filename] = _display
-# Sending uses the four stock buttons available in the composer.
-FACE_IDS = {"😀": "1251", "😍": "1288", "👍": "1297", "🍎": "1319"}
+STOCK_FACES = {}
+FACE_IDS = {}
+for _face in _catalog["original"] + _catalog["bus"]:
+    _wire_id = _face.get("id", _face["file"])
+    STOCK_FACES[_face["file"]] = STOCK_FACES[_wire_id] = _face["text"]
+    FACE_IDS[_face["text"]] = _wire_id
+# Some compositions share a leading pictograph, e.g. 👋 and 👋[欢迎].
+_FACE_TOKEN = re.compile("|".join(re.escape(t) for t in sorted(FACE_IDS, key=len, reverse=True)))
 TAGS = {
     1000: "X_HANDSHARK",
     1003: "X_CHANGE_INFO",
@@ -167,19 +170,20 @@ def parse_doc(cmd, data):
 
 def fragments(text):
     plain = [{"txt": {"t": "normal", "v": text}}]
-    if not any(char in text for char in FACE_IDS):
-        return plain
     parts = []
     start = 0
-    for i, char in enumerate(text):
-        if char in FACE_IDS:
-            if start < i:
-                parts.append({"txt": {"t": "normal", "v": text[start:i]}})
-            parts.append({"img": {"t": "feihu", "v": FACE_IDS[char]}})
-            start = i + 1
+    for match in _FACE_TOKEN.finditer(text):
+        if start < match.start():
+            parts.append({"txt": {"t": "normal", "v": text[start:match.start()]}})
+        parts.append({"img": {"t": "feihu", "v": FACE_IDS[match.group()]}})
+        start = match.end()
+        # Leave oversized emoji-only pastes as plain text within Classic's frame budget.
+        if len(parts) > 128:
+            return plain
+    if not parts:
+        return plain
     if start < len(text):
         parts.append({"txt": {"t": "normal", "v": text[start:]}})
-    # Large emoji-only pastes can exceed the native frame limit when expanded as XML.
     return parts if len(parts) <= 128 else plain
 
 

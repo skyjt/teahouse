@@ -21,26 +21,69 @@ async function until(check, message) {
   throw Error(message)
 }
 
-async function command(method, params) {
+async function command(method, params, client = socket) {
   const id = ++sequence
   const response = new Promise((resolve, reject) => {
     function receive(event) {
       const reply = JSON.parse(event.data)
       if (reply.id !== id) return
-      socket.removeEventListener('message', receive)
+      client.removeEventListener('message', receive)
       if (reply.error?.code === -32000 && /context was destroyed|cannot find context/i.test(reply.error.message)) resolve(undefined)
       else if (reply.error) reject(Error(JSON.stringify(reply.error)))
       else resolve(reply.result)
     }
-    socket.addEventListener('message', receive)
+    client.addEventListener('message', receive)
   })
-  socket.send(JSON.stringify({ id, method, params }))
+  client.send(JSON.stringify({ id, method, params }))
   return response
 }
-async function evaluate(expression) {
-  const reply = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+async function evaluate(expression, client = socket) {
+  const reply = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, client)
   if (reply?.exceptionDetails) throw Error(JSON.stringify(reply.exceptionDetails))
   return reply?.result.value
+}
+
+async function connectWindow(route) {
+  const page = await until(async () => {
+    try {
+      const port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]
+      const pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
+      return pages.find(p => p.type === 'page' && p.url.includes(route))
+    } catch { return null }
+  }, 'The packaged desktop did not open ' + route)
+  const client = new WebSocket(page.webSocketDebuggerUrl)
+  await once(client, 'open')
+  return client
+}
+
+async function checkImageViewer() {
+  await evaluate("document.querySelector('.nwt-chat .inline-image').click()")
+  const viewer = await connectWindow('#/image-viewer?')
+  try {
+    const inViewer = expression => evaluate(expression, viewer)
+    await until(() => inViewer("document.querySelector('.viewer img')?.naturalWidth === 7 && !document.querySelector('.navigate.next')?.disabled"), 'The first incoming picture did not open in the shared viewer')
+    const source = await inViewer(`(async () => {
+      const id = new URLSearchParams(location.hash.split('?')[1]).get('transferId')
+      const image = await window.pantry.getImageOcrSource(id)
+      return [image?.name.endsWith('.png'), image?.bytes.byteLength > 0, document.querySelector('.navigate.previous').disabled]
+    })()`)
+    assert.deepEqual(source, [true, true, true])
+    const initialZoom = await inViewer("document.querySelector('.zoom-readout').textContent")
+    await inViewer("document.querySelector('button[title=放大]').click()")
+    await until(async () => (await inViewer("document.querySelector('.zoom-readout').textContent")) !== initialZoom, 'Zoom did not update')
+    await inViewer("document.querySelector('button[title=向右旋转]').click()")
+    await until(() => inViewer("document.querySelector('.viewer img').parentElement.style.transform.includes('90deg')"), 'Rotation did not update')
+    await inViewer("document.querySelector('.navigate.next').click()")
+    await until(() => inViewer("document.querySelector('.viewer img')?.naturalWidth === 1920 && document.querySelector('.navigate.next').disabled"), 'Next did not open the retried picture')
+    await inViewer("document.querySelector('.navigate.previous').click()")
+    await until(() => inViewer("document.querySelector('.viewer img')?.naturalWidth === 7"), 'Previous did not return to the first picture')
+    const closed = once(viewer, 'close')
+    await inViewer("setTimeout(() => window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'})), 0)")
+    await closed
+  } finally {
+    viewer.close()
+  }
+  await command('Page.bringToFront', {})
 }
 
 async function pasteLocalSelection(paths) {
@@ -123,15 +166,7 @@ try {
     ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], {
     env: { ...process.env, PANTRY_USER_DATA: profile }, stdio: ['ignore', 'ignore', 'inherit']
   })
-  const page = await until(async () => {
-    try {
-      const port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]
-      const pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
-      return pages.find(p => p.type === 'page' && p.url.includes('index.html'))
-    } catch { return null }
-  }, 'The packaged desktop did not open')
-  socket = new WebSocket(page.webSocketDebuggerUrl)
-  await once(socket, 'open')
+  socket = await connectWindow('index.html')
   await until(() => evaluate("window.pantry?.getNwt().then(v => v.mode === 'native' && v.running)"), 'Native protocol did not start')
   console.log('Packaged native receiver is ready')
   peer = spawn(join(runtime, process.platform === 'win32' ? 'python/python.exe' : 'python/bin/python3.11'), ['-I', '-B', 'scripts/test-nwt-native.py', '--desktop-peer', profile], {
@@ -150,9 +185,9 @@ try {
     return true
   })()`), 'The chat did not distinguish the first image from the refused transfer')
   await until(() => evaluate(`(() => {
-    const origin = document.querySelector('.nwt-chat .head .source')
-    return origin?.innerText === '内网通' && origin.getBoundingClientRect().width > 0 &&
-      document.querySelector('.nwt-row.active .source')?.innerText === origin.innerText
+    const origin = document.querySelector('.nwt-chat .head .nwt-mark')
+    return origin?.alt === '内网通' && origin.naturalWidth > 0 && origin.getBoundingClientRect().width > 0 &&
+      document.querySelector('.nwt-row.active .nwt-mark')?.alt === origin.alt
   })()`), 'The open conversation and its selected row must both identify the native Neiwangtong peer')
   await command('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] })
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.nwt-row.active')).borderLeftWidth"), '2px')
@@ -200,6 +235,23 @@ try {
     return faces.length === 2 && faces.every(face => face.naturalWidth > 0) && rendered.length === 4 && rendered.filter(x => Array.isArray(x) && x[0] > 0).length === 2 && rendered
   })()`), 'Clipboard images did not decode in the packaged chat')
   assert.deepEqual(bubbles, ['截图前 before🤭😤[小作]', [7, 5], '截图后 after', [1920, 1500]])
+  await checkImageViewer()
+  await evaluate("document.querySelector('.nwt-chat .emoji-scope > button').click()")
+  await until(() => evaluate("document.querySelectorAll('.emoji-grid .emo').length === 99"), 'The full Classic palette did not open')
+  await evaluate(`(() => {
+    const field = document.querySelector('.emoji-scope input')
+    field.value = '偷笑'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await until(() => evaluate("document.querySelectorAll('.emoji-grid .emo').length === 2"), 'Search did not find both Classic variations')
+  await evaluate("document.querySelector('.emo').click()")
+  await until(() => evaluate("document.querySelector('.nwt-chat textarea').value.length > 0 && !!document.querySelector('.emoji-grid')"), 'Picking an emoji did not preserve the open palette')
+  await evaluate(`(() => {
+    document.querySelector('.emoji-scope > button').click()
+    const input = document.querySelector('.nwt-chat textarea')
+    input.value = ''
+    input.dispatchEvent(new Event('input', {bubbles:true}))
+  })()`)
   const pasteFixture = 'iVBORw0KGgoAAAANSUhEUgAAAAcAAAAFCAIAAAAG+GGPAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAATUlEQVQImQ3IQQrAQAgDwFRjNhZhwf8/tp3jAGa6ZLXP2Ne9fgFlilK1NDpXXjXASP7PZg11eZYG4skIRXZwom5o4+CXeIRo5IAXtdAHk9ACd6BcbrIAAAAASUVORK5CYII='
   const pasteDigest = 'fba9f6bbf91bda6bba9b839ea3e1ee29'
   const pastePng = async expression => evaluate(`(() => {

@@ -67,6 +67,7 @@ const api: PantryApi = {
   offerNwtFile: (ip, kind, grantedPath) => ipcRenderer.invoke(IpcChannels.nwtOfferFile, ip, kind, grantedPath),
   hasNwtClipboardFiles: () => ipcRenderer.sendSync(IpcChannels.nwtHasClipboardFiles) === true,
   readNwtClipboardFiles: () => ipcRenderer.invoke(IpcChannels.nwtClipboardFiles),
+  getNwtStickerSource: (target, id) => ipcRenderer.invoke(IpcChannels.nwtStickerSource, target, id),
   sendNwtImageBytes: (target, bytes) => ipcRenderer.invoke(IpcChannels.nwtSendImageBytes, target, bytes),
   cancelNwtFile: id => ipcRenderer.invoke(IpcChannels.nwtCancelFile, id),
   declineNwtFile: id => ipcRenderer.invoke(IpcChannels.nwtDeclineFile, id),

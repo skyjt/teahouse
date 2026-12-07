@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { createHash, randomInt } from 'node:crypto'
+import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { NwtAvatars } from './avatars'
 import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
-import { NWT_MAX_INLINE_IMAGE_BYTES, canRetryNwtImage, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView, type NwtEnableIssue } from '../../../shared/nwt'
+import { NWT_MAX_INLINE_IMAGE_BYTES, canRetryNwtImage, isNwtViewerId, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView, type NwtEnableIssue } from '../../../shared/nwt'
 import { consumeNudgeLimit } from '../../services/nudge-limit'
 import { activeLanInterfaces, type LanInterface } from './lan'
 import { validNwtTarget } from './nwt'
@@ -176,6 +176,10 @@ export class NativeSession {
   }
 
   private add(m: NwtMessage): void {
+    // Identify each occurrence separately: the same image can appear in several conversations.
+    for (const part of m.parts ?? []) {
+      if (part.kind === 'image') part.viewerId = 'nwt-img-' + randomUUID()
+    }
     this.messages.push(m)
     if (this.messages.length > 256) {
       const old = this.messages.findIndex(x => !this.acks.has(x.id) && !['waiting', 'saving', 'offered'].includes(x.file?.state ?? ''))
@@ -187,6 +191,30 @@ export class NativeSession {
     const image = typeof key === 'string' && this.images.get(key)
     if (!image) return null
     return { mime: image.mime, bytes: Uint8Array.from(image.bytes).buffer }
+  }
+
+  viewerImage(viewerId: unknown) {
+    if (!isNwtViewerId(viewerId)) return null
+    for (const message of this.messages) {
+      for (const part of message.parts ?? []) {
+        if (part.kind !== 'image' || part.viewerId !== viewerId || part.state !== 'ready') continue
+        const image = this.images.get(part.key)
+        if (image) return { ...image, conversation: message.conversation }
+      }
+    }
+    return null
+  }
+
+  viewerNeighbors(viewerId: string, conversation: string) {
+    const ids: string[] = []
+    for (const m of this.messages) {
+      if (m.conversation !== conversation) continue
+      for (const p of m.parts ?? []) {
+        if (p.kind === 'image' && p.viewerId && p.state === 'ready' && this.images.has(p.key)) ids.push(p.viewerId)
+      }
+    }
+    const i = ids.indexOf(viewerId)
+    return { previous: ids[i - 1] ?? null, next: i < 0 ? null : ids[i + 1] ?? null }
   }
 
   readAvatar(uid: string, digest: string) {

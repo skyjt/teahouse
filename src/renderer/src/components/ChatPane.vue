@@ -39,7 +39,7 @@ import {
 import AvatarMark from './AvatarMark.vue'
 import MessageRow from './MessageRow.vue'
 import MessageTimeline from './MessageTimeline.vue'
-import EmojiPanel from './EmojiPanel.vue'
+import EmojiPicker from './EmojiPicker.vue'
 import GroupPanel from './GroupPanel.vue'
 import FileCabinetPanel from './FileCabinetPanel.vue'
 import GroupAvatar from './GroupAvatar.vue'
@@ -153,7 +153,7 @@ const msgsContent = ref<HTMLElement | null>(null)
 const inputEl = ref<HTMLTextAreaElement | null>(null)
 const win7EditorEl = ref<InstanceType<typeof Win7ChatEditor> | null>(null)
 const inputComposing = ref(false)
-const emojiScope = ref<HTMLElement | null>(null)
+let pickerSelection: { start: number; end: number } | null = null
 const pkScope = ref<HTMLElement | null>(null)
 const pkTrigger = ref<HTMLButtonElement | null>(null)
 const peerProfileScope = ref<HTMLElement | null>(null)
@@ -367,7 +367,6 @@ function refreshInputFont(): void {
 function onDocumentPointerDown(event: MouseEvent): void {
   const target = event.target
   if (!(target instanceof Node)) return
-  if (showEmoji.value && !emojiScope.value?.contains(target)) showEmoji.value = false
   if (showPk.value && !pkScope.value?.contains(target)) showPk.value = false
   if (showPeerProfile.value && !peerProfileScope.value?.contains(target)) closePeerProfile()
 }
@@ -376,7 +375,6 @@ function onEscape(event: KeyboardEvent): void {
   if (!isPlainEscape(event, inputComposing.value) || document.querySelector('[aria-modal="true"]')) return
   if (msgMenu.value) msgMenu.value = null
   else if (showMentionPicker.value) closeMentionPicker()
-  else if (showEmoji.value) showEmoji.value = false
   else if (showPk.value) closePkPicker()
   else if (showPeerProfile.value) closePeerProfile()
   else if (!props.historyOpen && pendingAttachments.value.length && !attachmentsSending.value) cancelAttachments()
@@ -758,8 +756,13 @@ function onWin7EditorValue(value: string): void {
   draft.value = value
 }
 
+function toggleEmoji(open: boolean): void {
+  pickerSelection = open && props.win7ImeCompat ? inputSelectionRange() : null
+  showEmoji.value = open
+}
 function insertEmoji(emoji: string): void {
-  const { start, end } = inputSelectionRange()
+  const { start, end } = pickerSelection ?? inputSelectionRange()
+  if (pickerSelection) pickerSelection = { start: start + emoji.length, end: start + emoji.length }
   draft.value = draft.value.slice(0, start) + emoji + draft.value.slice(end)
   void nextTick(() => {
     focusInput()
@@ -1717,26 +1720,8 @@ async function onDrop(event: DragEvent): Promise<void> {
         @pointerdown="startInputResize"
       ></div>
       <div class="toolbar">
-        <span ref="emojiScope" class="emoji-scope">
-          <EmojiPanel
-            v-if="showEmoji"
-            :sticker-enabled="canSendMedia"
-            @select="insertEmoji"
-            @sticker="sendStickerById"
-          />
-          <span class="tool-wrap" :data-tip="tr('表情')">
-            <button
-              class="icon-control tool"
-              type="button"
-              :aria-label="tr('表情')"
-              :aria-expanded="showEmoji"
-              :disabled="!canSend"
-              @click="showEmoji = !showEmoji"
-            >
-              <PantryIcon name="smile" size="action" />
-            </button>
-          </span>
-        </span>
+        <EmojiPicker :open="showEmoji" :disabled="!canSend" :sticker-enabled="canSendMedia" :composing="inputComposing"
+          @update:open="toggleEmoji" @select="insertEmoji" @sticker="sendStickerById" />
         <span class="tool-wrap" :data-tip="captureHint">
           <button
             class="icon-control tool"
@@ -1993,10 +1978,6 @@ async function onDrop(event: DragEvent): Promise<void> {
 .toolbar-spacer {
   flex: 1;
   min-width: 8px;
-}
-.emoji-scope {
-  display: inline-grid;
-  place-items: center;
 }
 .pk-scope {
   position: relative;
@@ -2299,10 +2280,6 @@ async function onDrop(event: DragEvent): Promise<void> {
   line-height: 1.3;
   text-align: center;
   box-shadow: var(--shadow-soft);
-}
-.emoji-scope .tool-wrap::after {
-  left: 0;
-  transform: none;
 }
 .tool-wrap:hover::before,
 .tool-wrap:hover::after,

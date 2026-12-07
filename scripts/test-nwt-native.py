@@ -29,7 +29,7 @@ from native_transport import Transport
 from groups import Groups
 from images import MAX_IMAGE, ConnectFailure, ImageFailure, Images, download
 from files import Files, packet, frame, serve_stream
-from wire import STOCK_FACES, doc, fields, parse_doc, profile, read_content, text_doc
+from wire import FACE_IDS, STOCK_FACES, doc, fields, parse_doc, profile, read_content, text_doc
 from wire_codec import decode_payload, encode_payload
 
 # PNG exported by classic 3.4.3055 after pasting a 7x5 Windows CF_DIB/CF_DIBV5 test pattern.
@@ -449,6 +449,21 @@ class NativeTest(unittest.TestCase):
                 self.assertIsNone(emit.call_args.kwargs["parts"])
             endpoint.images.offer.assert_not_called()
             endpoint.feedback.assert_not_called()
+
+    def test_every_picker_choice_sends_classic_art_in_private_and_group_chat(self):
+        self.assertEqual(len(FACE_IDS), 99)
+        self.assertEqual(set(FACE_IDS.values()), {str(i) for i in range(1251, 1335)} |
+                         {key for key in STOCK_FACES if key.startswith("20") and len(key) == 8})
+        for gid, cmd in ((None, 1004), ("a" * 32, 3011)):
+            for token, wire_id in FACE_IDS.items():
+                text = "甲 <&> " + token + " Hello"
+                root = parse_doc(cmd, text_doc(text, "1", gid).encode())
+                self.assertEqual(json.loads(root.findtext("MSG"))["dt"][1], {"img": {"t": "feihu", "v": wire_id}})
+                self.assertEqual(read_content(root), ("text", [{"kind": "text", "text": text}]))
+            mixed = "☀️🤭[偷笑]🤭😄[大笑2]🍎"
+            root = parse_doc(cmd, text_doc(mixed, "1", gid).encode())
+            self.assertEqual([p["img"]["v"] for p in json.loads(root.findtext("MSG"))["dt"]],
+                             ["1311", "2002.gif", "1252", "1267", "1319"])
 
     def test_images_use_only_the_sender_offer_and_validate_the_transfer(self):
         uid, digest = "a" * 32, "9" * 32
