@@ -131,6 +131,35 @@ class Client:
 
 
 class NativeTest(unittest.TestCase):
+    def test_routed_probes_use_the_configured_networks_and_manual_addresses(self):
+        endpoint = Endpoint.__new__(Endpoint)
+        endpoint.temporary_ranges, endpoint.scan_ranges = OrderedDict(), set()
+        endpoint.beacon = Mock()
+        interfaces = [{"address": "198.51.100.2", "netmask": "255.255.255.252"}]
+        scope = {"interfaces": interfaces, "targets": ["203.0.113.7"],
+                 "manualPeers": ["203.0.113.9", "203.0.113.10:17878"],
+                 "scanRanges": ["192.0.2.8/29", "10.0.0.0/8", "::1/128", "invalid"]}
+        endpoint.configure(scope)
+        for ip in ["192.0.2.8", "192.0.2.12", "192.0.2.15", "198.51.100.2",
+                   "203.0.113.7", "203.0.113.9", "203.0.113.10", "10.0.0.1"]:
+            endpoint.command({"op": "probe", "ip": ip})
+        self.assertEqual([c.args[0] for c in endpoint.beacon.call_args_list],
+                         ["192.0.2.12", "203.0.113.7", "203.0.113.9"])
+        endpoint.beacon.reset_mock()
+        endpoint.announce()
+        self.assertEqual({c.args[0] for c in endpoint.beacon.call_args_list},
+                         {"198.51.100.3", "203.0.113.7", "203.0.113.9"})
+        endpoint.configure({"interfaces": interfaces})
+        self.assertFalse(endpoint.allowed("192.0.2.12"))
+        self.assertFalse(endpoint.allowed("203.0.113.9"))
+        endpoint.command({"op": "scanRange", "cidr": "192.0.2.8/29"})
+        self.assertTrue(endpoint.allowed("192.0.2.12"))
+        with patch("endpoint.time.monotonic", return_value=time.monotonic() + 301):
+            self.assertFalse(endpoint.allowed("192.0.2.12"))
+        endpoint.configure(scope)
+        endpoint.configure({"interfaces": interfaces})
+        self.assertFalse(endpoint.allowed("192.0.2.12"))
+
     def test_classic_wire_vectors(self):
         for cmd, value, hex_packet in (
             (1004, "<A/>", "0000000c000003ec3c412f3e"),

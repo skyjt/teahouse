@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PresenceDot from './PresenceDot.vue'
 import { tr } from '../utils/i18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { ForwardTarget, MessageView } from '../../../shared/ipc'
@@ -113,7 +114,7 @@ onBeforeUnmount(() => {
               :checked="picked.has(`single:${p.nodeId}`)"
               @change="toggle(`single:${p.nodeId}`)"
             />
-            <span class="dot" :class="p.online ? 'on' : 'off'"></span>
+            <PresenceDot :online="p.online" />
             <span class="nm">{{ p.remark || p.nick }}</span>
             <em v-if="!p.online" class="off-tag">{{ tr('离线') }}</em>
           </label>
@@ -225,17 +226,6 @@ h3 {
   font-size: 13px;
   cursor: pointer;
   border-radius: 8px;
-}
-.dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-.dot.on {
-  background: var(--online);
-}
-.dot.off {
-  background: var(--offline);
 }
 .group-dot {
   width: 18px;

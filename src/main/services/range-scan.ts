@@ -9,6 +9,7 @@ interface Options {
   onlineCount: () => number
   udpPort: number
   onUpdated: () => void
+  onProbe?: (host: string) => void
   timings?: Partial<Timings>
 }
 
@@ -95,6 +96,7 @@ export class RangeScanScheduler {
       }
       this.opts.discovery.scanHosts(hosts, this.opts.udpPort, this.t.scanRangeAutoScanHostDelay, {
         key: `auto:${cidr}`, background: true,
+        onProbe: this.opts.onProbe,
         shouldRun: () => this.running && this.eligible(cidr),
         onComplete: () => settled(true), onCancel: () => settled(false)
       })

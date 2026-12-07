@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PresenceDot from './PresenceDot.vue'
 import { tr } from '../utils/i18n'
 import type { ScreenState, ScreenAvailability } from '../../../shared/remote-view'
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -1525,7 +1526,7 @@ async function onDrop(event: DragEvent): Promise<void> {
               <strong>{{ peer.remark || peer.nick }}</strong>
               <small v-if="peer.remark">{{ tr('昵称：{0}', { 0: peer.nick }) }}</small>
               <span class="profile-status" :class="{ on: peer.online }">
-                <span class="profile-status-dot"></span>
+                <PresenceDot :online="peer.online" decorative />
                 {{ peer.online ? tr('在线') : tr('离线') }}
               </span>
             </span>
@@ -2435,15 +2436,6 @@ async function onDrop(event: DragEvent): Promise<void> {
   color: var(--online);
   background: var(--online-weak);
   border-color: transparent;
-}
-.profile-status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--offline);
-}
-.profile-status.on .profile-status-dot {
-  background: var(--online);
 }
 .profile-rows {
   padding: 10px 0 8px;

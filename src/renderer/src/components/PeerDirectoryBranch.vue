@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PresenceDot from './PresenceDot.vue'
 import { computed, ref, watch } from 'vue'
 import type { PeerView } from '../../../shared/ipc'
 import type { ContactBranch } from '../utils/contact-directory'
@@ -59,7 +60,7 @@ function displayName(peer: PeerView): string {
             </span>
             <span class="peer-sub">{{ peer.ip }}</span>
           </span>
-          <span class="dot" :class="peer.online ? 'on' : 'off'"></span>
+          <PresenceDot :online="peer.online" decorative />
         </button>
       </li>
       <PeerDirectoryBranch
@@ -136,9 +137,6 @@ function displayName(peer: PeerView): string {
 }
 .peer-name.dim { color: var(--text-2); }
 .peer-sub { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-.dot.on { background: var(--online); }
-.dot.off { background: var(--offline); }
 @media (prefers-reduced-motion: reduce) {
   .tree-row, .arrow { transition: none; }
 }

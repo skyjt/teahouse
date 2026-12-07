@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PresenceDot from './PresenceDot.vue'
 import { tr } from '../utils/i18n'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { NButton, NInput } from 'naive-ui'
@@ -118,7 +119,7 @@ function lastSeenLabel(peer: PeerView): string {
           <div class="identity-row">
             <h2>{{ displayName }}</h2>
             <span class="status-pill" :class="{ on: peer.online }">
-              <span class="status-dot"></span>
+              <PresenceDot :online="peer.online" decorative />
               {{ peer.online ? tr('在线') : tr('离线') }}
             </span>
           </div>
@@ -264,15 +265,6 @@ h2 {
   color: var(--online);
   background: var(--online-weak);
   border-color: transparent;
-}
-.status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--offline);
-}
-.status-pill.on .status-dot {
-  background: var(--online);
 }
 .raw-nick,
 .org {

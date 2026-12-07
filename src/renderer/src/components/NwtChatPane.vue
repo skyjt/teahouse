@@ -257,6 +257,18 @@ function queueLocalFile(file: Pick<NwtClipboardFile, 'path' | 'name' | 'size'>, 
   attachments.add(blob, file.name, file.path, file.size)
 }
 
+async function queueNativeSelection(token: number, epoch: number): Promise<boolean> {
+  const selected = await api.readNwtClipboardFiles().catch(() => [])
+  if (!attachments.isCurrent(token) || epoch !== pasteEpoch || !available.value) return true
+  if (!selected.length) return false
+  notice.value = ''
+  for (const file of selected) {
+    if (file.directory) notice.value = nwtErrors['directory-unsupported']
+    else queueLocalFile(file, null)
+  }
+  return true
+}
+
 async function onPaste(event: ClipboardEvent): Promise<void> {
   if (!available.value) return
   const token = attachments.token()
@@ -281,7 +293,7 @@ async function onPaste(event: ClipboardEvent): Promise<void> {
   const plain = data?.getData('text/plain')
   const linux = /Linux/i.test(navigator.platform)
   const images = files.filter(supportedImageFile)
-  const nativeSelection = linux && event.isTrusted && !!(plain || images.length) && api.hasNwtClipboardFiles()
+  const nativeSelection = (linux || mac) && event.isTrusted && !!(plain || images.length) && api.hasNwtClipboardFiles()
   if (nativeSelection) event.preventDefault()
   else if (plain) return
   if (images.length && !nativeSelection) {
@@ -296,23 +308,10 @@ async function onPaste(event: ClipboardEvent): Promise<void> {
     notice.value = tr(fileCap.value ? '请先把附件保存到本机，再复制文件或用工具栏发送。' : '这个会话不支持接收普通文件。')
     return
   }
-  if (linux) {
-    try {
-      const selected = await api.readNwtClipboardFiles()
-      if (!attachments.isCurrent(token) || epoch !== pasteEpoch || !available.value) return
-      if (selected.length) {
-        notice.value = ''
-        for (const file of selected) {
-          if (file.directory) notice.value = nwtErrors['directory-unsupported']
-          else queueLocalFile(file, null)
-        }
-        return
-      }
-    } catch { /* A bitmap paste still has the native image fallback below. */ }
-    if (nativeSelection) {
-      if (attachments.isCurrent(token) && epoch === pasteEpoch) notice.value = nwtErrors['file-unavailable']
-      return
-    }
+  if ((linux || mac) && await queueNativeSelection(token, epoch)) return
+  if (nativeSelection) {
+    notice.value = nwtErrors['file-unavailable']
+    return
   }
   if (clipboardImageCap.value) await readClipboardImageFallback(token, epoch)
 }
@@ -336,6 +335,18 @@ function insertNewline(): void {
 }
 function onKey(event: KeyboardEvent): void {
   if (isImeCompositionKey(event, composing.value)) return
+  if (mac && event.isTrusted && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+      event.key.toLowerCase() === 'v' && available.value && api.hasNwtClipboardFiles()) {
+    // Finder file selections can yield an empty Chromium paste event on macOS.
+    event.preventDefault()
+    if (!event.repeat) {
+      const epoch = ++pasteEpoch
+      void queueNativeSelection(attachments.token(), epoch).then(handled => {
+        if (!handled && epoch === pasteEpoch) notice.value = nwtErrors['file-unavailable']
+      })
+    }
+    return
+  }
   if (event.key === 'Escape') {
     if (showFaces.value) {
       event.preventDefault()

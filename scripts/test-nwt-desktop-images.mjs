@@ -4,7 +4,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 
 const [executable, runtime] = process.argv.slice(2).map(p => resolve(p))
@@ -50,14 +50,22 @@ async function pasteLocalSelection(paths) {
       ObjC.import('AppKit')
       function run(paths) {
         const urls = $.NSMutableArray.alloc.init
+        const desktop = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(paths.shift()))
+        desktop.activateWithOptions($.NSApplicationActivateIgnoringOtherApps)
         for (const path of paths) urls.addObject($.NSURL.fileURLWithPath(path))
         const board = $.NSPasteboard.generalPasteboard
         board.clearContents
         if (!board.writeObjects(urls)) throw Error('Could not copy the test files')
-      }`, ...paths])
+        if (board.pasteboardItems.count !== paths.length) throw Error('Unexpected pasteboard item count')
+      }`, String(app.pid), ...paths])
+    await command('Page.bringToFront', {})
     await evaluate("document.querySelector('.nwt-chat textarea.input').focus()")
-    await command('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'v', code: 'KeyV', modifiers: 4, windowsVirtualKeyCode: 86, commands: ['Paste'] })
-    await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV', modifiers: 4, windowsVirtualKeyCode: 86 })
+    const status = await evaluate(`(async () => ({ focused: document.hasFocus(),
+      offered: window.pantry.hasNwtClipboardFiles(), names: (await window.pantry.readNwtClipboardFiles()).map(f => f.name) }))()`)
+    assert.equal(status.offered, true, 'Finder clipboard selection was not detected: ' + JSON.stringify(status))
+    assert.deepEqual(status.names, paths.map(p => basename(p)), 'Finder pasteboard must expose both test files')
+    await command('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'v', code: 'KeyV', modifiers: 4, windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 9 })
+    await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV', modifiers: 4, windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 9 })
     return
   }
   // Chromium supplies genuine disk-backed File objects without requiring a platform clipboard tool.
@@ -204,7 +212,7 @@ try {
       const v = await window.pantry?.getNwt()
       return { mode: v?.mode, running: v?.running, error: v?.error, targets: v?.targets,
         peers: v?.peers.map(p => [p.name, p.online]), parts: v?.messages.map(m => m.parts),
-        contacts: [...document.querySelectorAll('button.nwt-row')].map(b => b.innerText) }
+        contacts: [...document.querySelectorAll('button.nwt-row')].map(b => b.innerText), drafts: [...document.querySelectorAll('.nwt-chat .attachment-name')].map(b=>b.textContent), notice:document.querySelector('.nwt-chat .notice')?.textContent }
     })()`))
   }
   throw error

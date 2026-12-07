@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PresenceDot from './PresenceDot.vue'
 import { computed, ref, watch } from 'vue'
 import { avatarImageUrl } from '../../../shared/avatar-url'
 import { useAvatarsStore } from '../stores/avatars'
@@ -51,11 +52,7 @@ watch(imageKey, () => {
       <AvatarGlyph v-else-if="glyphIndex >= 0" :index="glyphIndex" />
       <span v-else class="avatar-initial">{{ avatarText(avatar, name) }}</span>
     </span>
-    <span
-      v-if="presence"
-      class="status-dot"
-      :class="presence === 'online' ? 'is-online' : 'is-offline'"
-    ></span>
+    <PresenceDot v-if="presence" class="avatar-presence" :online="presence === 'online'" />
   </span>
 </template>
 
@@ -90,25 +87,12 @@ watch(imageKey, () => {
   filter: grayscale(1);
   opacity: 0.72;
 }
-/* 在线状态点（决议 #81）：右下角绿/灰圆点 + 描窗口底色细边，浮在头像外缘。
-   尺寸按头像比例自适配，clamp 兜住极小/极大头像。 */
-.status-dot {
+.avatar-presence {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 30%;
-  height: 30%;
-  min-width: 9px;
-  min-height: 9px;
-  max-width: 14px;
-  max-height: 14px;
-  border-radius: 50%;
-  border: 2px solid var(--bg-window);
-}
-.status-dot.is-online {
-  background: var(--online);
-}
-.status-dot.is-offline {
-  background: var(--offline);
+  right: 1px;
+  bottom: 1px;
+  width: clamp(10px, 30%, 14px);
+  height: clamp(10px, 30%, 14px);
+  box-shadow: 0 0 0 2px var(--bg-window);
 }
 </style>

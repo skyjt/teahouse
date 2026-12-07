@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,6 +10,34 @@ export async function readGnomeCopiedFiles(data: Buffer): Promise<NwtClipboardFi
   if (!data.length || data.length > 1024 * 1024) return []
   const [action, ...uris] = data.toString('utf8').replace(/\0$/, '').split(/\r?\n/)
   if (action !== 'copy' && action !== 'cut') return []
+  return filesFromUrls(uris)
+}
+
+const run = promisify(execFile)
+
+/** Read Finder's list of file URLs through AppKit, without launching or scripting Finder. */
+export async function readMacCopiedFiles(): Promise<NwtClipboardFile[]> {
+  const script = `ObjC.import('AppKit');
+    const board = $.NSPasteboard.generalPasteboard;
+    const items = board.pasteboardItems;
+    const urls = [];
+    for (let i = 0; i < Math.min(100, items.count); i++) {
+      const url = ObjC.unwrap(items.objectAtIndex(i).stringForType('public.file-url'));
+      if (typeof url === 'string') urls.push(url);
+    }
+    if (!urls.length) {
+      const paths = ObjC.deepUnwrap(board.propertyListForType('NSFilenamesPboardType'));
+      if (Array.isArray(paths)) for (const path of paths.slice(0, 100)) {
+        if (typeof path === 'string' && path.startsWith('/')) urls.push(ObjC.unwrap($.NSURL.fileURLWithPath(path).absoluteString));
+      }
+    }
+    JSON.stringify(urls)`
+  const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 5000, maxBuffer: 1024 * 1024 })
+  const urls: unknown = JSON.parse(stdout)
+  return Array.isArray(urls) ? filesFromUrls(urls.filter((u): u is string => typeof u === 'string')) : []
+}
+
+async function filesFromUrls(uris: string[]): Promise<NwtClipboardFile[]> {
   const paths = new Set<string>()
   for (const uri of uris) {
     if (!uri) continue

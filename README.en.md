@@ -45,7 +45,7 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 
 ## Chat with Neiwangtong users
 
-As of 0.70.0, you can chat with a colleague who uses Neiwangtong (内网通) for Windows while they stay in their usual app. Teahouse speaks its native protocol. The two apps can discover each other on the same subnet and communicate directly, with no bridge to deploy.
+As of 0.70.0, you can chat with a colleague who uses Neiwangtong (内网通) for Windows while they stay in their usual app. Teahouse speaks its native protocol. Contacts appear automatically on the same subnet. From 0.70.1, Teahouse can also look for colleagues across routed subnets saved in its network settings.
 
 Enable **Neiwangtong compatibility** during setup or under **Settings → Network → Client interoperability**. Contacts carry a **Neiwangtong** label. Open a conversation to see the actions available there.
 
@@ -76,7 +76,7 @@ Recent messages in these chats last for the current session. Groups you have joi
 
 Check that both computers are on the same office subnet and that their firewalls allow Teahouse. Between two Teahouse clients, the default ports are UDP 17878 and TCP 17879. Across a routed network, add the other computer’s IP address or subnet in **Settings → Network**.
 
-For a Neiwangtong contact, check that compatibility is on. If the network blocks broadcasts, open **Contacts → NeiWangTong contacts** and add their IPv4 address. Settings also reports local port conflicts.
+For a Neiwangtong contact, check that compatibility is on. Add their IPv4 subnet in **Settings → Network**. After a bulk import, open **Contacts → NeiWangTong contacts**, click **Refresh**, review the ranges and start the scan. You can also add a single colleague’s IP directly on the contacts page. The subnets need routes in both directions, with UDP 9011 for discovery and UDP 9012 for the session.
 
 </details>
 

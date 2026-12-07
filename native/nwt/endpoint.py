@@ -50,6 +50,8 @@ class Endpoint:
         self.instance = uuid.uuid4().hex[:16]
         self.corp = hashlib.sha256(("teahouse-nwt-corp/" + self.uid).encode()).hexdigest()[:32]
         self.local_port, self.net_port = conf.get("discoveryPort", 9011), conf.get("enetPort", 9012)
+        self.temporary_ranges = OrderedDict()
+        self.scan_ranges = set()
         self.networks, self.targets = [], set()
         self.configure(conf)
         bind = conf.get("bind", "0.0.0.0")
@@ -76,27 +78,42 @@ class Endpoint:
                     self.networks.append(net)
             except (ValueError, KeyError, TypeError):
                 continue
+        # Dedicated contacts and bare-IP entries from Teahouse are both unicast discovery targets.
         self.targets = set()
-        for ip in data.get("targets", [])[:32]:
+        for ip in data.get("targets", [])[:32] + data.get("manualPeers", [])[:100]:
             try:
                 a = ipaddress.IPv4Address(ip)
                 if not a.is_multicast and not a.is_unspecified and str(a) != "255.255.255.255":
                     self.targets.add(str(a))
-            except ValueError:
+            except (ValueError, TypeError):
                 pass
+        ranges = {self.scan_range(cidr) for cidr in data.get("scanRanges", [])[:20]}
+        ranges.discard(None)
+        for net in self.scan_ranges | ranges:
+            self.temporary_ranges.pop(net, None)
+        self.scan_ranges = ranges
+
+    @staticmethod
+    def scan_range(cidr):
+        # Matches Teahouse's IPv4 host planner (up to 1022 usable hosts per range).
+        try:
+            net = ipaddress.IPv4Network(cidr, strict=False)
+            return net if 22 <= net.prefixlen <= 30 else None
+        except (ValueError, TypeError):
+            return None
 
     def allowed(self, ip):
         adr = ipaddress.IPv4Address(ip)
         if any(adr == n.ip for n in self.networks) or adr.is_multicast or adr.is_unspecified:
             return False
-        return ip in self.targets or any(
-            adr in n.network
-            and (
-                n.network.prefixlen >= 31
-                or adr not in (n.network.network_address, n.network.broadcast_address)
-            )
-            for n in self.networks
-        )
+        if ip in self.targets:
+            return True
+        def host_in(net):
+            return adr in net and (net.prefixlen >= 31 or adr not in (net.network_address, net.broadcast_address))
+        if any(host_in(n.network) for n in self.networks) or any(host_in(net) for net in self.scan_ranges):
+            return True
+        now = time.monotonic()
+        return any(until > now and host_in(net) for net, until in self.temporary_ranges.items())
 
     def broadcast_for(self, ip):
         adr = ipaddress.IPv4Address(ip)
@@ -442,6 +459,16 @@ class Endpoint:
                 for slot in self.slots:
                     self.send_slot(slot, 1000, profile(self.nick, self.corp, self.files.port, self.images.port))
             self.announce()
+            return "ok"
+        if op == "scanRange":
+            # The single-range button starts a scan before the settings window saves the CIDR.
+            # This also permits replies to an explicitly requested one-off scan for its duration.
+            net = self.scan_range(m.get("cidr"))
+            if net is not None and net not in self.scan_ranges:
+                self.temporary_ranges[net] = time.monotonic() + 300
+                self.temporary_ranges.move_to_end(net)
+                if len(self.temporary_ranges) > 20:
+                    self.temporary_ranges.popitem(last=False)
             return "ok"
         if op == "probe":
             ip = m.get("ip", "")
