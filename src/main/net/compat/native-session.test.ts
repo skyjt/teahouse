@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NativeSession } from './native-session'
+import { nwtAvatarUrl, parseNwtAvatarUrl } from '../../../shared/nwt'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
@@ -41,6 +42,53 @@ async function start() {
   cleanup = () => child.emit('close')
   return { session, event, image, commands, close: cleanup }
 }
+
+describe('native contact photos', () => {
+  it('retrieves only the current published photo on demand and shares it between views', async () => {
+    const { session, event, commands } = await start()
+    const digest = md5(png)
+    const profile = { event: 'peer', uid, ip: '192.0.2.1', name: 'NWT', file: true }
+    event({ ...profile, avatar: digest })
+    const [peer] = session.snapshot().peers
+    expect(parseNwtAvatarUrl(nwtAvatarUrl(peer))).toEqual({ uid, digest })
+    expect(parseNwtAvatarUrl(nwtAvatarUrl(peer) + '/extra')).toBeNull()
+    expect(commands.some(c => c.op === 'loadAvatar')).toBe(false)
+    await expect(session.readAvatar('d'.repeat(32), digest)).resolves.toBeNull()
+    const first = session.readAvatar(uid, digest)
+    const again = session.readAvatar(uid, digest)
+    expect(commands.filter(c => c.op === 'loadAvatar')).toEqual([{ op: 'loadAvatar', uid, key: digest }])
+    event({ event: 'avatar', uid, key: digest, data: png.toString('base64') })
+    expect((await first)?.data).toEqual(png)
+    expect(await again).toEqual({ mimeType: 'image/png', data: png })
+    event({ event: 'offline', uid })
+    expect((await session.readAvatar(uid, digest))?.data).toEqual(png)
+    event({ ...profile, avatar: null })
+    expect(nwtAvatarUrl(session.snapshot().peers[0])).toBe('')
+    await expect(session.readAvatar(uid, digest)).resolves.toBeNull()
+  })
+
+  it('discards stale, mismatched and oversized photos without creating chat messages', async () => {
+    const { session, event } = await start()
+    const profile = (digest: string) => event({ event: 'peer', uid, ip: '192.0.2.1', name: 'NWT', avatar: digest })
+    const first = md5(png), second = '2'.repeat(32)
+    profile(first)
+    const stale = session.readAvatar(uid, first)
+    profile(second)
+    await expect(stale).resolves.toBeNull()
+    const current = session.readAvatar(uid, second)
+    event({ event: 'avatar', uid, key: first, data: png.toString('base64') })
+    event({ event: 'avatar', uid, key: second, data: png.toString('base64') })
+    await expect(current).resolves.toBeNull()
+    const tooBig = Buffer.alloc(128 * 1024 + 1)
+    png.copy(tooBig)
+    const digest = md5(tooBig)
+    profile(digest)
+    const oversized = session.readAvatar(uid, digest)
+    event({ event: 'avatar', uid, key: digest, data: tooBig.toString('base64') })
+    await expect(oversized).resolves.toBeNull()
+    expect(session.snapshot().messages).toEqual([])
+  })
+})
 
 describe('native inline pictures', () => {
   it('keeps one message and one load for repeated images, including after delivery', async () => {

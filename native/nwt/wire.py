@@ -52,6 +52,16 @@ def valid_id(value):
     return isinstance(value, str) and ID.fullmatch(value) is not None
 
 
+def user_face(element):
+    """Classic advertises the file resource ID on USER_FACE and its MD5 as the text."""
+    if element is not None:
+        fid = element.get("id", "")
+        digest = (element.text or "").strip()
+        if re.fullmatch(r"[1-9][0-9]{0,19}", fid) and int(fid) < 2**64 and valid_id(digest):
+            return int(fid), digest.lower()
+    return None
+
+
 def fields(**values):
     return "".join("<{0}>{1}</{0}>".format(k, escape(str(v))) for k, v in values.items())
 

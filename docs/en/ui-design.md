@@ -94,7 +94,7 @@ Ungrouped
 - A single click opens the complete contact profile in the content pane. It includes avatar, note/display name, status, organization, IP, hostname, platform, last-seen time, local-note editing, and a Send message action.
 - A double click opens the private chat and triggers the secondary liveness probe.
 - Discussion groups occupy a fixed section above organization trees.
-- Neiwangtong contacts use a conditional “Neiwangtong contacts” entry and simplified profile; they do not mix into the Teahouse organization tree. That page is an address book, not another switch.
+- A network icon and online count identify the Neiwangtong section above the organization tree. It starts collapsed and remembers its state during the session. Expand it to see people, group chats, or Find and manage contacts. Search opens a chat directly. Native Neiwangtong contacts show the custom photo published by their client, with their initial as the fallback.
 
 ## 5. Chat content
 

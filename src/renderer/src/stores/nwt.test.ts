@@ -14,6 +14,9 @@ it('shows the detected client in contacts, search and recents with independent u
   vi.stubGlobal('window', { pantry: { getNwt: async () => structuredClone(view) } })
   const store = useNwtStore()
   await store.reload()
+  expect(store.directoryExpanded).toBe(false)
+  expect(store.directoryPeers.map(p => p.ip)).toEqual([ip, '192.0.2.12'])
+  expect(store.onlinePeers).toBe(1)
   expect(store.contacts.map(p => !isNwtGroup(p) && p.client)).toEqual(['nwt', 'ipmsg'])
   expect(store.match('NWT').map(p => !isNwtGroup(p) && p.ip)).toEqual([ip])
   expect(store.match('办公室')).toHaveLength(1)
@@ -40,6 +43,10 @@ it('keeps native group invitations and direct messages from the same IP in separ
   vi.stubGlobal('window', { pantry: { getNwt: async () => structuredClone(view), readNwt } })
   const store = useNwtStore()
   await store.reload()
+  expect(store.directoryPeers).toHaveLength(1)
+  expect(store.directoryGroups.map(group => group.id)).toEqual([gid])
+  expect(store.onlinePeers).toBe(1)
+  store.directoryExpanded = true
   expect(store.recent[0].id).toBe('compat:' + groupKey)
   view.groups![0].state = 'joined'
   view.messages.push({ id: 'direct', ip, at: 3, text: '私聊', conversation: peerKey, state: 'received' },
@@ -53,4 +60,10 @@ it('keeps native group invitations and direct messages from the same IP in separ
   await store.reload()
   expect(store.byKey.get(peerKey)?.name).toBe('原厂 A')
   expect(store.activeKey).toBe(groupKey)
+  view.peers[0].online = false
+  view.groups![0].state = 'left'
+  await store.reload()
+  expect(store.directoryExpanded).toBe(true)
+  expect(store.onlinePeers).toBe(0)
+  expect(store.directoryGroups).toHaveLength(0)
 })

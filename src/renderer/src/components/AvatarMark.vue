@@ -10,6 +10,7 @@ const props = defineProps<{
   avatar: number
   name: string
   avatarHash?: string
+  compatPhoto?: string
   offline?: boolean
   // 在线状态点：'online' 绿 / 'offline' 灰；不传则不显示任何点。
   // 不能用 boolean —— Vue 对未传的 Boolean prop 会强制转成 false（而非 undefined），
@@ -22,8 +23,8 @@ avatarsStore.init()
 const failedKey = ref('')
 const glyphIndex = computed(() => avatarEmojiIndex(props.avatar))
 const version = computed(() => avatarsStore.versionOf(props.avatarHash ?? ''))
-const imageKey = computed(() => `${props.avatarHash ?? ''}:${version.value}`)
-const imageSrc = computed(() => avatarImageUrl(props.avatarHash ?? '', version.value))
+const imageKey = computed(() => props.compatPhoto ? `${props.compatPhoto}:${props.presence}` : `${props.avatarHash ?? ''}:${version.value}`)
+const imageSrc = computed(() => props.compatPhoto || avatarImageUrl(props.avatarHash ?? '', version.value))
 const showImage = computed(
   () => Boolean(imageSrc.value) && failedKey.value !== imageKey.value
 )
@@ -47,6 +48,7 @@ watch(imageKey, () => {
         alt=""
         draggable="false"
         decoding="async"
+        :loading="compatPhoto ? 'lazy' : undefined"
         @error="failedKey = imageKey"
       />
       <AvatarGlyph v-else-if="glyphIndex >= 0" :index="glyphIndex" />

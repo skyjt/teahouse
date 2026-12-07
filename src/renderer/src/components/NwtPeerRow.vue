@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { isNwtGroup, nwtKey, nwtNoticeText, type NwtNotice, type NwtContact } from '../../../shared/nwt'
+import { isNwtGroup, nwtAvatarUrl, nwtKey, nwtNoticeText, type NwtNotice, type NwtContact } from '../../../shared/nwt'
 import AvatarMark from './AvatarMark.vue'
 import { tr } from '../utils/i18n'
 import { listTime } from '../utils/time'
@@ -11,7 +11,7 @@ defineEmits<{ open: [ip: string] }>()
 <template>
   <button type="button" class="nwt-row" :class="{ active }" :aria-current="active ? 'true' : undefined"
     @click="$emit('open', nwtKey(peer))">
-    <AvatarMark class="avatar" :name="peer.name" :avatar="-1" :presence="peer.online ? 'online' : 'offline'" />
+    <AvatarMark class="avatar" :name="peer.name" :avatar="-1" :compat-photo="nwtAvatarUrl(peer)" :presence="peer.online ? 'online' : 'offline'" />
     <span class="details">
       <span class="line">
         <strong :title="peer.name">{{ peer.name }}</strong>

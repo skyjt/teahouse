@@ -797,10 +797,6 @@ onUnmounted(() => {
         @click="findEverywhere">
         <PantryIcon name="search" :size="16" /><span>{{ tr('在全部聊天中查找') }}</span><PantryIcon name="chevron-right" :size="14" />
       </button>
-      <button v-if="tab === 'contacts' && !searchQuery.trim() && (nwt.view.running || nwtSelected || nwt.contacts.length)" class="history-shortcut" type="button" :aria-pressed="showNwt"
-        @click="nwtSelected = true; selectedPeerId = null">
-        {{ tr('内网通联系人') }} <PantryIcon name="chevron-right" :size="14" />
-      </button>
       <GroupCreator v-if="showGroupCreator" @created="showChat" @close="showGroupCreator = false" />
       <!-- <MassSender v-if="showMassSender" @close="showMassSender = false" /> 群发已停用（决议 #62） -->
       <SearchPanel
@@ -812,7 +808,9 @@ onUnmounted(() => {
       />
       <CabinetList v-else-if="tab === 'cabinet'" />
       <ConvList v-else-if="tab === 'chat'" @compat="openNwtChat" @native="nwt.activeKey = ''" />
-      <PeerList v-else ref="contactsList" :selected-id="selectedPeerId" @compat="openNwtChat" @select="onSelectPeer" @chat="chatWith" />
+      <PeerList v-else ref="contactsList" :selected-id="selectedPeerId" :show-compat="Boolean(nwt.view.running || nwtSelected || nwt.contacts.length)"
+        :managing-compat="showNwt" @manage-compat="nwtSelected = true; selectedPeerId = null"
+        @compat="openNwtChat" @select="onSelectPeer" @chat="chatWith" />
       </div>
     </aside>
 
