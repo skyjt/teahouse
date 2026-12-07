@@ -54,7 +54,9 @@ Enable **Neiwangtong compatibility** during setup or under **Settings → Networ
 | **One to one** | Exchange Chinese or English text, emoticons and pictures. Send a file or nudge the other person’s window. The sender sees when a file is saved or declined. |
 | **Native Neiwangtong group** | Either app can create a group, invite people or join. Everyone can exchange text, emoticons and pictures in the same group. To invite people from Teahouse, open **Contacts → NeiWangTong contacts → Create a Neiwangtong group**. |
 
-If a colleague pastes a Windows screenshot into Neiwangtong and adds “look at the top right,” Teahouse displays the picture and caption in the same order. Recent messages in these chats last for the current session. Groups you have joined return after a restart. Interoperability has been tested with **Neiwangtong Classic 3.4.3055** for Windows. [Compatibility details and test notes](docs/en/nwt-compat-design.md)
+If a colleague pastes a Windows screenshot into Neiwangtong and adds “look at the top right,” Teahouse displays the picture and caption in the same order. Some built-in emoticons appear as still images or by their original names.
+
+Recent messages in these chats last for the current session. Groups you have joined return after a restart. Interoperability has been tested with **Neiwangtong Classic 3.4.3055** for Windows. [Compatibility details and test notes](docs/en/nwt-compat-design.md)
 
 ## When everyone uses Teahouse
 
