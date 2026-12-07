@@ -617,16 +617,16 @@ jobs:
 
           VERSION="${CURRENT_TAG#v}"
 
-          # 优先以上一个 GitHub Release 为范围起点；若查询失败，再退回本地 tag。
+          # 从上一个正式版开始列变更，兼容测试包有独立的预发行标签。
           PREV_TAG=$(
-            gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName \
+            gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName \
               --jq '.[].tagName' 2>/dev/null \
-              | grep -v "^${CURRENT_TAG}$" \
+              | grep -Fxv "$CURRENT_TAG" \
               | head -1 \
               || true
           )
           if [ -z "$PREV_TAG" ]; then
-            PREV_TAG=$(git tag -l --sort=-creatordate | grep -v "^${CURRENT_TAG}$" | head -1 || true)
+            PREV_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "${CURRENT_TAG}^" 2>/dev/null || true)
           fi
 
           if [ -n "$PREV_TAG" ]; then

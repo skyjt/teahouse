@@ -51,6 +51,7 @@ Moving a file or sending a short message inside an office network should be effo
 
 ## Features
 
+- **Native Neiwangtong interoperability** — Enable Neiwangtong compatibility in Settings → Network to discover Neiwangtong contacts. Exchange text, emoticons, pictures, files and window nudges in private chats, and text, emoticons and pictures in native groups.
 - **Zero-configuration peer discovery** — UDP broadcast discovers online peers on the same subnet automatically. Peers communicate directly without deploying a central server or manually configuring IP addresses.
 - **Cross-subnet communication & LAN self-updates** — Supports manual peer IP addition and CIDR subnet scanning; saved scan ranges are shared among online peers at a low rate; provides a global subnet scan trigger with real-time progress; supports P2P package requests for LAN-based self-updating.
 - **Messaging & group collaboration** — Direct chats and multi-user discussion groups; text, local images, pasted screenshots, Twemoji SVG graphics, and custom sticker collections; delivery acknowledgments, offline queuing with automatic retry upon reconnection, 2-minute message recall, message forwarding, quote replies with jump-to-source navigation, and @ mentions in groups; synchronized group descriptions (≤200 characters) and announcements (≤1024 characters); window nudge alerts.
