@@ -54,9 +54,6 @@ head { display: none; }
   --control-edge: #c6d3e0;
   --line: #dce3eb;
   --online: #36788a;
-  --presence-online-fill: #35e75e;
-  --presence-online-edge: #166c32;
-  --presence-offline-edge: #69778a;
   --online-weak: #edf5f8;
   --offline: #b6bec9;
   --danger: #ac394a;
@@ -105,9 +102,6 @@ html[data-theme='dark'] {
   --control-edge: #465a72;
   --line: #334154;
   --online: #76bdd0;
-  --presence-online-fill: #45f36f;
-  --presence-online-edge: #99ffaf;
-  --presence-offline-edge: #8c99aa;
   --online-weak: #233c49;
   --offline: #657285;
   --danger: #ffa8a0;

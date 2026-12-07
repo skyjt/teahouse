@@ -68,7 +68,7 @@ const english: Record<string, string> = {
   "未读": "Unread",
   "跨网段或网络禁止广播时，可以添加对方的 IPv4 地址。": "For other subnets or networks that block broadcasts, add the peer’s IPv4 address.",
   "手动地址": "Manual addresses",
-  "在本机网段自动发现，当前在线 {0} 人。": "Discovering this subnet automatically. {0} online.",
+  "同网段自动发现，当前在线 {0} 人。点「刷新」可查找已保存网段的联系人。": "Discovering this subnet automatically. {0} online. Select Refresh to search saved subnets.",
   "内网通兼容": "Neiwangtong compatibility",
   "内网通联系人": "NeiWangTong contacts",
   "内网通": "Neiwangtong",

@@ -51,7 +51,7 @@ function openNetworkSettings(): void {
     <header class="nwt-head">
       <div>
         <h2>{{ tr('内网通联系人') }}</h2>
-        <p v-if="view.running">{{ tr('在本机网段自动发现，当前在线 {0} 人。', { 0: online }) }}</p>
+        <p v-if="view.running">{{ tr('同网段自动发现，当前在线 {0} 人。点「刷新」可查找已保存网段的联系人。', { 0: online }) }}</p>
         <p v-else>{{ tr('内网通兼容已关闭。可在「设置 → 网络」中开启。') }}</p>
       </div>
       <button type="button" class="settings-link" @click="openNetworkSettings">{{ tr('网络设置') }}</button>
