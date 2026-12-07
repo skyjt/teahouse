@@ -1,179 +1,114 @@
 <div align="center">
 
-<p><a href="README.md">简体中文</a> · <b>English</b></p>
+<img src="build/icons/pantry-logo-icon.png" width="64" height="64" alt="" />
 
-<img src="build/icons/pantry-logo-icon.png" alt="Teahouse logo" width="120" height="120" />
+<h1>Teahouse · 茶话间</h1>
 
-<h1>茶话间 &nbsp;·&nbsp; Teahouse</h1>
+<p>Message a colleague, paste a screenshot or send a folder across your LAN.<br />Windows, Linux and Mac users can work together without an account or a server.</p>
 
-<p><b>Chat and transfer files across a LAN, with no Internet connection or server</b></p>
-
-<p>
-  <a href="https://github.com/skyjt/teahouse/releases/latest">
-    <img src="https://img.shields.io/github/v/release/skyjt/teahouse?style=flat-square&label=latest&color=3D8B6B&logo=github&logoColor=white" alt="Latest release" />
-  </a>
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />
-  </a>
-  <a href="https://github.com/skyjt/teahouse/releases">
-    <img src="https://img.shields.io/badge/platform-Windows%207%2B%20%7C%20Linux%20%7C%20macOS-0366d6?style=flat-square" alt="Supported platforms" />
-  </a>
-  <img src="https://img.shields.io/badge/Electron-22-47848F?style=flat-square&logo=electron&logoColor=white" alt="Electron 22" />
-</p>
-
-<p>
-  <a href="#why-teahouse">Why Teahouse</a>
-  &nbsp;·&nbsp;
-  <a href="#features">Features</a>
-  &nbsp;·&nbsp;
-  <a href="#platform-support">Platforms</a>
-  &nbsp;·&nbsp;
-  <a href="#installation">Installation</a>
-  &nbsp;·&nbsp;
-  <a href="#usage">Usage</a>
-  &nbsp;·&nbsp;
-  <a href="#how-it-works">How it works</a>
-  &nbsp;·&nbsp;
-  <a href="#security">Security</a>
-  &nbsp;·&nbsp;
-  <a href="#development">Development</a>
-</p>
+<p><strong><a href="#download-teahouse">Download 0.70.0</a></strong> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
 
 </div>
 
----
+## Download Teahouse
 
-Start Teahouse on computers connected to the same local network and they discover each other automatically. Open a peer to chat or transfer files directly. No cloud account, central server, telemetry, or Internet access is involved. Teahouse is designed for corporate intranets, isolated networks, and laboratories where external connectivity is limited or prohibited.
+Choose a **0.70.0** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
 
-## Why Teahouse
+| Your computer | Installer |
+| --- | --- |
+| **Windows 7 SP1 or later** | [64-bit installer][win64] · [32-bit installer][win32] |
+| **UnionTech UOS 20 / Debian 10 or later** | [x64 .deb][deb64] · [ARM64 .deb][debarm] |
+| **macOS 12 or later** | [Apple silicon (M-series)][macarm] · [Intel][macintel] |
 
-Moving a file or sending a short message inside an office network should be effortless. Existing tools often miss at least one requirement: commercial solutions require licensing fees, Neiwangtong provides only Windows binaries without support for domestic UOS or macOS, and iptux presents a steeper learning curve for regular office users. Teahouse aims for an open-source, serverless, zero-configuration experience across Windows 7, domestic UOS deployments, Linux, and macOS.
+The release page also has portable Windows builds, Linux AppImages, macOS ZIPs and SHA-256 checksums for each package. [Latest stable release](https://github.com/skyjt/teahouse/releases/latest)
 
-## Features
+<details>
+<summary>Which Mac installer do I need, and how do I open it the first time?</summary>
 
-- **Native Neiwangtong interoperability** — Enable Neiwangtong compatibility in Settings → Network to discover Neiwangtong contacts. Exchange text, emoticons, pictures, files and window nudges in private chats, and text, emoticons and pictures in native groups.
-- **Zero-configuration peer discovery** — UDP broadcast discovers online peers on the same subnet automatically. Peers communicate directly without deploying a central server or manually configuring IP addresses.
-- **Cross-subnet communication & LAN self-updates** — Supports manual peer IP addition and CIDR subnet scanning; saved scan ranges are shared among online peers at a low rate; provides a global subnet scan trigger with real-time progress; supports P2P package requests for LAN-based self-updating.
-- **Messaging & group collaboration** — Direct chats and multi-user discussion groups; text, local images, pasted screenshots, Twemoji SVG graphics, and custom sticker collections; delivery acknowledgments, offline queuing with automatic retry upon reconnection, 2-minute message recall, message forwarding, quote replies with jump-to-source navigation, and @ mentions in groups; synchronized group descriptions (≤200 characters) and announcements (≤1024 characters); window nudge alerts.
-- **High-speed P2P file transfers** — Direct TCP peer-to-peer transfers maximize LAN physical bandwidth; supports single files, multi-file selections, and full directory trees; resume interrupted transfers and review comprehensive transfer history; 24-hour expiration window closes outdated transfers automatically.
-- **Shared file cabinet (third main tab)** — Open My file cabinet to see the contents of your shared local folder. Under Who has access, set individual permissions and the default for everyone else. Select a colleague to browse, download multiple items, or choose where to save them. Colleagues with upload access can drop files or folders into your cabinet. Recently received shows where their uploads were saved.
-- **Standalone image viewer & offline OCR** — Independent image viewer with smooth zooming, double-click mouse-anchored zooming, rotation, and window centering; browse chat image history seamlessly using previous/next navigation buttons; built-in PaddleOCR (PP-OCRv6 tiny + onnxruntime-web WASM) fully offline text recognition engine; directly select, drag across lines, and copy text on top of the original image, plus one-click copy of all recognized text; session-level in-memory caching restores the text selection layer instantly.
-- **Built-in screenshot utility** — One-key global shortcut capture; rectangular selection, pencil, arrows, mosaic, and in-place single-line text annotations. Save the annotated selection directly as a local PNG. Includes a magnifier and coordinate/color inspector; compatible with Linux Wayland and X11 environments.
-- **View-only screen assistance** — Request from a private chat; the peer consents and selects a screen each time. An independent viewer provides Auto and 3/5/10 fps modes with immediate stop. Plaintext LAN transport; local loopback and synthetic Electron capture are validated, while physical-screen permissions and target performance remain pending. See [technical boundaries](docs/en/tech-design.md#remote-view).
-- **Local history & full-text search** — Use the sidebar to search all chats, or choose Find in chat in a conversation header (Ctrl+F, ⌘F on Mac). Find messages and filenames, filter by sender or date, and select a result to read the surrounding conversation alongside the list. Chat data supports local backup export and device migration.
-- **Bilingual interface switching** — Native support for Simplified Chinese and English; switch instantly across all active windows via Settings → General → Language; fresh installations initialize automatically based on system locale.
-- **LAN security boundary** — Globally appends `--no-proxy-server` at startup to bypass any system or environment proxies; zero external network requests, zero telemetry, and zero remote CDN dependencies; context isolation and Chromium sandboxing enabled in renderers; strict network packet allowlist validation; destination path traversal sanitization; inline chat images bounded to ≤8192px and ≤32 megapixels; strict log sanitization keeping message bodies and file contents out of logs.
+Choose **About This Mac** from the Apple menu and check **Chip** or **Processor**. Open the matching DMG and drag Teahouse to Applications. The Mac build is unsigned. If macOS blocks the copy you downloaded from this project’s release page, choose **Open Anyway** in **System Settings → Privacy &amp; Security**. On macOS 12, use **System Preferences → Security &amp; Privacy → General**.
 
-## Platform support
-
-| Platform | Supported versions | Architectures | Packages | Hardware-tested coverage |
-|---|---|---|---|---|
-| Windows | Windows 7 SP1 through Windows 11 | x64 / ia32 | NSIS installer, portable executable | Windows 7 x64; ia32 build verified |
-| UnionTech UOS / Kylin | UOS 20 and later, Kylin V10 | x64 / arm64 | `.deb` | UOS 20 x64; arm64 build verified |
-| macOS | macOS 12 Monterey and later | Apple Silicon | `.dmg`, `.zip` | macOS 12+ / Apple Silicon |
-| Debian / Ubuntu and related distributions | Debian 10 Buster and later | x64 / arm64 | `.deb`, AppImage | Build verified |
-
-The hardware-tested column distinguishes an installation and messaging test on the named operating system from CI-only package validation.
-
-Electron is pinned to **22.3.27**, the final major release supporting Windows 7. This compatibility baseline is permanent. See [Contributing](CONTRIBUTING.en.md#hard-constraints) before changing dependencies or runtime code.
-
-## Installation
-
-Download the package for your platform from [GitHub Releases](https://github.com/skyjt/teahouse/releases).
-
-**Windows** — Choose the x64 or ia32 NSIS installer for your system, or use the matching portable executable. Windows 7 requires **SP1**. If a signed build is used on an unpatched Windows 7 installation, install KB4474419 first.
-
-**Linux** — Use the `.deb` package on Debian, Ubuntu, UOS, Kylin, and compatible distributions. For other distributions, mark the AppImage executable and run it:
-
-```bash
-chmod +x Teahouse-*.AppImage
-./Teahouse-*.AppImage
-```
-
-**macOS** — Open the `.dmg` and drag Teahouse into Applications. An unsigned or unnotarized intranet build may require approval under System Settings → Privacy & Security. You can also remove the quarantine attribute in terminal:
+You can also run the following command for the copy you just moved to Applications, then open Teahouse.
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Teahouse.app
 ```
 
-## Usage
+</details>
 
-1. Start Teahouse on each device connected to the LAN. Peers on the same subnet appear automatically in the left contact list.
-2. Select a peer to start a private chat, click the plus icon to create a discussion group, or drag files and folders into the chat window to send them.
-3. Open File cabinet and choose a colleague to get their files. To share your own, choose a local folder in My file cabinet, then grant download or upload access under Who has access.
-4. **Cross-subnet communication**: For routed subnets where UDP broadcast does not cross boundaries, add peer IPs or configure CIDR scan ranges in Settings → Network. Saved ranges are shared at a low rate among online peers. Click the refresh button at the bottom of the navigation rail to scan all ranges with live progress.
-5. **Image viewing & text recognition**: Double-click an image in chat to open the standalone viewer, use the side arrows to navigate session image history, or click "Recognize Text" to select and copy text directly from the image.
-6. Allow the application through the operating-system firewall when prompted. Default ports are UDP `17878` and TCP `17879`.
+![Teahouse in use. Three colleagues share the agenda in a design review group, quote a message and agree to put the notes in the file cabinet.](assets/readme/chat-en.png)
 
-## How it works
+## Start your first conversation
 
-Each client is an equal peer (P2P), with **no central server**:
+1. **Open Teahouse on both computers.** Connect to the same subnet and choose a nickname your colleague will recognize. If the firewall prompts you, allow access on your office LAN.
+2. **Double-click your colleague in Contacts.** Send a greeting, then paste a screenshot into the message box. To share work, drag a file or a whole folder into the chat.
+3. **Give a discussion its own group.** Click the plus button above the chat list and choose your teammates. You can @mention someone or quote a message when you reply.
 
-```text
-Renderer process (UI) — session list, chat panel, shared file cabinet, image viewer, settings
-   │  IPC exposed exclusively through context-isolated preload bridges
-Main process
-   ├─ Network (Net)     : UDP discovery & heartbeat, UDP+ACK / TCP message channel, TCP file transfer
-   ├─ Services          : contacts, groups, file cabinet service, offline delivery queue
-   ├─ Storage (Store)   : SQLite (WAL mode + FTS index, persisting history, groups, grants, and transfers)
-   └─ Desktop (System)  : tray, notifications, global shortcuts, OCR coordination & window management
-```
+## Chat with Neiwangtong users
 
-| Channel / Component | Transport | Default ports | Purpose |
-|---|---|---|---|
-| Peer Discovery | UDP broadcast & unicast | 17878 | Online announcement, response, heartbeat, offline exit, and subnet exchange |
-| Control & Short Messages | UDP with ACK/retry | 17878 | Text messages, delivery receipts, recall, window nudges, group events, cabinet metadata |
-| Long Message Channel | Direct TCP | 17879 | Fallback channel for lengthy messages exceeding UDP MTU |
-| File & Data Transfer | Direct TCP | 17879 | Chunked verified file/folder transfers, cabinet uploads/downloads, LAN P2P self-updates |
+As of 0.70.0, you can chat with a colleague who uses Neiwangtong (内网通) for Windows while they stay in their usual app. Teahouse speaks its native protocol. The two apps can discover each other on the same subnet and communicate directly, with no bridge to deploy.
 
-The discovery sequence takes inspiration from IP Messenger, while Teahouse uses its own UTF-8 JSON protocol and does not claim wire compatibility with legacy ipmsg clients.
+Enable **Neiwangtong compatibility** during setup or under **Settings → Network → Client interoperability**. Contacts carry a **Neiwangtong** label. Open a conversation to see the actions available there.
 
-## Security
+| Conversation | What you can do |
+| --- | --- |
+| **One to one** | Exchange Chinese or English text, emoticons and pictures. Send a file or nudge the other person’s window. The sender sees when a file is saved or declined. |
+| **Native Neiwangtong group** | Either app can create a group, invite people or join. Everyone can exchange text, emoticons and pictures in the same group. To invite people from Teahouse, open **Contacts → NeiWangTong contacts → Create a Neiwangtong group**. |
 
-- **Strict LAN boundary** — All communication is strictly bounded to the local network; `--no-proxy-server` is appended at startup to bypass system proxies; zero external calls, telemetry, or remote updates.
-- **Minimal renderer attack surface** — Renderers load locally packaged resources only. `contextIsolation` and Chromium sandboxing are enforced, `nodeIntegration` is disabled, window navigation and opening are denied, and strict CSP is applied.
-- **Untrusted input validation** — Incoming network packets undergo strict schema and length allowlist validation; unknown message types are ignored gracefully; inline images are bounded to ≤8192px and ≤32 megapixels to prevent decoder OOM.
-- **Safe file persistence** — Incoming file names are sanitized against path traversal; files are saved exclusively to user-selected or isolated subdirectories with automatic conflict renaming to prevent overwrites; cabinet uploads are restricted to dedicated peer folders.
-- **Operational log sanitization** — Message contents and transferred file data are never written to disk logs; only transaction IDs, status codes, and file byte sizes are recorded.
-- **Physical LAN trust model** — Teahouse adopts the unencrypted LAN transmission model of classic tools like IP Messenger and iptux, intended for operation within trusted intranet perimeters and isolated laboratory networks.
+If a colleague pastes a Windows screenshot into Neiwangtong and adds “look at the top right,” Teahouse displays the picture and caption in the same order. Recent messages in these chats last for the current session. Groups you have joined return after a restart. Interoperability has been tested with **Neiwangtong Classic 3.4.3055** for Windows. [Compatibility details and test notes](docs/en/nwt-compat-design.md)
 
-## Development
+## When everyone uses Teahouse
 
-- [Contributing](CONTRIBUTING.en.md) covers setup, builds, tests, hard constraints, and release packaging.
-- [Development guide](DEVELOPMENT.en.md) explains architecture, data flow, and extension points.
-- [Documentation index](docs/en/README.md) links the English requirements, protocol, UI, technical design, handoff, compatibility, and optimization documents.
+| When you need to… | Try this |
+| --- | --- |
+| **Copy a reference number from a screenshot** | Double-click a chat picture, choose **Recognize text**, then select and copy the words on the image. Recognition runs on your own computer, even offline. |
+| **Give teammates the latest version of a file** | Choose a folder in **My file cabinet**. Under **Who has access**, grant individual colleagues download or upload access. Files they send to the cabinet appear under **Recently received**. |
+| **Find last week’s decision** | Press `Ctrl+F` in the conversation (`⌘F` on Mac). Search by keyword, filename, sender or date, then select a result to read the original message. |
+| **Show a colleague what’s on your screen** | Ask them to request a screen view in a private chat. You approve it, pick the screen and can stop at any time. The viewer has read-only access. |
 
-Please report bugs and feature requests through [GitHub Issues](https://github.com/skyjt/teahouse/issues).
+## Troubleshooting
 
-## Related projects
+<details>
+<summary>A colleague is missing from Contacts</summary>
 
-- [IP Messenger](https://ipmsg.org/) — the original LAN messaging protocol that inspired the discovery model.
-- [iptux](https://github.com/iptux-src/iptux) — an open-source IP Messenger-compatible client for Linux.
-- FeiQ and Neiwangtong — popular Windows LAN messengers used as product references.
+Check that both computers are on the same office subnet and that their firewalls allow Teahouse. Between two Teahouse clients, the default ports are UDP 17878 and TCP 17879. Across a routed network, add the other computer’s IP address or subnet in **Settings → Network**.
 
-## Third-party resources
+For a Neiwangtong contact, check that compatibility is on. If the network blocks broadcasts, open **Contacts → NeiWangTong contacts** and add their IPv4 address. Settings also reports local port conflicts.
 
-Standard renderer controls use [Naive UI](https://github.com/tusen-ai/naive-ui) 2.43.2 (locally bundled, MIT). Built-in avatar and emoji compatibility rendering uses a locally bundled subset of [Twemoji](https://github.com/jdecked/twemoji) (CC-BY 4.0). Built-in offline OCR uses PaddleOCR models and onnxruntime-web. See [Third-party notices](THIRD_PARTY_NOTICES.en.md).
+</details>
 
-## License
+<details>
+<summary>A picture from Neiwangtong didn’t arrive. What should I include in a report?</summary>
 
-Copyright © 2026 skyjt.
+If the picture offers a retry, click it while the sender is still online. Include both app versions, the time, whether it was a private or group chat, and whether the sender pasted a screenshot, picked an image file or used a built-in emoticon.
 
-Starting with version 0.37.0, Teahouse source code and binary distributions are licensed under the [GNU General Public License v3.0 only](LICENSE), SPDX identifier `GPL-3.0-only`. MIT rights granted for version 0.36.8 and earlier remain valid. Third-party components and artwork retain the licenses listed in [Third-party notices](THIRD_PARTY_NOTICES.en.md).
+Use **Settings → About → Diagnostics and feedback → Export diagnostics** to save a local ZIP. Network addresses are anonymized by default. You decide whether to attach the ZIP. [Report an issue](https://github.com/skyjt/teahouse/issues)
 
+</details>
 
-## Diagnostics and feedback (since v0.60.0)
+<details>
+<summary>Where can I find the logs if Teahouse won’t open?</summary>
 
-After a problem, open **Settings → About → Diagnostics and feedback → Export diagnostics**, save a local ZIP and attach it to your Issue manually. **Copy environment info** supplies a redacted summary. Include the time, steps and expected result; for file/image issues, export from both peers and label sender/receiver.
+Recent logs are stored as `.jsonl` files in these directories.
 
-Bundles include versions, OS/architecture/session details, known listener/permission status and recent events. Logs retain up to **seven days and 10 MiB**, excluding chat text, filenames/file contents, screen images, clipboard contents, credentials and raw error messages. Nodes and addresses are aliased by default. The unchecked **Include real network addresses** option adds addresses observed during this run only; confirm they can be shared before posting public attachments. Copied information always stays redacted. The app never uploads or contacts an external service.
+- Windows　`%APPDATA%\茶话间\logs`
+- Linux / UOS　`${XDG_CONFIG_HOME:-~/.config}/茶话间/logs`
+- macOS　`~/Library/Application Support/茶话间/logs`
 
-If the app cannot open, retrieve `.jsonl` files from `logs`, not the complete data directory, database or `identity-salt`:
+</details>
 
-| Platform | Default log location |
-|---|---|
-| Windows | `%APPDATA%\茶话间\logs` |
-| Linux / UOS / Kylin | `${XDG_CONFIG_HOME:-~/.config}/茶话间/logs` |
-| macOS | `~/Library/Application Support/茶话间/logs` |
+### Data and network
 
-Development instances use `PANTRY_USER_DATA/logs` when overridden. Restarted apps can export retained previous-run records. An unclean marker does not establish a crash cause; native crashes/power loss may leave no stack. If logging fails, bounded in-memory records last until exit and the summary reports persistence errors. Packaging runs only during export, with no per-frame logging or continuous performance monitoring.
+Teahouse-to-Teahouse chat history stays on your computer. Messages and files travel directly between devices. The app does not upload chat content or usage statistics. LAN traffic is **unencrypted**, so use Teahouse on a trusted network. [Protocol documentation](docs/en/protocol.md)
+
+### Development and license
+
+To build from source, read the [contributing guide](CONTRIBUTING.en.md). For networking, storage and the desktop app, see the [architecture guide](DEVELOPMENT.en.md) and [documentation index](docs/en/README.md).
+
+Teahouse has used GPL-3.0-only since 0.37.0. MIT rights already granted for 0.36.8 and earlier remain valid. Third-party UI components, artwork and OCR resources retain their respective licenses. [Project license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.en.md)
+
+[win64]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-win-x64-setup.exe
+[win32]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-win-ia32-setup.exe
+[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-linux-amd64.deb
+[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-linux-arm64.deb
+[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-mac-arm64.dmg
+[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-mac-x64.dmg
