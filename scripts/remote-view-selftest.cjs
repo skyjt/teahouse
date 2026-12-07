@@ -40,10 +40,35 @@ async function freePort(type) {
     server.listen(0, '127.0.0.1', () => { const port = server.address().port; server.close(() => resolve(port)) })
   })
 }
+// Exercise the Linux lock monitor against this test's private session. Never lock the host desktop.
+function makeLockControl(directory, powerMonitor) {
+  if (process.platform !== 'linux') {
+    return locked => powerMonitor.emit(locked ? 'lock-screen' : 'unlock-screen')
+  }
+  const state = path.join(directory, 'lock-state')
+  const events = path.join(directory, 'lock-events')
+  fs.writeFileSync(state, 'false')
+  fs.writeFileSync(events, 'The name com.deepin.SessionManager is owned by :1.20\n')
+  fs.writeFileSync(path.join(directory, 'gdbus'), `#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+case "$1:$4" in
+  call:com.deepin.SessionManager) printf '(<%s>,)\\n' "$(cat lock-state)" ;;
+  monitor:com.deepin.SessionManager) exec tail -n +1 -s 0.1 -f lock-events ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 })
+  process.env.PATH = directory + path.delimiter + process.env.PATH
+  return locked => {
+    fs.writeFileSync(state, String(locked))
+    fs.appendFileSync(events, `/com/deepin/SessionManager: com.deepin.SessionManager.LockedChanged (${locked},)\n`)
+  }
+}
+
 async function run() {
   const { app, BrowserWindow, desktopCapturer, session, systemPreferences, globalShortcut, powerMonitor, screen } = require('electron')
   if (process.env.PANTRY_SCREEN_SOFTWARE) app.disableHardwareAcceleration()
   const directory = process.argv[2], fixture = require(path.join(directory, 'fixture.cjs'))
+  const setDesktopLocked = makeLockControl(directory, powerMonitor)
   const data = path.join(directory, 'data')
   const ports = await Promise.all(['udp', 'tcp', 'udp', 'tcp'].map(freePort))
   const [appUdp, appTcp, peerUdp, peerTcp] = ports
@@ -169,7 +194,7 @@ async function run() {
   const availability = await main.webContents.executeJavaScript('window.pantry.getScreenAvailability()')
   assert.equal(availability.view, true, JSON.stringify(availability))
   await main.webContents.executeJavaScript('document.querySelector(".conv").click()')
-  await until(() => main.webContents.executeJavaScript('!!document.querySelector("button[aria-label=查看屏幕]")'), '私聊查看入口')
+  await until(() => main.webContents.executeJavaScript('!!document.querySelector("button[aria-label=查看屏幕]:enabled")'), '私聊查看入口可用')
   const requestedPeer = () => main.webContents.executeJavaScript('document.querySelector("button[aria-label=查看屏幕]").focus(); document.querySelector("button[aria-label=查看屏幕]").click()')
   const screenRecords = () => main.webContents.executeJavaScript(`window.pantry.pageMessages(${JSON.stringify('single:' + peerId)}, null, 50).then(rows => rows.filter(row => row.screenRef))`)
   async function assertCardAlignment(count) {
@@ -395,10 +420,10 @@ async function run() {
   const beforeFallback = displayed
   peer.setMode(peer.getState().sessionId, 'economy')
   await until(() => displayed >= beforeFallback + 8, '动态约束失败保留可用采集')
-  powerMonitor.emit('lock-screen')
+  setDesktopLocked(true)
   await until(() => sharer.isDestroyed() && peer.getState()?.phase === 'ended', '锁屏销毁采集宿主')
   const stopped = displayed; await pause(300); assert.equal(displayed, stopped)
-  powerMonitor.emit('unlock-screen')
+  setDesktopLocked(false)
   assert.equal(peer.getState()?.phase, 'ended', '解锁不恢复会话')
   await pause(Math.max(0, 20030 - (Date.now() - inviteSentAt)))
   assert.deepEqual(peer.request(appState.nodeId), { ok: true })
