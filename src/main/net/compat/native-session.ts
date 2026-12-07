@@ -18,6 +18,7 @@ interface Options {
   identity: () => { nick: string; uid: string }
   changed: () => void
   onNudge: () => void
+  scanScope?: () => { scanRanges: string[]; manualPeers: string[] }
   interfaces?: () => LanInterface[]
 }
 type FileState = NonNullable<NwtMessage['file']>['state']
@@ -72,7 +73,7 @@ export class NativeSession {
   }
 
   private config() {
-    return { ...this.opts.identity(), targets: [...this.targets], interfaces: (this.opts.interfaces ?? activeLanInterfaces)() }
+    return { ...this.opts.identity(), ...this.opts.scanScope?.(), targets: [...this.targets], interfaces: (this.opts.interfaces ?? activeLanInterfaces)() }
   }
 
   setEnabled(enable: boolean): Promise<void> {
@@ -330,6 +331,7 @@ export class NativeSession {
   }
 
   refresh(): void { this.write('configure', this.config()) }
+  prepareRangeScan(cidr: string): void { this.write('scanRange', { cidr }) }
   probe(ip: string): void { if (validNwtTarget(ip)) this.write('probe', { ip }) }
   replaceTargets(items: string[]): void {
     this.targets = new Set(items.filter(validNwtTarget).slice(0,32))

@@ -6,13 +6,13 @@
 
 <p>在同一局域网里聊天、贴截图、传文件。<br />Windows、macOS 和 Linux（含统信 UOS）可以一起用，无需账号或服务器。</p>
 
-<p><strong><a href="#下载茶话间">下载 0.70.0</a></strong> &nbsp;·&nbsp; <a href="#和内网通同事聊天">内网通互通</a> &nbsp;·&nbsp; <a href="README.en.md" lang="en">English</a></p>
+<p><strong><a href="#下载茶话间">下载 0.70.1</a></strong> &nbsp;·&nbsp; <a href="#和内网通同事聊天">内网通互通</a> &nbsp;·&nbsp; <a href="README.en.md" lang="en">English</a></p>
 
 </div>
 
 ## 下载茶话间
 
-下表可直接下载 **0.70.0**。如果要把软件带进隔离网，可以提前下载对应的安装包，拷进内网后安装。
+下表可直接下载 **0.70.1**。如果要把软件带进隔离网，可以提前下载对应的安装包，拷进内网后安装。
 
 | 你的电脑 | 选择安装包 |
 | --- | --- |
@@ -40,12 +40,12 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 ## 第一次和同事聊天
 
 1. **各自在电脑上打开茶话间。** 连入同一个网段，在首次向导里填一个同事认得的昵称。系统询问网络权限时，允许茶话间访问办公局域网。
-2. **在「通讯录」双击同事的名字。** 先发一句话，再把一张截图粘进输入框。要发资料，可以把文件或整个文件夹拖进聊天窗口。
+2. **在「通讯录」双击同事的名字。** 亮绿实心点表示在线，灰色空心环表示离线。先发一句话，再把一张截图粘进输入框。要发资料，可以把文件或整个文件夹拖进聊天窗口。
 3. **把讨论留在一个群里。** 在会话列表上方点「＋」发起讨论组，再选择同事。群里可以 @ 成员，也可以引用某条消息回复。
 
 ## 和内网通同事聊天
 
-从 0.70.0 起，同事用 Windows 内网通，你用茶话间，双方都能在自己的客户端里聊天。茶话间直接使用内网通原生协议，双方可以在同一网段互相发现，无需部署桥接。
+从 0.70.0 起，同事用 Windows 内网通，你用茶话间，双方都能在自己的客户端里聊天。茶话间直接使用内网通原生协议，同网段自动发现。从 0.70.1 起，不同网段也可按茶话间保存的网段查找同事。
 
 在首次向导选择「内网通兼容」，或在 **设置 → 网络 → 客户端互通** 打开「内网通兼容」。通讯录会给对方加上「内网通」标记，打开会话就能看到当前可用的按钮。
 
@@ -53,6 +53,8 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 | --- | --- |
 | **和一个人私聊** | 收发中英文文字、表情和图片，发送文件或窗口震动。接收方保存或拒收文件后，发送方能看到结果。 |
 | **在内网通原生群里** | 双方都可以建群、邀请和入群，在同一个群里收发文字、表情和图片。在茶话间，从「通讯录 → 内网通联系人 → 新建内网通群」发起邀请。 |
+
+给内网通同事发文件时，可以在本机复制一个或多个文件，在私聊输入框按 `Ctrl+V`（Mac 用 `⌘V`）。确认「待发送附件」里的文件名，再按发送。
 
 同事在内网通里粘贴 Windows 截图，再补一句“请看右上角”，茶话间会按发送顺序显示图片和文字。部分内置表情会显示为静态图或原名称。
 
@@ -74,7 +76,7 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 
 先确认两台电脑连在同一办公网段，防火墙允许茶话间通过。两端都用茶话间时，默认使用 UDP 17878 和 TCP 17879。隔着路由器时，可在「设置 → 网络」添加对方的 IP 或所在网段。
 
-寻找内网通用户时，先看兼容开关是否显示「已开启」。如果办公网限制广播，可在「通讯录 → 内网通联系人」添加对方的 IPv4 地址。设置页也会提示本机端口是否被占用。
+寻找内网通用户时，先看兼容开关是否显示「已开启」。在不同网段时，把对方的 IPv4 网段加入「设置 → 网络」。若使用「批量添加网段」，导入后在「通讯录 → 内网通联系人」点「刷新」，核对列表后点「开始扫描」。只知道一位同事的 IP，也可以在该联系人页直接添加。跨网段发现需要两端路由可达，并允许 UDP 9011（发现）和 UDP 9012（会话）双向通信。
 
 </details>
 
@@ -108,9 +110,9 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 
 茶话间自 0.37.0 起采用 GPL-3.0-only，0.36.8 及更早版本已授予的 MIT 权利继续有效。界面、表情和离线 OCR 使用的第三方资源各自保留原许可。[项目许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-[win64]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-win-x64-setup.exe
-[win32]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-win-ia32-setup.exe
-[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-linux-amd64.deb
-[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-linux-arm64.deb
-[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-mac-arm64.dmg
-[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-mac-x64.dmg
+[win64]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-win-x64-setup.exe
+[win32]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-win-ia32-setup.exe
+[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-linux-amd64.deb
+[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-linux-arm64.deb
+[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-mac-arm64.dmg
+[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-mac-x64.dmg

@@ -77,7 +77,7 @@ interface ConversationDraft {
   text: string
   mentionIds: string[]
   replyToId: string | null
-  attachments: Pick<PendingAttachment, 'file' | 'name' | 'path'>[]
+  attachments: Pick<PendingAttachment, 'file' | 'name' | 'path' | 'size'>[]
 }
 
 export const useChatStore = defineStore('chat', {

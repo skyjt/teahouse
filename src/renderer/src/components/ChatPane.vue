@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PresenceDot from './PresenceDot.vue'
 import { tr } from '../utils/i18n'
 import type { ScreenState, ScreenAvailability } from '../../../shared/remote-view'
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -457,7 +458,7 @@ function saveConversationDraft(): void {
     mentionIds: [...mentionIds.value],
     replyToId: replyToId.value,
     // 预览 URL 随组件释放，恢复时重新创建；Blob 保持在内存中。
-    attachments: pendingAttachments.value.map(({ file, name, path }) => ({ file, name, path }))
+    attachments: pendingAttachments.value.map(({ file, name, path, size }) => ({ file, name, path, size }))
   }
 }
 watch(() => chatStore.activeConvId, (convId) => {
@@ -469,7 +470,7 @@ watch(() => chatStore.activeConvId, (convId) => {
   draft.value = saved?.text ?? ''
   mentionIds.value = [...(saved?.mentionIds ?? [])]
   replyToId.value = saved?.replyToId ?? null
-  for (const item of saved?.attachments ?? []) attachments.add(item.file, item.name, item.path)
+  for (const item of saved?.attachments ?? []) attachments.add(item.file, item.name, item.path, item.size)
   if (convId) delete chatStore.drafts[convId]
 }, { immediate: true, flush: 'sync' })
 onBeforeUnmount(saveConversationDraft)
@@ -785,6 +786,7 @@ async function submitAttachment(item: PendingAttachment, valid: () => boolean): 
     if (!valid() || !canSendMedia.value || paths.length !== 1) return false
     return item.image ? chatStore.sendImagePath(paths[0]) : chatStore.sendFilePaths(paths)
   }
+  if (!item.file) return false
   const bytes = await item.file.arrayBuffer()
   if (!valid() || !canSendMedia.value) return false
   return chatStore.sendImageBytes(item.name, bytes)
@@ -1524,7 +1526,7 @@ async function onDrop(event: DragEvent): Promise<void> {
               <strong>{{ peer.remark || peer.nick }}</strong>
               <small v-if="peer.remark">{{ tr('昵称：{0}', { 0: peer.nick }) }}</small>
               <span class="profile-status" :class="{ on: peer.online }">
-                <span class="profile-status-dot"></span>
+                <PresenceDot :online="peer.online" decorative />
                 {{ peer.online ? tr('在线') : tr('离线') }}
               </span>
             </span>
@@ -2434,15 +2436,6 @@ async function onDrop(event: DragEvent): Promise<void> {
   color: var(--online);
   background: var(--online-weak);
   border-color: transparent;
-}
-.profile-status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--offline);
-}
-.profile-status.on .profile-status-dot {
-  background: var(--online);
 }
 .profile-rows {
   padding: 10px 0 8px;

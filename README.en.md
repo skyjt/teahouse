@@ -6,13 +6,13 @@
 
 <p>Message a colleague, paste a screenshot or send a folder across your LAN.<br />Windows, Linux and Mac users can work together without an account or a server.</p>
 
-<p><strong><a href="#download-teahouse">Download 0.70.0</a></strong> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
+<p><strong><a href="#download-teahouse">Download 0.70.1</a></strong> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
 
 </div>
 
 ## Download Teahouse
 
-Choose a **0.70.0** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
+Choose a **0.70.1** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
 
 | Your computer | Installer |
 | --- | --- |
@@ -40,12 +40,12 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 ## Start your first conversation
 
 1. **Open Teahouse on both computers.** Connect to the same subnet and choose a nickname your colleague will recognize. If the firewall prompts you, allow access on your office LAN.
-2. **Double-click your colleague in Contacts.** Send a greeting, then paste a screenshot into the message box. To share work, drag a file or a whole folder into the chat.
+2. **Double-click your colleague in Contacts.** A bright green dot means online. A hollow gray ring means offline. Send a greeting, then paste a screenshot into the message box. To share work, drag a file or a whole folder into the chat.
 3. **Give a discussion its own group.** Click the plus button above the chat list and choose your teammates. You can @mention someone or quote a message when you reply.
 
 ## Chat with Neiwangtong users
 
-As of 0.70.0, you can chat with a colleague who uses Neiwangtong (内网通) for Windows while they stay in their usual app. Teahouse speaks its native protocol. The two apps can discover each other on the same subnet and communicate directly, with no bridge to deploy.
+As of 0.70.0, you can chat with a colleague who uses Neiwangtong (内网通) for Windows while they stay in their usual app. Teahouse speaks its native protocol. Contacts appear automatically on the same subnet. From 0.70.1, Teahouse can also look for colleagues across routed subnets saved in its network settings.
 
 Enable **Neiwangtong compatibility** during setup or under **Settings → Network → Client interoperability**. Contacts carry a **Neiwangtong** label. Open a conversation to see the actions available there.
 
@@ -53,6 +53,8 @@ Enable **Neiwangtong compatibility** during setup or under **Settings → Networ
 | --- | --- |
 | **One to one** | Exchange Chinese or English text, emoticons and pictures. Send a file or nudge the other person’s window. The sender sees when a file is saved or declined. |
 | **Native Neiwangtong group** | Either app can create a group, invite people or join. Everyone can exchange text, emoticons and pictures in the same group. To invite people from Teahouse, open **Contacts → NeiWangTong contacts → Create a Neiwangtong group**. |
+
+To send files in a private chat, copy one or more files in your file manager and press `Ctrl+V` (`⌘V` on Mac) in the message box. Review the attachment names and press Send.
 
 If a colleague pastes a Windows screenshot into Neiwangtong and adds “look at the top right,” Teahouse displays the picture and caption in the same order. Some built-in emoticons appear as still images or by their original names.
 
@@ -74,7 +76,7 @@ Recent messages in these chats last for the current session. Groups you have joi
 
 Check that both computers are on the same office subnet and that their firewalls allow Teahouse. Between two Teahouse clients, the default ports are UDP 17878 and TCP 17879. Across a routed network, add the other computer’s IP address or subnet in **Settings → Network**.
 
-For a Neiwangtong contact, check that compatibility is on. If the network blocks broadcasts, open **Contacts → NeiWangTong contacts** and add their IPv4 address. Settings also reports local port conflicts.
+For a Neiwangtong contact, check that compatibility is on. Add their IPv4 subnet in **Settings → Network**. After a bulk import, open **Contacts → NeiWangTong contacts**, click **Refresh**, review the ranges and start the scan. You can also add a single colleague’s IP directly on the contacts page. The subnets need routes in both directions, with UDP 9011 for discovery and UDP 9012 for the session.
 
 </details>
 
@@ -108,9 +110,9 @@ To build from source, read the [contributing guide](CONTRIBUTING.en.md). For net
 
 Teahouse has used GPL-3.0-only since 0.37.0. MIT rights already granted for 0.36.8 and earlier remain valid. Third-party UI components, artwork and OCR resources retain their respective licenses. [Project license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.en.md)
 
-[win64]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-win-x64-setup.exe
-[win32]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-win-ia32-setup.exe
-[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-linux-amd64.deb
-[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-linux-arm64.deb
-[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-mac-arm64.dmg
-[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.70.0/Teahouse-0.70.0-mac-x64.dmg
+[win64]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-win-x64-setup.exe
+[win32]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-win-ia32-setup.exe
+[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-linux-amd64.deb
+[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-linux-arm64.deb
+[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-mac-arm64.dmg
+[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.70.1/Teahouse-0.70.1-mac-x64.dmg

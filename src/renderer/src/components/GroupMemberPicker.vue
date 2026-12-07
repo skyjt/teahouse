@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PresenceDot from './PresenceDot.vue'
 import { tr } from '../utils/i18n'
 import { computed, ref, watch } from 'vue'
 import { NInput } from 'naive-ui'
@@ -121,7 +122,7 @@ defineExpose({ focusSearch })
             :disabled="atPickCap && !selectedIds.includes(p.nodeId)"
             @change="toggle(p.nodeId)"
           />
-          <span class="dot" :class="p.online ? 'on' : 'off'"></span>
+          <PresenceDot :online="p.online" />
           <span class="person" :class="{ 'has-meta': organization }">
             <span class="nm" :title="displayName(p)">{{ displayName(p) }}</span>
             <span v-if="organization" class="meta" :title="organization">
@@ -176,18 +177,6 @@ defineExpose({ focusSearch })
 .pick.disabled {
   opacity: 0.45;
   cursor: default;
-}
-.dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.dot.on {
-  background: var(--online);
-}
-.dot.off {
-  background: var(--offline);
 }
 .person {
   flex: 1;

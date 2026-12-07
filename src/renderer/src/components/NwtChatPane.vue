@@ -10,6 +10,7 @@ import {
   nwtNoticeText,
   type NwtMessage,
   type NwtContact,
+  type NwtClipboardFile,
   type NwtView,
   type NwtResult
 } from '../../../shared/nwt'
@@ -83,7 +84,7 @@ const bubbles = computed(() => messages.value.flatMap<DisplayBubble>(m => {
 }))
 const available = computed(() => props.view.running && props.peer.online && !direct.value?.nativeOnly &&
   (!group.value || group.value.state === 'joined' && !waitingForMember.value))
-const fileCap = computed(() => !!direct.value && (props.view.mode !== 'native' || direct.value.supportsFile))
+const fileCap = computed(() => !!direct.value && (props.view.mode !== 'native' || direct.value.supportsFile === true))
 const imageCap = computed(() => fileCap.value || (props.view.mode === 'native' && !!group.value))
 const clipboardImageCap = computed(() => props.view.mode === 'native' && imageCap.value)
 const imageAction = computed(() => props.view.mode === 'native' ? '发送图片' : '发送图片附件')
@@ -95,9 +96,19 @@ const mac = /Mac/i.test(navigator.platform)
 const sendHint = computed(() => props.sendKey === 'ctrlEnter'
   ? mac ? tr('⌘+Enter 发送，Enter 换行') : tr('Ctrl+Enter 发送，Enter 换行')
   : tr('Enter 发送，Shift+Enter 换行'))
+function inlineAttachment(item: PendingAttachment): boolean {
+  return !item.path || (clipboardImageCap.value && item.image && item.size > 0 && item.size <= NWT_MAX_INLINE_IMAGE_BYTES)
+}
+function supportsAttachment(item: PendingAttachment): boolean {
+  return inlineAttachment(item) ? clipboardImageCap.value : fileCap.value
+}
+const canSendAttachments = computed(() => available.value && pendingAttachments.value.every(supportsAttachment))
+const pasteHint = computed(() => fileCap.value
+  ? clipboardImageCap.value ? '可粘贴截图或文件' : '可粘贴文件'
+  : clipboardImageCap.value ? '可粘贴截图' : '输入消息')
 const sendDisabled = computed(() => busy.value || attachmentsSending.value || !available.value ||
   (!draft.value.trim() && !pendingAttachments.value.length) ||
-  (pendingAttachments.value.length > 0 && !clipboardImageCap.value))
+  !canSendAttachments.value)
 const states: Record<NwtMessage['state'], string> = {
   received: '对方发来', sent: '已发出', partial: '已向部分群成员发出', pending: '等待回执', acknowledged: '对端已回执', unconfirmed: '未收到回执', failed: '发送失败'
 }
@@ -145,19 +156,25 @@ async function action(run: () => Promise<NwtResult>): Promise<boolean> {
 }
 
 async function submitAttachment(target: string, item: PendingAttachment, valid: () => boolean): Promise<boolean> {
-  if (!valid() || !available.value || !clipboardImageCap.value || key.value !== target) return false
-  const bytes = await item.file.arrayBuffer()
-  if (!valid() || !available.value || !clipboardImageCap.value || key.value !== target) return false
-  if (!bytes.byteLength || bytes.byteLength > NWT_MAX_INLINE_IMAGE_BYTES) {
-    notice.value = nwtErrors['image-unavailable']
-    return false
-  }
+  const current = (): boolean => valid() && key.value === target && available.value && supportsAttachment(item)
+  if (!current()) return false
   try {
-    const result = await api.sendNwtImageBytes(target, bytes)
-    if (result !== 'ok' && valid() && key.value === target) notice.value = nwtErrors[result]
+    let result: NwtResult
+    if (item.path) {
+      const [path] = await api.grantFilePaths([item.path])
+      if (!current()) return false
+      result = path ? await api.offerNwtFile(target, inlineAttachment(item) ? 'image' : undefined, path) : 'file-unavailable'
+    } else {
+      if (!item.file) return false
+      const bytes = await item.file.arrayBuffer()
+      if (!current()) return false
+      result = bytes.byteLength && bytes.byteLength <= NWT_MAX_INLINE_IMAGE_BYTES
+        ? await api.sendNwtImageBytes(target, bytes) : 'image-unavailable'
+    }
+    if (result !== 'ok' && current()) notice.value = nwtErrors[result]
     return result === 'ok' || result === 'partial-group'
   } catch {
-    if (valid() && key.value === target) notice.value = nwtErrors.network
+    if (current()) notice.value = nwtErrors.network
     return false
   }
 }
@@ -231,34 +248,71 @@ async function readClipboardImageFallback(token: number, epoch: number): Promise
     if (attachments.isCurrent(token) && epoch === pasteEpoch) notice.value = tr('无法读取剪贴板图片，请重新复制后粘贴。')
   }
 }
+function queueLocalFile(file: Pick<NwtClipboardFile, 'path' | 'name' | 'size'>, blob: File | null): void {
+  const image = IMAGE_FILE_EXTENSIONS.some(ext => file.name.toLowerCase().endsWith(ext))
+  if (!fileCap.value && !(clipboardImageCap.value && image && file.size > 0 && file.size <= NWT_MAX_INLINE_IMAGE_BYTES)) {
+    notice.value = image ? nwtErrors['image-unavailable'] : tr('这个会话不支持接收普通文件。')
+    return
+  }
+  attachments.add(blob, file.name, file.path, file.size)
+}
+
+async function queueNativeSelection(token: number, epoch: number): Promise<boolean> {
+  const selected = await api.readNwtClipboardFiles().catch(() => [])
+  if (!attachments.isCurrent(token) || epoch !== pasteEpoch || !available.value) return true
+  if (!selected.length) return false
+  notice.value = ''
+  for (const file of selected) {
+    if (file.directory) notice.value = nwtErrors['directory-unsupported']
+    else queueLocalFile(file, null)
+  }
+  return true
+}
+
 async function onPaste(event: ClipboardEvent): Promise<void> {
   if (!available.value) return
   const token = attachments.token()
   const epoch = ++pasteEpoch
   const data = event.clipboardData
-  if (!data) {
-    if (clipboardImageCap.value) await readClipboardImageFallback(token, epoch)
-    return
-  }
-  const files = Array.from(data.files)
-  const images = files.filter(supportedImageFile)
-  const hasLocalImage = images.some(file => Boolean((file as File & { path?: string }).path))
-  if (data.getData('text/plain') && !hasLocalImage) return
-  const candidates = images.length ? images : Array.from(data.items)
-    .filter(item => item.kind === 'file' && clipboardImageMimes.has(item.type))
-    .map(item => item.getAsFile())
-    .filter((file): file is File => !!file)
-  if (candidates.length) {
-    if (!clipboardImageCap.value) {
-      notice.value = imageCap.value ? tr('请使用工具栏发送图片附件。') : tr('对方不支持接收图片。')
-      return
-    }
+  const items = Array.from(data?.items ?? [])
+  const files = data?.files.length ? Array.from(data.files)
+    : items.filter(item => item.kind === 'file').map(item => item.getAsFile()).filter((file): file is File => !!file)
+  const localPath = (file: File): string => (file as File & { path?: string }).path || ''
+  if (files.some(file => localPath(file))) {
     event.preventDefault()
     notice.value = ''
-    queueImageFiles(candidates)
+    for (const file of files) {
+      const path = localPath(file)
+      if (path) queueLocalFile({ path, name: file.name, size: file.size }, file)
+      else if (clipboardImageCap.value && supportedImageFile(file)) queueImageFiles([file])
+    }
     return
   }
-  if (files.length || Array.from(data.items).some(item => item.kind === 'file' && !item.type.startsWith('image/'))) return
+
+  // Rich text can carry a decorative image. Let the textarea paste its text normally.
+  const plain = data?.getData('text/plain')
+  const linux = /Linux/i.test(navigator.platform)
+  const images = files.filter(supportedImageFile)
+  const nativeSelection = (linux || mac) && event.isTrusted && !!(plain || images.length) && api.hasNwtClipboardFiles()
+  if (nativeSelection) event.preventDefault()
+  else if (plain) return
+  if (images.length && !nativeSelection) {
+    event.preventDefault()
+    notice.value = ''
+    if (clipboardImageCap.value) queueImageFiles(images)
+    else notice.value = imageCap.value ? tr('请使用工具栏发送图片附件。') : tr('对方不支持接收图片。')
+    return
+  }
+  if (!nativeSelection && (files.length || items.some(item => item.kind === 'file'))) {
+    event.preventDefault()
+    notice.value = tr(fileCap.value ? '请先把附件保存到本机，再复制文件或用工具栏发送。' : '这个会话不支持接收普通文件。')
+    return
+  }
+  if ((linux || mac) && await queueNativeSelection(token, epoch)) return
+  if (nativeSelection) {
+    notice.value = nwtErrors['file-unavailable']
+    return
+  }
   if (clipboardImageCap.value) await readClipboardImageFallback(token, epoch)
 }
 
@@ -281,6 +335,18 @@ function insertNewline(): void {
 }
 function onKey(event: KeyboardEvent): void {
   if (isImeCompositionKey(event, composing.value)) return
+  if (mac && event.isTrusted && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+      event.key.toLowerCase() === 'v' && available.value && api.hasNwtClipboardFiles()) {
+    // Finder file selections can yield an empty Chromium paste event on macOS.
+    event.preventDefault()
+    if (!event.repeat) {
+      const epoch = ++pasteEpoch
+      void queueNativeSelection(attachments.token(), epoch).then(handled => {
+        if (!handled && epoch === pasteEpoch) notice.value = nwtErrors['file-unavailable']
+      })
+    }
+    return
+  }
   if (event.key === 'Escape') {
     if (showFaces.value) {
       event.preventDefault()
@@ -395,7 +461,7 @@ function onKey(event: KeyboardEvent): void {
           :items="pendingAttachments"
           :busy="attachmentsSending"
           :failed="attachmentsFailed"
-          :available="available && clipboardImageCap"
+          :available="canSendAttachments"
           @remove="attachments.remove"
           @cancel="cancelAttachments"
         />
@@ -407,7 +473,7 @@ function onKey(event: KeyboardEvent): void {
             :disabled="!available"
             :aria-label="tr('输入消息')"
             :placeholder="tr('输入消息…')"
-            :title="clipboardImageCap ? tr('可粘贴截图') : tr('输入消息')"
+            :title="tr(pasteHint)"
             aria-describedby="nwt-composer-send-hint"
             @keydown="onKey"
             @paste="onPaste"

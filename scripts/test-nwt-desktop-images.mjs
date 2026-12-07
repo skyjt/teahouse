@@ -1,10 +1,10 @@
 // Exercise the installed renderer, IPC, bundled Python, ENet and TCP on loopback.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 
 const [executable, runtime] = process.argv.slice(2).map(p => resolve(p))
@@ -21,25 +21,101 @@ async function until(check, message) {
   throw Error(message)
 }
 
-async function evaluate(expression) {
+async function command(method, params) {
   const id = ++sequence
   const response = new Promise((resolve, reject) => {
     function receive(event) {
       const reply = JSON.parse(event.data)
       if (reply.id !== id) return
       socket.removeEventListener('message', receive)
-      // Electron can replace its startup document while the first readiness poll is pending.
       if (reply.error?.code === -32000 && /context was destroyed|cannot find context/i.test(reply.error.message)) resolve(undefined)
-      else if (reply.error || reply.result.exceptionDetails) reject(Error(JSON.stringify(reply.error || reply.result.exceptionDetails)))
-      else resolve(reply.result.result.value)
+      else if (reply.error) reject(Error(JSON.stringify(reply.error)))
+      else resolve(reply.result)
     }
     socket.addEventListener('message', receive)
   })
-  socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }))
+  socket.send(JSON.stringify({ id, method, params }))
   return response
 }
+async function evaluate(expression) {
+  const reply = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+  if (reply?.exceptionDetails) throw Error(JSON.stringify(reply.exceptionDetails))
+  return reply?.result.value
+}
 
-const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, 135000)
+async function pasteLocalSelection(paths) {
+  if (process.platform === 'darwin') {
+    // Finder puts NSURL file objects on NSPasteboard. Exercise that system clipboard through a real editor paste.
+    execFileSync('/usr/bin/xcrun', ['swift', '-', String(app.pid), ...paths], {
+      input: `import AppKit
+        let pid = pid_t(CommandLine.arguments[1])!
+        NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps])
+        let paths = Array(CommandLine.arguments.dropFirst(2))
+        let board = NSPasteboard.general
+        let items = paths.map { path -> NSPasteboardItem in
+          let item = NSPasteboardItem()
+          item.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
+          return item
+        }
+        board.clearContents()
+        guard board.writeObjects(items) else { fatalError("Could not write Finder file URLs") }
+        let actual = (board.pasteboardItems ?? []).compactMap { $0.string(forType: .fileURL) }
+        guard actual.count == paths.count else {
+          fatalError("System pasteboard has "+String(actual.count)+" file URLs for "+String(paths.count)+" files")
+        }
+      `, timeout: 60000
+    })
+    await command('Page.bringToFront', {})
+    await evaluate("document.querySelector('.nwt-chat textarea.input').focus()")
+    const status = await evaluate(`(async () => ({ focused: document.hasFocus(),
+      offered: window.pantry.hasNwtClipboardFiles(), names: (await window.pantry.readNwtClipboardFiles()).map(f => f.name) }))()`)
+    console.log('Finder clipboard', status)
+    assert.equal(status.offered, true, 'Finder clipboard selection was not detected: ' + JSON.stringify(status))
+    assert.deepEqual(status.names, paths.map(p => basename(p)), 'Finder pasteboard must expose both test files')
+    await evaluate(`(() => {
+      window.qaPasteEvents = []
+      for (const type of ['keydown','paste']) document.querySelector('.nwt-chat textarea.input').addEventListener(type,
+        e => window.qaPasteEvents.push([e.type, e.isTrusted, e.key, e.metaKey]), {once:true})
+    })()`)
+    await command('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'v', code: 'KeyV', modifiers: 4, windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 9 })
+    await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV', modifiers: 4, windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 9 })
+    return
+  }
+  if (process.platform === 'win32') {
+    // Explorer copies a CF_HDROP selection. Leave the clipboard populated after PowerShell exits.
+    const writer = `
+      $ErrorActionPreference = 'Stop'
+      Add-Type -AssemblyName System.Windows.Forms
+      $paths = [string[]](ConvertFrom-Json $env:TEAHOUSE_QA_COPY_FILES)
+      $files = New-Object System.Collections.Specialized.StringCollection
+      $files.AddRange($paths)
+      [System.Windows.Forms.Clipboard]::SetFileDropList($files)
+      if ([System.Windows.Forms.Clipboard]::GetFileDropList().Count -ne $paths.Count) { throw 'Incomplete Explorer clipboard' }
+    `
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', Buffer.from(writer, 'utf16le').toString('base64')], {
+      env: { ...process.env, TEAHOUSE_QA_COPY_FILES: JSON.stringify(paths) }, timeout: 20000
+    })
+    await command('Page.bringToFront', {})
+    await evaluate("document.querySelector('.nwt-chat textarea.input').focus()")
+    await command('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'v', code: 'KeyV', modifiers: 2, windowsVirtualKeyCode: 86, commands: ['Paste'] })
+    await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV', modifiers: 2, windowsVirtualKeyCode: 86 })
+    return
+  }
+  // Chromium supplies genuine disk-backed File objects without requiring a platform clipboard tool.
+  await evaluate(`(() => {const p=document.createElement('input');p.type='file';p.multiple=true;p.id='qa-local-files';p.hidden=true;document.body.append(p)})()`)
+  const {root} = await command('DOM.getDocument', {})
+  const {nodeId} = await command('DOM.querySelector', {nodeId:root.nodeId, selector:'#qa-local-files'})
+  await command('DOM.setFileInputFiles', {nodeId, files:paths})
+  await evaluate(`(() => {
+    const p=document.querySelector('#qa-local-files'), data=new DataTransfer()
+    for (const f of p.files) data.items.add(f)
+    data.setData('text/plain','file manager selection')
+    document.querySelector('.nwt-chat textarea.input').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+    p.remove()
+  })()`)
+}
+
+const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, process.platform === 'darwin' ? 200000 : 135000)
 try {
   await writeFile(join(profile, 'config.json'), JSON.stringify({ nick: 'Mac QA', setupDone: true,
     language: 'zh-CN', notifications: false, nwtMode: 'native', nwtEnabled: true, nwtTargets: ['127.0.0.1'] }))
@@ -58,7 +134,7 @@ try {
   await once(socket, 'open')
   await until(() => evaluate("window.pantry?.getNwt().then(v => v.mode === 'native' && v.running)"), 'Native protocol did not start')
   console.log('Packaged native receiver is ready')
-  peer = spawn(join(runtime, 'python/bin/python3.11'), ['-I', '-B', 'scripts/test-nwt-native.py', '--desktop-peer', profile], {
+  peer = spawn(join(runtime, process.platform === 'win32' ? 'python/python.exe' : 'python/bin/python3.11'), ['-I', '-B', 'scripts/test-nwt-native.py', '--desktop-peer', profile], {
     env: { ...process.env, NWT_TEST_RUNTIME: runtime }, stdio: ['ignore', 'ignore', 'inherit']
   })
   await until(() => evaluate(`(async () => {
@@ -136,15 +212,40 @@ try {
     input.value = ''
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })()`)
+  const names = ['剪贴板 Agenda.pdf', 'Clipboard notes.txt']
+  const paths = names.map(name => join(profile, name))
+  const contents = [Buffer.from('%PDF-1.4\nClipboard QA\n%%EOF'), Buffer.from('中英文 hello\n')]
+  await Promise.all(paths.map((path, i) => writeFile(path, contents[i])))
+  const outgoingFiles = "(async () => (await window.pantry.getNwt()).messages.filter(m => m.file && m.state !== 'received'))()"
+  const target = 'nwt:' + 'bc'.repeat(16)
+  assert.equal(await evaluate('window.pantry.offerNwtFile('+JSON.stringify(target)+',undefined,'+JSON.stringify(paths[0])+')'), 'file-unavailable')
+  await pasteLocalSelection(paths)
+  const cards = "Array.from(document.querySelectorAll('.nwt-chat .attachment-name'), x => x.textContent)"
+  await until(async () => (await evaluate(cards)).length === 2, 'Files copied together did not produce two pending attachments')
+  assert.deepEqual(await evaluate(cards), names)
+  assert.equal(await evaluate("document.querySelector('.nwt-chat textarea.input').value"), '')
+  assert.equal((await evaluate(outgoingFiles)).length, 0)
+  await evaluate("document.querySelector('.nwt-chat .remove-attachment').click()")
+  assert.deepEqual(await evaluate(cards), names.slice(1))
+  await evaluate("document.querySelector('.nwt-chat .cancel-attachments').click()")
+  await pasteLocalSelection(paths)
+  await until(async () => (await evaluate(cards)).length === 2, 'Repaste did not restore both files')
+  await evaluate("document.querySelector('.nwt-chat .send').click(); document.querySelector('.nwt-chat .send').click()")
+  await until(async () => (await evaluate(outgoingFiles)).filter(m=>m.file.state==='served').length===2, 'Both files must receive completed-transfer receipts')
+  const sentFiles = await evaluate(outgoingFiles)
+  assert.deepEqual(sentFiles.map(m=>m.file.name), names)
+  assert.deepEqual(await evaluate(cards), [])
+  for (const [i,name] of names.entries()) assert.deepEqual(await readFile(join(profile, 'received-'+name)), contents[i])
+  console.log('Copied two local files, checked the pending list, removed and canceled attachments, then verified both delivered files by content.')
   console.log('Packaged desktop displayed the Windows clipboard sample and a PNG larger than 8 MiB over the reverse connection after clicking Retry with the direct port still closed.')
   console.log('Packaged desktop kept a pasted PNG as a confirmed draft, canceled it, and sent exactly one inline image after explicit confirmation.')
 } catch (error) {
   if (socket?.readyState === WebSocket.OPEN) {
     console.error('Clipboard test window', await evaluate(`(async () => {
       const v = await window.pantry?.getNwt()
-      return { mode: v?.mode, running: v?.running, error: v?.error, targets: v?.targets,
+      return { pasteEvents: window.qaPasteEvents, mode: v?.mode, running: v?.running, error: v?.error, targets: v?.targets,
         peers: v?.peers.map(p => [p.name, p.online]), parts: v?.messages.map(m => m.parts),
-        contacts: [...document.querySelectorAll('button.nwt-row')].map(b => b.innerText) }
+        contacts: [...document.querySelectorAll('button.nwt-row')].map(b => b.innerText), drafts: [...document.querySelectorAll('.nwt-chat .attachment-name')].map(b=>b.textContent), notice:document.querySelector('.nwt-chat .notice')?.textContent }
     })()`))
   }
   throw error

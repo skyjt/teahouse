@@ -22,11 +22,11 @@ function setup(lastAutoScanAt?: number) {
   state.config.scanRangeSources[cidr] = { source: 'remote', addedAt: Date.now(), lastAutoScanAt }
   const udp = Object.assign(new EventEmitter(), { send: vi.fn(), broadcast: vi.fn() })
   const discovery = new Discovery({ udp: udp as unknown as UdpChannel, registry: new PeerRegistry(state.nodeId), profile: state.profile })
-  const onUpdated = vi.fn(), onlineCount = vi.fn(() => 0)
-  const scheduler = new RangeScanScheduler({ discovery, getState: () => state, onlineCount, udpPort: 1, onUpdated,
+  const onUpdated = vi.fn(), onProbe = vi.fn(), onlineCount = vi.fn(() => 0)
+  const scheduler = new RangeScanScheduler({ discovery, getState: () => state, onlineCount, udpPort: 1, onUpdated, onProbe,
     timings: { scanRangeAutoScanInitialMin: 10, scanRangeAutoScanInitialMax: 10 } })
   cleanup.push(() => { scheduler.stop(); discovery.stop(); rmSync(dir, { recursive: true, force: true }) })
-  return { state, cidr, udp, scheduler, discovery, onUpdated, onlineCount }
+  return { state, cidr, udp, scheduler, discovery, onUpdated, onProbe, onlineCount }
 }
 
 it('12 小时内重启保留下一次排期，完成才记时间并继续周期调度', () => {
@@ -38,6 +38,7 @@ it('12 小时内重启保留下一次排期，完成才记时间并继续周期�
   expect(s.state.config.scanRangeSources[s.cidr].lastAutoScanAt).toBe(now - 3600000)
   vi.advanceTimersByTime(62)
   expect(s.onUpdated).toHaveBeenCalledTimes(1)
+  expect(s.onProbe.mock.calls).toEqual([['127.0.0.1'], ['127.0.0.2']])
   const completed = Date.now()
   expect(s.state.config.scanRangeSources[s.cidr].lastAutoScanAt).toBe(completed)
   vi.advanceTimersByTime(TIMINGS.scanRangeAutoScanMinInterval + 11 + 62)
@@ -53,6 +54,7 @@ it('重复配置同步不重排；删除进行中的后台扫描不记完成', (
   s.scheduler.sync()
   vi.advanceTimersByTime(100000)
   expect(s.udp.send).toHaveBeenCalledTimes(1)
+  expect(s.onProbe.mock.calls).toEqual([['127.0.0.1']])
   expect(s.onUpdated).not.toHaveBeenCalled()
   expect(vi.getTimerCount()).toBe(0)
 })

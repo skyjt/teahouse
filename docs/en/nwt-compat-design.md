@@ -8,6 +8,14 @@ Neiwangtong compatibility is off by default. The final first-run step asks once;
 
 Every enable operation is serialized and rechecked at startup; a successful interface preflight never bypasses the authoritative check. A running local Neiwangtong client blocks both modes. Native mode requires UDP 9011 and UDP 9012. IP Messenger / FeiQ mode requires UDP 2425, TCP 2425 and UDP 9011. If inspection or binding fails, compatibility remains off and the interface names the client or port responsible while ordinary chat continues. No presence is announced until every fixed socket has been acquired. Failure on any fixed port releases the handles acquired by that attempt, after which the user can check or retry again.
 
+## Routed discovery in 0.70.1
+
+Add a colleague’s IPv4 subnet under Settings → Network for routed discovery. After bulk import, open Contacts → NeiWangTong contacts, select Refresh, review the subnets and start the scan. When compatibility is enabled, manual scans and scheduled shared-range scans look for Neiwangtong peers. The official app keeps its own network settings.
+
+## Pasting files in 0.70.1
+
+Ordinary files copied in a file manager appear as pending attachments in a direct Neiwangtong chat. Confirming sends each file over the native file-transfer channel. Screenshots remain inline images. Native groups accept pictures and show feedback for unsupported files. Plain text still pastes at the cursor.
+
 ## Classic emoticons and screenshot callbacks in 0.67.0-nwt.9
 
 The receiver recognizes all 84 numeric IDs in the classic 3.4.3055 original emoticon palette in both private and group chat. It uses local artwork for 78 IDs and the original Chinese label for six. The 15 built-in bus stickers use bare GIF filenames. Teahouse displays a local static symbol and the original Chinese label for each. Both palettes work offline.

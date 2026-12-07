@@ -7,7 +7,7 @@ import { tr } from '../utils/i18n'
 
 const api = window.pantry
 const props = defineProps<{ view: NwtView }>()
-const emit = defineEmits<{ changed: [] }>()
+const emit = defineEmits<{ changed: []; refreshRanges: [] }>()
 const address = ref('')
 const busy = ref(false)
 const notice = ref('')
@@ -29,6 +29,9 @@ async function update(run: () => Promise<NwtResult | void>): Promise<boolean> {
   } catch { notice.value = nwtErrors.network; return false }
   finally { busy.value = false }
 }
+async function refresh(): Promise<void> {
+  if (await update(() => api.refreshNwt())) emit('refreshRanges')
+}
 async function add(): Promise<void> {
   if (await update(() => api.setNwtTarget(address.value.trim(), true))) address.value = ''
 }
@@ -48,7 +51,7 @@ function openNetworkSettings(): void {
     <header class="nwt-head">
       <div>
         <h2>{{ tr('内网通联系人') }}</h2>
-        <p v-if="view.running">{{ tr('在本机网段自动发现，当前在线 {0} 人。', { 0: online }) }}</p>
+        <p v-if="view.running">{{ tr('同网段自动发现，当前在线 {0} 人。点「刷新」可查找已保存网段的联系人。', { 0: online }) }}</p>
         <p v-else>{{ tr('内网通兼容已关闭。可在「设置 → 网络」中开启。') }}</p>
       </div>
       <button type="button" class="settings-link" @click="openNetworkSettings">{{ tr('网络设置') }}</button>
@@ -56,7 +59,7 @@ function openNetworkSettings(): void {
     <template v-if="view.running">
       <p v-if="view.mode === 'native' && view.groupStorageError" role="alert">{{ tr('群成员记录未能写入磁盘，重启后可能需要再次接受邀请。') }}</p>
       <p v-if="view.mode === 'ipmsg' && view.nativeDiscoveryError" role="status">{{ tr('UDP 9011 原生发现暂不可用，飞鸽/飞秋互通仍在运行。') }}</p>
-      <NButton :disabled="busy" @click="update(() => api.refreshNwt())">{{ tr('刷新') }}</NButton>
+      <NButton :disabled="busy" @click="refresh">{{ tr('刷新') }}</NButton>
       <details v-if="view.mode === 'native'" class="create-group">
         <summary>{{ tr('新建内网通群') }}</summary>
         <form @submit.prevent="createGroup">

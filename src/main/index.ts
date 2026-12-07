@@ -25,6 +25,7 @@ import { NwtSession } from './net/compat/nwt'
 import { NativeSession } from './net/compat/native-session'
 import { checkNwtAvailability as inspectNwtAvailability } from './net/compat/availability'
 import type { NwtControlState, NwtEnableIssue, NwtMode, NwtResult } from '../shared/nwt'
+import { readGnomeCopiedFiles, readMacCopiedFiles } from './net/compat/clipboard-files'
 import { atomicWriteJson } from './util/atomic-write'
 import { isIPv4 } from 'node:net'
 import {
@@ -353,6 +354,7 @@ if (!gotLock) {
     root: nwtRoot,
     python: app.isPackaged ? join(nwtRoot, 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3.11') : undefined,
     groupFile: join(app.getPath('userData'), 'nwt-groups.json'),
+    scanScope: () => ({ scanRanges: appState?.config.scanRanges ?? [], manualPeers: appState?.config.manualPeers ?? [] }),
     identity: () => ({ nick: appState?.config.nick || 'Teahouse', uid: (appState?.nodeId || '').replace(/-/g, '') }),
     onNudge: shakeMainWindowForNudge, changed: nwtChanged
   })
@@ -1354,6 +1356,7 @@ if (!gotLock) {
       name: sourceName
     })
     if (accepted.length === 0) return
+    nativeNwt.refresh()
     rangeScanner?.sync()
     broadcastSettings()
   }
@@ -1616,7 +1619,7 @@ if (!gotLock) {
       rangeSync?.start()
       rangeScanner = new RangeScanScheduler({
         discovery, getState: () => appState, onlineCount: () => registry?.onlineCount() ?? 0,
-        udpPort, onUpdated: broadcastSettings
+        udpPort, onUpdated: broadcastSettings, onProbe: host => nwt.probe(host)
       })
       rangeScanner.start()
       netState.ok = true
@@ -1964,17 +1967,38 @@ if (!gotLock) {
     }
   })
 
-  ipcMain.handle(IpcChannels.nwtOfferFile, async (event, ip: unknown, kind: unknown): Promise<NwtResult> => {
+  const gnomeClipboardFormat = 'x-special/gnome-copied-files'
+  function hasNativeFileSelection(sender: Electron.WebContents): boolean {
+    if (!mainWindow?.isFocused() || sender !== mainWindow.webContents || isQuitting) return false
+    if (process.platform === 'darwin') return clipboard.has('public.file-url') || clipboard.has('NSFilenamesPboardType')
+    return process.platform === 'linux' && clipboard.has(gnomeClipboardFormat)
+  }
+  // Detect an OS file selection during the paste event, before the editor inserts a fallback pathname.
+  ipcMain.on(IpcChannels.nwtHasClipboardFiles, event => { event.returnValue = hasNativeFileSelection(event.sender) })
+  ipcMain.handle(IpcChannels.nwtClipboardFiles, event => {
+    if (!hasNativeFileSelection(event.sender)) return []
+    return process.platform === 'darwin' ? readMacCopiedFiles() : readGnomeCopiedFiles(clipboard.readBuffer(gnomeClipboardFormat))
+  })
+  ipcMain.handle(IpcChannels.nwtOfferFile, async (event, ip: unknown, kind: unknown, grantedPath: unknown): Promise<NwtResult> => {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
     const session = nwt
     if (session instanceof NativeSession && !(kind === 'image' ? session.canSendImage(ip) : session.canOffer(ip))) return 'file-unavailable'
     if (session instanceof NwtSession && session.isNativeOnly(ip)) return 'native-only'
     if (kind !== undefined && kind !== 'image') return 'file-unavailable'
-    const selected = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'],
-      ...(kind === 'image' ? { filters: [{ name: tr('图片'), extensions: IMAGE_PICKER_EXTENSIONS }] } : {}) })
-    if (selected.canceled || !selected.filePaths.length) return 'ok'
-    const [path] = kind === 'image' ? filterImagePickerPaths(selected.filePaths) : selected.filePaths
-    if (!path || session !== nwt) return 'file-unavailable'
+    let path: string | undefined
+    if (grantedPath === undefined) {
+      const selected = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'],
+        ...(kind === 'image' ? { filters: [{ name: tr('图片'), extensions: IMAGE_PICKER_EXTENSIONS }] } : {}) })
+      if (selected.canceled || !selected.filePaths.length) return 'ok'
+      path = (kind === 'image' ? filterImagePickerPaths(selected.filePaths) : selected.filePaths)[0]
+    } else {
+      if (typeof grantedPath !== 'string' || !rendererPathGrants.consume(event.sender.id, [grantedPath])) return 'file-unavailable'
+      const info = await stat(grantedPath).catch(() => null)
+      if (info?.isDirectory()) return 'directory-unsupported'
+      if (!info?.isFile()) return 'file-unavailable'
+      path = grantedPath
+    }
+    if (!path || session !== nwt || isQuitting) return 'file-unavailable'
     return session instanceof NativeSession && kind === 'image' ? session.offerImage(ip, path) : session.offerFile(ip, path)
   })
   ipcMain.handle(IpcChannels.nwtSendImageBytes, (event, target: unknown, bytes: unknown): Promise<NwtResult> | NwtResult => {
@@ -3000,6 +3024,7 @@ if (!gotLock) {
         syncSettingsWindowLanguage()
         mainWindow?.setTitle(mainWindowTitle())
       }
+      if (clean.scanRanges !== undefined || clean.manualPeers !== undefined) nativeNwt.refresh()
       if (clean.scanRanges !== undefined) {
         rangeScanner?.sync()
         if (clean.scanRanges.some((cidr) => !previousScanRanges.has(cidr))) {
@@ -3019,6 +3044,7 @@ if (!gotLock) {
     if (!appState) return { ok: false, reason: 'unavailable', view: settingsView() }
     const result = importScanRanges(appState, input)
     if (result.ok) {
+      nativeNwt.refresh()
       rangeScanner?.sync()
       rangeSync?.scheduleShareSoon()
     }
@@ -3040,7 +3066,10 @@ if (!gotLock) {
         manualPeers: [...appState.config.manualPeers, normalized].slice(0, 100)
       })
     }
-    if (!m[2]) nwt.probe(host)
+    if (!m[2]) {
+      nativeNwt.refresh()
+      nwt.probe(host)
+    }
     discovery?.probe(host, port) // 立即探测，秒回 alive 即上列表
     return true
   })
@@ -3051,6 +3080,7 @@ if (!gotLock) {
     if (!normalized) return -1
     const hosts = parseCidr(normalized)
     if (!hosts) return -1
+    if (nwt === nativeNwt) nativeNwt.prepareRangeScan(normalized)
     return discovery.scanHosts(hosts, udpPort, 8, { key: `manual:${normalized}`, onProbe: host => nwt.probe(host) })
   })
 
