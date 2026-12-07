@@ -206,7 +206,7 @@ const replyMeta = computed((): ReplyMeta => {
         :disabled="!replySource || replySource.status === 'recalled'"
         @click.stop="$emit('reply-to', props.msg.convId, props.msg.replyTo)">
         <span class="reply-quote-label">{{ tr('引用') }}</span>
-        <span class="reply-quote-sender" v-if="replyMeta.senderName">{{ replyMeta.senderName }}：</span>
+        <span class="reply-quote-sender" v-if="replyMeta.senderName" :title="replyMeta.senderName">{{ tr('{0}：', { 0: replyMeta.senderName }) }}</span>
         <span class="reply-quote-text">{{ replyMeta.text }}</span>
       </button>
       <span v-if="!compactReceipt && props.msg.isMine && props.msg.status === 'sent' &&
@@ -314,8 +314,10 @@ const replyMeta = computed((): ReplyMeta => {
 .reply-quote-sender {
   font-weight: 600;
   color: var(--primary);
-  flex-shrink: 0;  /* 不收缩，保持完整 */
-  white-space: nowrap;  /* 强制不换行 */
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .reply-quote-text {
   flex: 1;  /* 占据剩余空间 */

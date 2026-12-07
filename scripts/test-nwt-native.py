@@ -719,7 +719,7 @@ def send_desktop_fixtures(folder):
                 if (item["direction"] == "in" and item["state"] == "offered"
                         and item["name"] in ("剪贴板 Agenda.pdf", "Clipboard notes.txt")):
                     sender.files.action(key, "save", str(folder / ("received-" + item["name"])))
-            if sent and not peer:
+            if sent and (not peer or (folder / "disconnect-peer").is_file()):
                 return
             time.sleep(0.01)
     finally:

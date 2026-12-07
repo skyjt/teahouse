@@ -13,6 +13,7 @@ import { splitEmojiText } from '../utils/compat-emoji'
 import AvatarMark from './AvatarMark.vue'
 import CompatEmoji from './CompatEmoji.vue'
 import GroupAvatar from './GroupAvatar.vue'
+import PantryIcon from './PantryIcon.vue'
 import { isPlainEscape } from '../utils/escape'
 import { clampMenuPosition } from '../utils/menu-position'
 
@@ -130,7 +131,7 @@ function confirmRemove(): void {
     <ul v-else class="conv-list" :aria-label="tr('最近会话')">
       <li v-for="conv in conversations" :key="conv.id">
         <NwtPeerRow v-if="conv.type === 'compat'" :peer="conv.peer" :active="nwt.activeKey === nwtKey(conv.peer)"
-          :notice="conv.last?.notice" :summary="nwtSummary(conv.last)" :unread="conv.unread" @open="ip => emit('compat', ip)" />
+          :notice="conv.last?.notice" :summary="nwtSummary(conv.last)" :last-at="conv.last?.at" :unread="conv.unread" @open="ip => emit('compat', ip)" />
         <button v-else
           type="button"
           class="conv"
@@ -157,11 +158,9 @@ function confirmRemove(): void {
           />
           <span class="conv-main">
             <span class="row1">
-              <span class="conv-name">
-                <em v-if="conv.pinned" class="flag">{{ tr('置顶') }}</em>
-                <em v-if="conv.muted" class="flag muted">{{ tr('静音') }}</em>
-                {{ convName(conv) }}
-              </span>
+              <span class="conv-name" :title="convName(conv)">{{ convName(conv) }}</span>
+              <span v-if="conv.pinned" class="flag" role="img" :aria-label="tr('置顶')" :title="tr('置顶')"><PantryIcon name="pin" :size="14" /></span>
+              <span v-if="conv.muted" class="flag" role="img" :aria-label="tr('静音')" :title="tr('静音')"><PantryIcon name="bell-off" :size="14" /></span>
               <span class="conv-time">{{ listTime(conv.lastTs) }}</span>
             </span>
             <span class="row2">
@@ -172,7 +171,7 @@ function confirmRemove(): void {
                   <span v-else>{{ part.text }}</span>
                 </template>
               </span>
-              <span v-if="conv.unread > 0" class="badge" :class="{ muted: conv.muted }">{{
+              <span v-if="conv.unread > 0" class="badge" :class="{ muted: conv.muted }" role="img" :aria-label="tr('{0} 条未读消息', { 0: conv.unread })">{{
                 conv.unread > 99 ? '99+' : conv.unread
               }}</span>
             </span>
@@ -265,9 +264,6 @@ function confirmRemove(): void {
 .conv.active .conv-preview {
   color: var(--text-2);
 }
-.conv.active .flag.muted {
-  color: var(--text-2);
-}
 .conv:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
@@ -302,9 +298,9 @@ function confirmRemove(): void {
 .row2 {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
 }
+.row1 { gap: 4px; }
 .conv-name {
   font-size: 15px;
   font-weight: 600;
@@ -313,19 +309,12 @@ function confirmRemove(): void {
   text-overflow: ellipsis;
 }
 .flag {
-  font-style: normal;
-  color: var(--primary-hover);
-  background: var(--primary-weak);
-  border: 0;
-  border-radius: 5px;
-  font-size: 10px;
-  padding: 1px 4px;
-  margin-right: 3px;
+  display: inline-flex;
+  flex: none;
+  color: var(--text-2);
 }
-.flag.muted {
-  color: var(--text-3);
-}
-.conv-time {
+.conv-list :deep(.conv-time) {
+  margin-inline-start: auto;
   font-size: 12px;
   color: var(--text-3);
   flex-shrink: 0;
@@ -344,13 +333,14 @@ function confirmRemove(): void {
   font-size: 12px;
   color: var(--badge);
 }
-.badge {
+.conv-list :deep(.badge) {
   min-width: 18px;
   height: 18px;
   border-radius: var(--radius-panel);
   background: var(--badge);
   color: var(--on-badge);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   display: grid;
   place-items: center;
   padding: 0 5px;

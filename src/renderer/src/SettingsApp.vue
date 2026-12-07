@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tr, language, applyLanguage } from './utils/i18n'
+import { shortcutLabel } from './utils/shortcut-label'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import {
   darkTheme,
@@ -628,13 +629,6 @@ function onShortcutKeydown(event: KeyboardEvent, target: 'capture' | 'showHide')
   // 全局快捷键必须带修饰键，避免吞掉普通按键
   if (!key || mods.length === 0) return
   model.value = [...mods, key].join('+')
-}
-
-/** accelerator → 给用户看的组合（存储仍是 accelerator 原文） */
-function shortcutLabel(acc: string): string {
-  if (!acc.trim()) return ''
-  const mod = info.value?.platform === 'darwin' ? '⌘' : 'Ctrl'
-  return acc.replace('CommandOrControl', mod).replace(/\+/g, ' + ')
 }
 
 // 端口框失焦即保存（决议 #151）：无改动跳过；无效值复原并提示
@@ -1427,7 +1421,7 @@ async function confirmRemove(cidr: string): Promise<void> {
                 :value="
                   recordingShortcut === 'capture' && !captureShortcut
                     ? ''
-                    : shortcutLabel(captureShortcut)
+                    : shortcutLabel(captureShortcut, isMacPlatform)
                 "
                 :placeholder="recordingShortcut === 'capture' ? tr('按下新组合键…') : tr('未设置（已禁用）')"
                 readonly
@@ -1445,7 +1439,7 @@ async function confirmRemove(cidr: string): Promise<void> {
                 :value="
                   recordingShortcut === 'showHide' && !showHideShortcut
                     ? ''
-                    : shortcutLabel(showHideShortcut)
+                    : shortcutLabel(showHideShortcut, isMacPlatform)
                 "
                 :placeholder="recordingShortcut === 'showHide' ? tr('按下新组合键…') : tr('未设置（已禁用）')"
                 readonly
