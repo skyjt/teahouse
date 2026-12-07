@@ -46,24 +46,37 @@ async function evaluate(expression) {
 async function pasteLocalSelection(paths) {
   if (process.platform === 'darwin') {
     // Finder puts NSURL file objects on NSPasteboard. Exercise that system clipboard through a real editor paste.
-    execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `
-      ObjC.import('AppKit')
-      function run(paths) {
-        const urls = $.NSMutableArray.alloc.init
-        const desktop = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(paths.shift()))
-        desktop.activateWithOptions($.NSApplicationActivateIgnoringOtherApps)
-        for (const path of paths) urls.addObject($.NSURL.fileURLWithPath(path))
-        const board = $.NSPasteboard.generalPasteboard
-        board.clearContents
-        if (!board.writeObjects(urls)) throw Error('Could not copy the test files')
-        if (board.pasteboardItems.count !== paths.length) throw Error('Unexpected pasteboard item count')
-      }`, String(app.pid), ...paths])
+    execFileSync('/usr/bin/xcrun', ['swift', '-', String(app.pid), ...paths], {
+      input: `import AppKit
+        let pid = pid_t(CommandLine.arguments[1])!
+        NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps])
+        let paths = Array(CommandLine.arguments.dropFirst(2))
+        let board = NSPasteboard.general
+        let items = paths.map { path -> NSPasteboardItem in
+          let item = NSPasteboardItem()
+          item.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
+          return item
+        }
+        board.clearContents()
+        guard board.writeObjects(items) else { fatalError("Could not write Finder file URLs") }
+        let actual = (board.pasteboardItems ?? []).compactMap { $0.string(forType: .fileURL) }
+        guard actual.count == paths.count else {
+          fatalError("System pasteboard has "+String(actual.count)+" file URLs for "+String(paths.count)+" files")
+        }
+      `, timeout: 60000
+    })
     await command('Page.bringToFront', {})
     await evaluate("document.querySelector('.nwt-chat textarea.input').focus()")
     const status = await evaluate(`(async () => ({ focused: document.hasFocus(),
       offered: window.pantry.hasNwtClipboardFiles(), names: (await window.pantry.readNwtClipboardFiles()).map(f => f.name) }))()`)
+    console.log('Finder clipboard', status)
     assert.equal(status.offered, true, 'Finder clipboard selection was not detected: ' + JSON.stringify(status))
     assert.deepEqual(status.names, paths.map(p => basename(p)), 'Finder pasteboard must expose both test files')
+    await evaluate(`(() => {
+      window.qaPasteEvents = []
+      for (const type of ['keydown','paste']) document.querySelector('.nwt-chat textarea.input').addEventListener(type,
+        e => window.qaPasteEvents.push([e.type, e.isTrusted, e.key, e.metaKey]), {once:true})
+    })()`)
     await command('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'v', code: 'KeyV', modifiers: 4, windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 9 })
     await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV', modifiers: 4, windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 9 })
     return
@@ -82,7 +95,7 @@ async function pasteLocalSelection(paths) {
   })()`)
 }
 
-const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, 135000)
+const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, process.platform === 'darwin' ? 200000 : 135000)
 try {
   await writeFile(join(profile, 'config.json'), JSON.stringify({ nick: 'Mac QA', setupDone: true,
     language: 'zh-CN', notifications: false, nwtMode: 'native', nwtEnabled: true, nwtTargets: ['127.0.0.1'] }))
@@ -210,7 +223,7 @@ try {
   if (socket?.readyState === WebSocket.OPEN) {
     console.error('Clipboard test window', await evaluate(`(async () => {
       const v = await window.pantry?.getNwt()
-      return { mode: v?.mode, running: v?.running, error: v?.error, targets: v?.targets,
+      return { pasteEvents: window.qaPasteEvents, mode: v?.mode, running: v?.running, error: v?.error, targets: v?.targets,
         peers: v?.peers.map(p => [p.name, p.online]), parts: v?.messages.map(m => m.parts),
         contacts: [...document.querySelectorAll('button.nwt-row')].map(b => b.innerText), drafts: [...document.querySelectorAll('.nwt-chat .attachment-name')].map(b=>b.textContent), notice:document.querySelector('.nwt-chat .notice')?.textContent }
     })()`))
