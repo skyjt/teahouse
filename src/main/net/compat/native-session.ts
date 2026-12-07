@@ -367,7 +367,7 @@ export class NativeSession {
       if (m && (m.state === 'pending' || m.state === 'unconfirmed')) m.state = 'acknowledged'
       clearTimeout(this.acks.get(key)); this.acks.delete(key)
     } else if (e.event === 'message' && typeof e.num === 'string' && typeof e.text === 'string') {
-      this.add({ id: 'in/' + (e.gid || '') + '/' + uid + '/' + e.num + '/' + e.stamp, wireNumber: e.num, ip: p.ip, at, sender: p.name, state: 'received', text: e.text,
+      this.add({ id: 'in/' + (e.gid || '') + '/' + uid + '/' + e.num + '/' + e.stamp, wireNumber: e.num, ip: p.ip, at, sender: p.name, senderUid: uid, state: 'received', text: e.text,
         conversation: id(e.gid) ? 'group:' + e.gid : conversation, parts: this.contentParts(uid, e.parts), ...(e.notice === 'native-media' ? { notice: e.notice } : {}) })
     } else if (e.event === 'nudge' && consumeNudgeLimit(this.incomingNudges, uid, at).ok) {
       this.add({ id: 'shake/' + (++this.counter), ip: p.ip, conversation, at, text: '', notice: 'nudge', state: 'received' })

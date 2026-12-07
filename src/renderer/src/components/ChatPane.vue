@@ -72,7 +72,7 @@ const props = withDefaults(defineProps<{ win7ImeCompat?: boolean; historyOpen?: 
   win7ImeCompat: false
 })
 
-const emit = defineEmits<{ find: [] }>()
+const emit = defineEmits<{ find: []; chat: [nodeId: string] }>()
 const isMac = /Mac/i.test(navigator.platform)
 const findButton = ref<HTMLButtonElement | null>(null)
 function revealMessages(): void {
@@ -82,7 +82,7 @@ function revealMessages(): void {
   showPk.value = false
   closePeerProfile()
 }
-defineExpose({ revealMessages, focusFind: () => findButton.value?.focus() })
+defineExpose({ revealMessages, focusInput, focusFind: () => findButton.value?.focus() })
 
 const peersStore = usePeersStore()
 const chatStore = useChatStore()
@@ -1642,6 +1642,7 @@ async function onDrop(event: DragEvent): Promise<void> {
       v-if="isGroup && showMembers && group"
       :group="group"
       :self-id="chatStore.selfId"
+      @chat="emit('chat', $event)"
       @close="showMembers = false"
     />
 
@@ -1668,6 +1669,7 @@ async function onDrop(event: DragEvent): Promise<void> {
         @contextmenu="openMessageMenu"
         @forward="forwardMsg = $event"
         @recall="recallMessage"
+        @chat="emit('chat', $event)"
         @reply-to="chatStore.jumpToMessageById"
         @participate-pk="sendPk"
         @resend="chatStore.resend"

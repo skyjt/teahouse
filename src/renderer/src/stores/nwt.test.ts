@@ -67,3 +67,41 @@ it('keeps native group invitations and direct messages from the same IP in separ
   expect(store.onlinePeers).toBe(0)
   expect(store.directoryGroups).toHaveLength(0)
 })
+
+it('opens a roster-only member by UID, then reuses the same chat after discovery and an address change', async () => {
+  const first = 'a'.repeat(32), second = 'b'.repeat(32), self = 'c'.repeat(32), gid = 'd'.repeat(32)
+  const view: NwtView = { selfUid: self, mode: 'native', running: true, error: '', targets: [], peers: [], messages: [],
+    groups: [{ kind: 'group', id: gid, owner: self, state: 'joined', name: '工作组', online: true, seen: 1,
+      members: [self, first, second].map(id => ({ id, name: '小李' })) }] }
+  vi.stubGlobal('window', { pantry: { getNwt: async () => structuredClone(view) } })
+  const store = useNwtStore()
+  await store.reload()
+  store.open('group:' + gid)
+  store.openMember(self)
+  store.openMember('absent')
+  expect(store.activeKey).toBe('group:' + gid)
+  store.openMember(second)
+  expect(store.activeKey).toBe('nwt:' + second)
+  expect(store.byKey.get(store.activeKey)).toMatchObject({ uid: second, name: '小李', online: false, ip: '' })
+  expect(store.directoryPeers).toHaveLength(0)
+  view.peers.push({ uid: first, ip: '192.0.2.8', online: true, seen: 2, name: '小李', group: '', client: 'nwt' },
+    { uid: second, ip: '192.0.2.9', online: true, seen: 2, name: '新昵称', group: '', client: 'nwt' })
+  await store.reload()
+  expect(store.byKey.get(store.activeKey)).toMatchObject({ uid: second, name: '新昵称', ip: '192.0.2.9', online: true })
+  view.peers[1].ip = '192.0.2.12'
+  await store.reload()
+  expect(store.byKey.get(store.activeKey)).toMatchObject({ ip: '192.0.2.12' })
+  expect(store.recent.filter(c => c.id === 'compat:nwt:' + second)).toHaveLength(1)
+
+  // A departed sender is still identified by the received message, even if the roster has moved on.
+  view.groups![0].members = view.groups![0].members.filter(m => m.id !== first)
+  await store.reload()
+  store.open('group:' + gid)
+  store.openMember(first)
+  expect(store.activeKey).toBe('group:' + gid)
+  view.messages.push({ id: 'from-first', conversation: 'group:' + gid, sender: '小李', senderUid: first,
+    ip: view.peers[0].ip, at: 5, state: 'received', text: '之前的群消息' })
+  await store.reload()
+  store.openMember(first)
+  expect(store.activeKey).toBe('nwt:' + first)
+})

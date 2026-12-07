@@ -67,6 +67,9 @@
   margin-left: 4px;
 }
 
+button.sender { padding: 0; border: 0; background: transparent; font-family: inherit; cursor: pointer; }
+button.sender:enabled:hover, button.sender:focus-visible { color: var(--primary); text-decoration: underline; }
+
 .bubble {
   max-width: 100%;
   padding: 8px 13px;

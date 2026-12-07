@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import NwtMark from './NwtMark.vue'
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   NWT_MAX_INLINE_IMAGE_BYTES,
   canRetryNwtImage,
@@ -17,6 +17,7 @@ import {
   type NwtResult
 } from '../../../shared/nwt'
 import { IMAGE_FILE_EXTENSIONS } from '../../../shared/media'
+import { useNwtStore } from '../stores/nwt'
 import { tr } from '../utils/i18n'
 import { nwtErrors } from '../utils/nwt-feedback'
 import { formatBytes } from '../utils/format'
@@ -41,18 +42,30 @@ const NwtGroupMembers = defineAsyncComponent(() => import('./NwtGroupMembers.vue
 const showRoster = ref(false)
 const props = defineProps<{ peer: NwtContact; view: NwtView; sendKey?: 'enter' | 'ctrlEnter' }>()
 const api = window.pantry
-const emit = defineEmits<{ read: [ip: string] }>()
-const draft = ref('')
+const emit = defineEmits<{ read: [ip: string]; chat: [uid: string] }>()
+const store = useNwtStore()
+const conversationKey = nwtKey(props.peer)
+const savedDraft = store.drafts.get(conversationKey)
+const draft = ref(savedDraft?.text ?? '')
 const composing = ref(false)
 const notice = ref('')
 const showFaces = ref(false)
 const busy = ref(false)
 const log = ref<HTMLElement | null>(null)
 const inputEl = ref<HTMLTextAreaElement | null>(null)
+defineExpose({ focusInput: () => inputEl.value?.focus() })
 const loadedImageReads = new Set<string>()
 const attachments = usePendingAttachments()
 const { items: pendingAttachments, busy: attachmentsSending, failed: attachmentsFailed } = attachments
 const { inputShellHeight, startInputResize } = useChatInputResize()
+for (const item of savedDraft?.attachments ?? []) attachments.add(item.file, item.name, item.path, item.size)
+store.drafts.delete(conversationKey)
+onBeforeUnmount(() => {
+  const pending = attachmentsSending.value ? [] : pendingAttachments.value
+  if (draft.value || pending.length) store.drafts.set(conversationKey, {
+    text: draft.value, attachments: pending.map(({ file, name, path, size }) => ({ file, name, path, size }))
+  })
+})
 let atBottom = true
 let pasteEpoch = 0
 
@@ -431,13 +444,13 @@ function onKey(event: KeyboardEvent): void {
         </span>
         <span v-else class="subtitle" :title="direct?.ip">
           <span class="state-word" :class="{ on: peer.online }">{{ direct?.profilePending ? tr('等待资料') : peer.online ? tr('在线') : tr('离线') }}</span>
-          · {{ direct?.ip }}
+          <template v-if="direct?.ip"> · {{ direct.ip }}</template>
         </span>
       </div>
-      <button v-if="group?.state === 'joined'" class="roster-button icon-control" type="button"
+      <button v-if="group?.state === 'joined'" class="roster-button icon-control" type="button" :disabled="attachmentsSending"
         :aria-label="tr('查看群成员')" :title="tr('查看群成员')" @click="showRoster = true"><PantryIcon name="users" /></button>
     </header>
-    <NwtGroupMembers v-if="showRoster && group?.state === 'joined'" :group="group" :view="view" @close="showRoster = false" />
+    <NwtGroupMembers v-if="showRoster && group?.state === 'joined'" :group="group" :view="view" @chat="emit('chat', $event)" @close="showRoster = false" />
 
     <div ref="log" class="msgs" role="log" @scroll.passive="onScroll" :aria-label="tr('兼容会话')">
       <MessageTimeline>
@@ -445,7 +458,11 @@ function onKey(event: KeyboardEvent): void {
         <div v-if="shouldShowSeparator(m.at, index ? bubbles[index - 1].at : null)" class="sep">{{ separatorTime(m.at) }}</div>
         <article class="row" :class="m.state === 'received' ? 'peer' : 'mine'">
           <div class="message-stack" :class="{ 'file-stack': m.file }">
-            <div v-if="group && m.sender && m.state === 'received'" class="sender">{{ m.sender }}</div>
+            <template v-if="group && m.sender && m.state === 'received'">
+              <button v-if="m.senderUid && m.senderUid !== view.selfUid" type="button" class="sender" :disabled="attachmentsSending"
+                :title="tr('与{0}私聊', { 0: m.sender })" @click="emit('chat', m.senderUid)">{{ m.sender }}</button>
+              <span v-else class="sender">{{ m.sender }}</span>
+            </template>
             <NwtInlineImage v-if="m.imageKey" :viewer-id="m.viewerId" :mine="m.state !== 'received'" @loaded="onImageLoaded(m.imageReadId)" />
             <p v-else-if="m.loadingImage" class="bubble image-notice" role="status">{{ tr('正在加载图片') }}</p>
             <p v-else-if="m.imageError" class="bubble image-notice">

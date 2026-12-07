@@ -1543,6 +1543,8 @@ if (!gotLock) {
         getSelfIp: currentLocalIpv4,
         peerClock,
         isOnline: (nodeId) => registry?.get(nodeId)?.online === true,
+        mentionNames: (id) => id === state.nodeId ? [state.profile.nick]
+          : [registry?.get(id)?.profile.nick ?? '', remarks.get(id) ?? ''],
         resolveDisplayName: resolvePeerDisplayName
       })
       groups.on('message', onMessage)

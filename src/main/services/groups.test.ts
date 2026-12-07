@@ -697,7 +697,7 @@ class FakeMsgRepo {
     convId?: string
     replyTo?: string
   }> = []
-  insert(m: { id: string; kind: string; content: string; convId: string; replyTo?: string }): boolean {
+  insert(m: { id: string; kind: string; content: string; convId: string; replyTo?: string; fileRef?: string }): boolean {
     if (this.inserted.some((x) => x.id === m.id)) return false
     const row = {
       id: m.id,
@@ -706,7 +706,7 @@ class FakeMsgRepo {
       is_mine: 0,
       kind: m.kind,
       content: m.content,
-      file_ref: null,
+      file_ref: m.fileRef ?? null,
       ts: Date.now(),
       seq: this.inserted.length + 1,
       status: 'sent',
@@ -741,6 +741,7 @@ describe('GroupsService @所有人（决议 #318）', () => {
       convRepo: convRepo as unknown as ConvRepo,
       msgRepo: msgRepo as unknown as MsgRepo,
       groupRepo: groupRepo as unknown as GroupRepo,
+      mentionNames: id => id === 'node-a' ? ['林岚', '产品负责人'] : [],
       getSelfIp: () => '10.0.0.1'
     })
     const group = svc.createGroup('全员组', members)!
@@ -757,6 +758,23 @@ describe('GroupsService @所有人（决议 #318）', () => {
     expect(payloads).toHaveLength(2)
     expect(payloads.every((payload) => payload.kind === 'group-text')).toBe(true)
     expect(payloads[0]).toMatchObject({ mentions: [MENTION_ALL, 'node-a'] })
+  })
+
+  it('binds incoming and outgoing group mentions to IDs in history without changing the wire message', () => {
+    const { svc, messenger, group, msgRepo } = setup(['node-a', 'node-b'])
+    const text = '@产品负责人 看一下'
+    const sent = svc.sendText(group.groupId, text, ['node-a'])!
+    expect(sent.mentionLinks).toEqual([{ start: 0, end: 6, memberId: 'node-a' }])
+    const wire = messenger.sent.find(m => m.env.id === sent.id)!.env
+    expect(wire.payload).not.toHaveProperty('mentionLinks')
+    const events: MessageView[] = []
+    svc.on('message', m => events.push(m))
+    const incoming = makeEnvelope<MsgPayload>(MSG_TYPES.msg, 'node-b', {
+      kind: 'group-text', groupId: group.groupId, groupRev: 1, text: '@林岚 看一下', mentions: ['node-a']
+    })
+    messenger.emit('incoming', incoming)
+    expect(events[0].mentionLinks).toEqual([{ start: 0, end: 3, memberId: 'node-a' }])
+    expect(JSON.parse(msgRepo.get(incoming.id)!.file_ref!).mentionLinks).toEqual(events[0].mentionLinks)
   })
 
   it('收端遇到 @all 视同被 @，标记会话并置消息 mentioned', () => {

@@ -1,5 +1,6 @@
 // Exercise the installed renderer, IPC, bundled Python, ENet and TCP on loopback.
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -160,6 +161,12 @@ async function pasteLocalSelection(paths) {
 
 const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, process.platform === 'darwin' ? 200000 : 135000)
 try {
+  const nodeId = randomUUID(), self = nodeId.replaceAll('-', '')
+  await writeFile(join(profile, 'identity.json'), JSON.stringify({ nodeId, createdAt: Date.now() }))
+  await writeFile(join(profile, 'nwt-groups.json'), JSON.stringify({ self, groups: [{
+    id: 'de'.repeat(16), owner: self, name: '私聊入口验收', state: 'joined', version: 1, infoVersion: 1,
+    members: { [self]: 'Mac QA', ['bc'.repeat(16)]: 'Clipboard QA' }, pending: []
+  }] }))
   await writeFile(join(profile, 'config.json'), JSON.stringify({ nick: 'Mac QA', setupDone: true,
     language: 'zh-CN', notifications: false, nwtMode: 'native', nwtEnabled: true, nwtTargets: ['127.0.0.1'] }))
   app = spawn(executable, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
@@ -328,6 +335,22 @@ try {
   assert.deepEqual(sentFiles.map(m=>m.file.name), names)
   assert.deepEqual(await evaluate(cards), [])
   for (const [i,name] of names.entries()) assert.deepEqual(await readFile(join(profile, 'received-'+name)), contents[i])
+  await until(() => evaluate(`(() => {
+    const group = [...document.querySelectorAll('.conv-list .nwt-row')].find(b => b.querySelector('strong')?.textContent === '私聊入口验收')
+    if (!group) return false
+    group.click()
+    return true
+  })()`), 'The saved group was missing from recent conversations')
+  await until(() => evaluate("document.querySelector('.nwt-chat .roster-button') !== null"), 'The group roster button is missing')
+  await evaluate("document.querySelector('.nwt-chat .roster-button').click()")
+  await until(() => evaluate("document.querySelector('dialog.roster')?.open"), 'The group member list did not open')
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('dialog.roster button.member-identity .label')].map(e => e.textContent)"), ['Clipboard QA'])
+  await evaluate("document.querySelector('dialog.roster button.member-identity .avatar-mark').click()")
+  await until(() => evaluate("document.querySelector('.nwt-chat h2')?.textContent === 'Clipboard QA' && !document.querySelector('dialog.roster') && document.activeElement === document.querySelector('.nwt-chat textarea')"),
+    'Clicking the member avatar did not focus the existing private conversation')
+  assert.equal(await evaluate("document.querySelectorAll('.nwt-chat article .file-card').length"), 2)
+  console.log('The packaged group roster opened the existing private chat with its file history and focused the composer.')
+
   await evaluate(`(() => {
     const input = document.querySelector('.nwt-chat textarea.input')
     input.value = '明天再聊 See you tomorrow'

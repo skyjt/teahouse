@@ -20,7 +20,8 @@ export default defineConfig({
       // Keep the native contact keys shared by the main window and lazy chat panes
       // outside the App.vue facade so all five window entry points stay independent.
       rollupOptions: { output: { onlyExplicitManualChunks: true, manualChunks(id) {
-        if (id.includes('/components/GroupAvatar.vue')) return 'group-avatar'
+        if (id.includes('/components/GroupAvatar.vue') || id.includes('/components/GroupMemberIdentity.vue')) return 'group-avatar'
+        if (id.endsWith('/src/renderer/src/stores/nwt.ts')) return 'nwt-contacts'
         if (id.endsWith('/src/shared/nwt.ts')) return 'nwt-views'
         if (id.includes('/components/ChatImageActions.vue')) return 'chat-image-actions'
         if (id.includes('/components/EmojiPicker.vue')) return 'emoji-picker'

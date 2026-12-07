@@ -109,6 +109,7 @@ export interface NwtMessage {
   at: number
   conversation?: string
   sender?: string
+  senderUid?: string
   wireNumber?: string
   /** Pieces of one incoming message, in the order chosen by its sender. */
   parts?: NwtContentPart[]

@@ -68,6 +68,7 @@ type FindRequest = { convId: string | null; query: string; kind: ConversationSea
 const history = ref<(FindRequest & { originConvId: string | null }) | null>(null)
 const historyPane = ref<InstanceType<typeof HistorySearch> | null>(null)
 const chatPane = ref<InstanceType<typeof ChatPane> | null>(null)
+const nwtChatPane = ref<InstanceType<typeof NwtChatPane> | null>(null)
 const globalInput = ref<InstanceType<typeof NInput> | null>(null)
 const globalFocused = ref(false)
 let returnToGlobal = false
@@ -167,7 +168,17 @@ function showChat(): void {
 
 async function chatWith(nodeId: string): Promise<void> {
   await chatStore.openPeer(nodeId)
+  if (chatStore.activeConvId !== 'single:' + nodeId) return
   showChat()
+  await nextTick()
+  chatPane.value?.focusInput()
+}
+
+async function chatWithNwtMember(uid: string): Promise<void> {
+  nwt.openMember(uid)
+  if (nwt.activeKey !== 'nwt:' + uid) return
+  await nextTick()
+  nwtChatPane.value?.focusInput()
 }
 
 function openSettings(event?: Event): void {
@@ -828,7 +839,7 @@ onUnmounted(() => {
 
     <main class="content">
       <CabinetPane v-if="tab === 'cabinet'" @chat="chatWith" />
-      <NwtChatPane v-else-if="nwtChat" :key="nwtKey(nwtChat)" :peer="nwtChat" :view="nwt.view" @read="nwt.markRead" :send-key="settings?.sendKey" />
+      <NwtChatPane v-else-if="nwtChat" ref="nwtChatPane" :key="nwtKey(nwtChat)" :peer="nwtChat" :view="nwt.view" @read="nwt.markRead" @chat="chatWithNwtMember" :send-key="settings?.sendKey" />
       <NwtCompatPanel v-else-if="showNwt" :view="nwt.view" @create="showNwtCreator = true" @changed="nwt.reload" @refresh-ranges="askRefreshAllUsers()" />
       <ContactDiscovery v-else-if="showContactDiscovery" :local-ip="info?.localIp" />
       <ProfileCard
@@ -841,6 +852,7 @@ onUnmounted(() => {
         ref="chatPane"
         :history-open="!!history"
         @find="findInChat"
+        @chat="chatWith"
         :win7-ime-compat="info?.windows7 === true"
       />
       <section v-else-if="tab === 'chat' && settings?.setupDone && !chatStore.visibleConvs.length && !nwt.recent.length && !history && !searchQuery.trim()" class="pane-empty" aria-labelledby="first-chat-title">
