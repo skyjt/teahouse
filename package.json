@@ -11,7 +11,8 @@
     "node": ">=18"
   },
   "dependencies": {
-    "better-sqlite3": "9.6.0"
+    "better-sqlite3": "9.6.0",
+    "iconv-lite": "0.6.3"
   },
   "scripts": {
     "postinstall": "node node_modules/@electron/rebuild/lib/cli.js -o better-sqlite3",
@@ -38,6 +39,8 @@
     "smoke": "npm run build && cross-env PANTRY_SMOKE=1 electron .",
     "dist:win": "npm run build && cross-env NO_UPDATE_NOTIFIER=1 electron-builder --win --x64 --publish never",
     "dist:win:ia32": "npm run build && cross-env NO_UPDATE_NOTIFIER=1 electron-builder --win --ia32 --publish never",
+    "test:nwt:native": "python3 scripts/prepare-nwt-native.py && python3 -B scripts/test-nwt-native.py",
+    "dist:nwt:uos": "npm run build && cross-env NO_UPDATE_NOTIFIER=1 USE_HARD_LINKS=false electron-builder --linux deb:x64 --publish never",
     "dist:linux": "npm run build && cross-env NO_UPDATE_NOTIFIER=1 USE_HARD_LINKS=false electron-builder --linux deb:x64 AppImage:x64 --publish never",
     "dist:linux:arm64": "bash scripts/rebuild-linux-native.sh arm64 && npm run build && cross-env NO_UPDATE_NOTIFIER=1 USE_HARD_LINKS=false electron-builder --linux deb:arm64 AppImage:arm64 --publish never",
     "dist:mac": "npm run build && cross-env NO_UPDATE_NOTIFIER=1 electron-builder --mac --publish never"
@@ -119,23 +122,14 @@
     "mac": {
       "icon": "build/icons/pantry-logo-icon.icns",
       "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "arm64"
-          ]
-        }
+        "dmg",
+        "zip"
       ],
       "artifactName": "Teahouse-${version}-${os}-${arch}.${ext}",
       "extendInfo": {
         "CFBundleDisplayName": "Teahouse",
-        "CFBundleName": "Teahouse"
+        "CFBundleName": "Teahouse",
+        "NSLocalNetworkUsageDescription": "Teahouse uses your local network to find contacts and receive their messages, images and files."
       },
       "extraResources": [
         {
@@ -161,7 +155,11 @@
         "from": "build/licenses/navigation-icons.txt",
         "to": "licenses/navigation-icons.txt"
       }
-    ]
+    ],
+    "extraMetadata": {
+      "homepage": "https://github.com/skyjt/teahouse"
+    },
+    "afterPack": "scripts/pack-nwt-runtime.cjs"
   },
   "devDependencies": {
     "@electron/rebuild": "3.6.0",

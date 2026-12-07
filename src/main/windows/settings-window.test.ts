@@ -169,6 +169,45 @@ describe('设置窗口模态层级', () => {
     expect(instance.show).toHaveBeenCalledTimes(1)
   })
 
+
+  it('冷启动网络深链接使用固定 settings/network 哈希', async () => {
+    const { openSettingsWindow } = await loadSettingsWindow('win32')
+    openSettingsWindow(null, 100, 'light', 'network')
+    const instance = electronMock.instances[0]
+    expect(instance.loadFile).toHaveBeenCalledWith(expect.any(String), { hash: '/settings/network' })
+  })
+
+  it('已就绪窗口收到网络深链接事件且不新建或重载', async () => {
+    const { openSettingsWindow } = await loadSettingsWindow('win32')
+    openSettingsWindow(null, 100, 'light')
+    const instance = electronMock.instances[0]
+    instance.handlers.get('ready-to-show')?.()
+    instance.webContents.handlers.get('ipc-message')?.({}, 'ui:settings-ready')
+    instance.webContents.send.mockClear()
+    instance.loadFile.mockClear()
+
+    openSettingsWindow(null, 100, 'light', 'network')
+
+    expect(electronMock.instances).toHaveLength(1)
+    expect(instance.loadFile).not.toHaveBeenCalled()
+    expect(instance.webContents.send).toHaveBeenCalledWith('ui:open-network-settings')
+    expect(instance.focus).toHaveBeenCalledTimes(1)
+  })
+
+  it('加载中的窗口记住网络目标并在设置就绪后只发送一次', async () => {
+    const { openSettingsWindow } = await loadSettingsWindow('win32')
+    openSettingsWindow(null, 100, 'light')
+    const instance = electronMock.instances[0]
+
+    openSettingsWindow(null, 100, 'light', 'network')
+    expect(instance.webContents.send).not.toHaveBeenCalledWith('ui:open-network-settings')
+
+    instance.webContents.handlers.get('ipc-message')?.({}, 'ui:settings-ready')
+    instance.webContents.handlers.get('ipc-message')?.({}, 'ui:settings-ready')
+    expect(instance.webContents.send).toHaveBeenCalledTimes(1)
+    expect(instance.webContents.send).toHaveBeenCalledWith('ui:open-network-settings')
+  })
+
   it('关闭后重开重新等待就绪，旧窗口回调不会显示新窗口', async () => {
     const { openSettingsWindow } = await loadSettingsWindow('win32')
     openSettingsWindow(null, 100, 'dark')

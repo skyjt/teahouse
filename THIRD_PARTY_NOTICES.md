@@ -28,3 +28,7 @@
 
 - Lucide：<https://github.com/lucide-icons/lucide/tree/0.468.0>，ISC License（部分图形源自 Feather / MIT）
 - 完整版权与许可：[navigation-icons.txt](build/licenses/navigation-icons.txt)，随应用打包到 `licenses/navigation-icons.txt`。
+
+## 内网通兼容测试包
+
+测试包随附 ENet 1.3.18（MIT）及 CPython。ENet 许可位于包内的 `nwt/ENet-LICENSE`。Windows 使用 CPython 3.8.10 官方嵌入式发行包，许可位于 `nwt/python/LICENSE.txt`。Linux 和 macOS 使用 python-build-standalone 发行的 CPython 3.11.18，许可位于 `nwt/python/lib/python3.11/LICENSE.txt`。

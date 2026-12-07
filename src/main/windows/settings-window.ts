@@ -1,5 +1,5 @@
 import { tr } from '../../i18n'
-import { app, BrowserWindow, screen } from 'electron'
+import { app, BrowserWindow, screen, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { IpcChannels, IpcEvents, type SettingsView } from '../../shared/ipc'
 import { resolveDevRendererUrl } from '../util/renderer-url'
@@ -13,6 +13,8 @@ const SETTINGS_HEIGHT = 480
 
 let win: BrowserWindow | null = null
 let readyToShow = false
+let rendererReady = false
+let pendingNetworkTarget = false
 let currentFontScale: SettingsView['fontScale'] = 100
 
 /**
@@ -59,6 +61,10 @@ function notifySettingsWindowState(parent: BrowserWindow | null, open: boolean):
   parent.webContents.send(IpcEvents.settingsWindowState, open)
 }
 
+export function getSettingsWebContents(): WebContents | undefined {
+  return win && !win.isDestroyed() && !win.webContents.isDestroyed() ? win.webContents : undefined
+}
+
 export function syncSettingsWindowLanguage(): void {
   win?.setTitle(tr('设置 - 茶话间'))
 }
@@ -71,12 +77,20 @@ export function syncSettingsWindowZoom(fontScale: SettingsView['fontScale']): vo
 export function openSettingsWindow(
   parent: BrowserWindow | null,
   fontScale: SettingsView['fontScale'],
-  theme: SettingsView['theme']
+  theme: SettingsView['theme'],
+  target?: 'network'
 ): void {
   const activeParent = parent && !parent.isDestroyed() ? parent : null
   if (win && !win.isDestroyed()) {
     syncSettingsWindowZoom(fontScale)
     notifySettingsWindowState(activeParent, true)
+    if (target === 'network') {
+      if (rendererReady && !win.webContents.isDestroyed()) {
+        win.webContents.send(IpcEvents.openNetworkSettings)
+      } else {
+        pendingNetworkTarget = true
+      }
+    }
     if (readyToShow) {
       win.show()
       win.focus()
@@ -84,6 +98,8 @@ export function openSettingsWindow(
     return
   }
   readyToShow = false
+  rendererReady = false
+  pendingNetworkTarget = target === 'network'
   win = new BrowserWindow({
     width: SETTINGS_WIDTH,
     height: SETTINGS_HEIGHT,
@@ -134,25 +150,32 @@ export function openSettingsWindow(
   })
   win.webContents.on('ipc-message', (_event, channel) => {
     if (channel !== IpcChannels.uiSettingsReady) return
+    rendererReady = true
     appearanceReady = true
     reveal()
+    if (pendingNetworkTarget && win === settingsWindow && !settingsWindow.webContents.isDestroyed()) {
+      pendingNetworkTarget = false
+      settingsWindow.webContents.send(IpcEvents.openNetworkSettings)
+    }
   })
   win.on('closed', () => {
     notifySettingsWindowState(activeParent, false)
     if (win === settingsWindow) {
       win = null
       readyToShow = false
+      rendererReady = false
+      pendingNetworkTarget = false
     }
   })
 
   const rendererUrl = resolveDevRendererUrl(
     process.env['ELECTRON_RENDERER_URL'],
-    '/settings',
+    target === 'network' ? '/settings/network' : '/settings',
     app.isPackaged
   )
   if (rendererUrl) {
     void win.loadURL(rendererUrl)
   } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'), { hash: '/settings' })
+    void win.loadFile(join(__dirname, '../renderer/index.html'), { hash: target === 'network' ? '/settings/network' : '/settings' })
   }
 }

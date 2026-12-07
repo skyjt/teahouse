@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { nwtKey, type NwtMessage } from '../../../shared/nwt'
 import { messageText } from '../utils/message-text'
 import { tr } from '../utils/i18n'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { ConversationView } from '../../../shared/ipc'
+import { useNwtStore } from '../stores/nwt'
 import { usePeersStore } from '../stores/peers'
 import { useChatStore } from '../stores/chat'
 import { useGroupsStore } from '../stores/groups'
@@ -14,8 +16,22 @@ import GroupAvatar from './GroupAvatar.vue'
 import { isPlainEscape } from '../utils/escape'
 import { clampMenuPosition } from '../utils/menu-position'
 
+function nwtSummary(m?: NwtMessage): string | undefined {
+  if (!m?.parts?.length) return m?.file?.name || m?.text
+  return m.parts.map(part => {
+    if (part.kind === 'text') return part.text
+    if (part.kind === 'image' || part.image) return tr('[图片]')
+    return tr('[不支持的内容]')
+  }).join('')
+}
+
+const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
+const nwt = useNwtStore()
+const emit = defineEmits<{ compat: [ip: string]; native: [] }>()
 const peersStore = usePeersStore()
 const chatStore = useChatStore()
+const conversations = computed(() => [...chatStore.visibleConvs, ...nwt.recent].sort((a, b) =>
+  Number(b.pinned) - Number(a.pinned) || b.lastTs - a.lastTs))
 const groupsStore = useGroupsStore()
 const menu = ref<{ x: number; y: number; conv: ConversationView } | null>(null)
 const menuEl = ref<HTMLDivElement | null>(null)
@@ -108,16 +124,18 @@ function confirmRemove(): void {
 
 <template>
   <div class="pane" @click="menu = null">
-    <div v-if="chatStore.visibleConvs.length === 0" class="placeholder">
+    <div v-if="conversations.length === 0" class="placeholder">
       <p>{{ tr('还没有会话') }}</p>
     </div>
     <ul v-else class="conv-list" :aria-label="tr('最近会话')">
-      <li v-for="conv in chatStore.visibleConvs" :key="conv.id">
-        <button
+      <li v-for="conv in conversations" :key="conv.id">
+        <NwtPeerRow v-if="conv.type === 'compat'" :peer="conv.peer" :active="nwt.activeKey === nwtKey(conv.peer)"
+          :notice="conv.last?.notice" :summary="nwtSummary(conv.last)" :unread="conv.unread" @open="ip => emit('compat', ip)" />
+        <button v-else
           type="button"
           class="conv"
           :class="{ active: conv.id === chatStore.activeConvId, pinned: conv.pinned }"
-          @click="chatStore.toggleConv(conv.id)"
+          @click="emit('native'); chatStore.toggleConv(conv.id)"
           @contextmenu.prevent.stop="openMenu($event, conv)"
           :aria-current="conv.id === chatStore.activeConvId ? 'true' : undefined"
           :aria-expanded="conv.id === chatStore.activeConvId"
@@ -209,7 +227,7 @@ function confirmRemove(): void {
   overflow-y: auto;
   overscroll-behavior: contain;
   flex: 1;
-  padding: 0 0 10px;
+  padding: 4px 6px 10px;
 }
 .conv {
   width: 100%;
@@ -221,10 +239,9 @@ function confirmRemove(): void {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 60px;
-  margin: 0;
-  padding: 9px 14px;
-  border-radius: 0;
+  min-height: 58px;
+  padding: 8px 9px;
+  border-radius: var(--radius-control);
   cursor: pointer;
   transition: background-color var(--motion-feedback) ease;
 }
@@ -239,26 +256,17 @@ function confirmRemove(): void {
 .conv.active,
 .conv.active:hover {
   background: var(--surface-selected);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--primary-border);
 }
 .conv.active .conv-name {
-  color: var(--text-1);
   font-weight: 650;
 }
 .conv.active .conv-time,
 .conv.active .conv-preview {
   color: var(--text-2);
 }
-.conv.active .mention {
-  color: var(--badge);
-}
-.conv.active .flag {
-  color: var(--primary);
-  border-color: rgba(var(--primary-rgb), 0.35);
-}
 .conv.active .flag.muted {
   color: var(--text-2);
-  border-color: var(--line);
 }
 .conv:focus-visible {
   outline: 2px solid var(--primary);
@@ -306,21 +314,22 @@ function confirmRemove(): void {
 }
 .flag {
   font-style: normal;
-  color: var(--primary);
-  border: 1px solid var(--primary);
+  color: var(--primary-hover);
+  background: var(--primary-weak);
+  border: 0;
   border-radius: 5px;
   font-size: 10px;
-  padding: 0 3px;
+  padding: 1px 4px;
   margin-right: 3px;
 }
 .flag.muted {
   color: var(--text-3);
-  border-color: var(--text-3);
 }
 .conv-time {
   font-size: 12px;
   color: var(--text-3);
   flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 .conv-preview {
   flex: 1;
@@ -340,7 +349,7 @@ function confirmRemove(): void {
   height: 18px;
   border-radius: var(--radius-panel);
   background: var(--badge);
-  color: #fff;
+  color: var(--on-badge);
   font-size: 11px;
   display: grid;
   place-items: center;
@@ -348,8 +357,8 @@ function confirmRemove(): void {
   flex-shrink: 0;
 }
 .badge.muted {
-  background: var(--offline);
-  color: #fff;
+  background: var(--surface-hover);
+  color: var(--text-2);
 }
 .conv-menu {
   position: fixed;

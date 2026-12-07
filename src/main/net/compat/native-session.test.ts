@@ -1,0 +1,180 @@
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { PassThrough } from 'node:stream'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { NativeSession } from './native-session'
+
+vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
+
+const uid = 'b'.repeat(32)
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aEkAAAAAASUVORK5CYII=', 'base64')
+const md5 = (data: Buffer) => createHash('md5').update(data).digest('hex')
+let cleanup: (() => void) | undefined
+afterEach(() => cleanup?.())
+
+async function start() {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough()
+  })
+  vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>)
+  const session = new NativeSession({
+    root: '.', groupFile: 'groups', identity: () => ({ uid: 'a'.repeat(32), nick: 'Test' }),
+    interfaces: () => [], changed: vi.fn(), onNudge: vi.fn()
+  })
+  const commands: Record<string, unknown>[] = []
+  child.stdin.on('data', chunk => commands.push(JSON.parse(chunk.toString())))
+  const event = (data: object) => child.stdout.write(JSON.stringify(data) + '\n')
+  function image(key: string, bytes: Buffer) {
+    for (let offset = 0; offset < bytes.length; offset += 49152) {
+      event({ event: 'imageChunk', uid, key, size: bytes.length, offset, data: bytes.subarray(offset, offset + 49152).toString('base64') })
+    }
+    event({ event: 'image', uid, key, size: bytes.length })
+  }
+  const opening = session.setEnabled(true)
+  await Promise.resolve()
+  event({ event: 'ready' })
+  await opening
+  event({ event: 'peer', uid, ip: '192.0.2.1', name: 'NWT', file: true })
+  cleanup = () => child.emit('close')
+  return { session, event, image, commands, close: cleanup }
+}
+
+describe('native inline pictures', () => {
+  it('keeps one message and one load for repeated images, including after delivery', async () => {
+    const { session, event, image, commands } = await start()
+    const digest = md5(png), key = uid + '/' + digest
+    const parts = [{ kind: 'text', text: '中 A' }, { kind: 'image', key: digest }, { kind: 'image', key: digest }]
+    const incoming = (num: string) => event({ event: 'message', uid, gid: null, num, stamp: num, text: '中 A', parts })
+    incoming('10')
+    const [m] = session.snapshot().messages
+    expect(m.parts?.map(p => p.kind)).toEqual(['text', 'image', 'image'])
+    expect(m.parts?.[1]).toEqual({ kind: 'image', state: 'loading', key })
+    expect(session.readImage(key)).toBeNull()
+    image(digest, png)
+    incoming('11')
+    expect(session.snapshot().messages).toHaveLength(2)
+    expect(commands.filter(c => c.op === 'loadImage')).toEqual([{ op: 'loadImage', uid, key: digest }])
+    expect(m.parts?.slice(1)).toEqual(Array(2).fill({ kind: 'image', state: 'ready', key }))
+    expect(Buffer.from(session.readImage(key)!.bytes)).toEqual(png)
+    expect(session.readImage(key)?.mime).toBe('image/png')
+    session.markRead('nwt:' + uid, m.id)
+    expect(commands.at(-1)).toEqual({ op: 'read', uid, nums: ['10'] })
+  })
+
+  it('defers a picture-only read receipt until an image is available', async () => {
+    const { session, event, image, commands } = await start()
+    const key = md5(png)
+    event({ event: 'message', uid, num: '18', stamp: '2', text: '', parts: [{ kind: 'image', key }] })
+    const [m] = session.snapshot().messages
+    session.markRead('nwt:' + uid, m.id)
+    expect(commands.some(c => c.op === 'read')).toBe(false)
+    image(key, png)
+    session.markRead('nwt:' + uid, m.id)
+    expect(commands.at(-1)).toEqual({ op: 'read', uid, nums: ['18'] })
+  })
+
+  it('preserves captions on invalid image bytes and terminates outstanding loads when the helper closes', async () => {
+    const { session, event, image, commands, close } = await start()
+    const first = md5(png), second = '2'.repeat(32)
+    event({ event: 'message', uid, num: '20', stamp: '1', text: 'beforeafter', parts: [
+      { kind: 'text', text: 'before' }, { kind: 'image', key: first }, { kind: 'image', key: second }, { kind: 'text', text: 'after' }
+    ] })
+    image(first, Buffer.from('not this picture'))
+    expect(commands.at(-1)).toEqual({ op: 'imageUnsupported', uid, key: first })
+    close()
+    expect(session.snapshot().messages[0].parts).toEqual([
+      { kind: 'text', text: 'before' }, { kind: 'image', key: uid + '/' + first, state: 'failed', reason: 'checksum' },
+      { kind: 'image', key: uid + '/' + second, state: 'failed', reason: 'transfer' }, { kind: 'text', text: 'after' }
+    ])
+    expect(session.readImage(uid + '/' + first)).toBeNull()
+  })
+
+  it('retries an offered picture in place when its sender becomes reachable', async () => {
+    const { session, event, image, commands } = await start()
+    const digest = md5(png), key = uid + '/' + digest
+    expect(session.retryImage(key)).toBe('disabled')
+    event({ event: 'message', uid, num: '30', stamp: '8', text: '', parts: [{ kind: 'image', key: digest }] })
+    expect(session.retryImage(key)).toBe('disabled')
+    event({ event: 'image', uid, key: digest, reason: 'unreachable', port: 9013 })
+    expect(session.retryImage(key)).toBe('ok')
+    expect(session.snapshot().messages[0].parts).toEqual([{ kind: 'image', key, state: 'loading' }])
+    expect(session.retryImage(key)).toBe('disabled')
+    image(digest, png)
+    expect(session.snapshot().messages).toHaveLength(1)
+    expect(session.snapshot().messages[0].parts?.[0]).toMatchObject({ state: 'ready' })
+    expect(commands.filter(c => c.op === 'loadImage')).toHaveLength(2)
+    expect(session.retryImage(key)).toBe('disabled')
+  })
+
+  it('stages confirmed clipboard bytes privately, sends one image command and removes them after reply', async () => {
+    const { session, event, commands } = await start()
+    const bytes = png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer
+    const pending = session.offerImageBytes('nwt:' + uid, bytes)
+    await vi.waitFor(() => expect(commands.some(c => c.op === 'sendImage')).toBe(true))
+    const command = commands.find(c => c.op === 'sendImage') as Record<string, unknown> | undefined
+    expect(command).toMatchObject({ op: 'sendImage', target: 'nwt:' + uid, key: md5(png) })
+    const path = String(command?.path)
+    expect(path).toContain('teahouse-nwt-image-')
+    expect(path).toMatch(/clipboard\.png$/)
+    expect(await readFile(path)).toEqual(png)
+    event({ event: 'reply', req: command?.req, result: 'ok' })
+    await expect(pending).resolves.toBe('ok')
+    expect(existsSync(path)).toBe(false)
+    const outgoing = session.snapshot().messages.at(-1)
+    expect(outgoing?.parts).toEqual([{ kind: 'image', key: 'a'.repeat(32) + '/' + md5(png), state: 'ready' }])
+    expect(commands.filter(c => c.op === 'sendImage')).toHaveLength(1)
+  })
+
+  it('sends confirmed clipboard bytes to a joined native group target', async () => {
+    const { session, event, commands } = await start()
+    const gid = 'd'.repeat(32)
+    event({ event: 'group', id: gid, owner: uid, name: 'QA group', state: 'joined', members: [
+      { id: 'a'.repeat(32), name: 'Test' }, { id: uid, name: 'NWT' }
+    ] })
+    const bytes = png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer
+    const pending = session.offerImageBytes('group:' + gid, bytes)
+    await vi.waitFor(() => expect(commands.some(c => c.op === 'sendImage')).toBe(true))
+    const command = commands.find(c => c.op === 'sendImage') as Record<string, unknown> | undefined
+    expect(command).toMatchObject({ op: 'sendImage', target: 'group:' + gid, key: md5(png) })
+    event({ event: 'reply', req: command?.req, result: 'partial-group' })
+    await expect(pending).resolves.toBe('partial-group')
+    expect(session.snapshot().messages.at(-1)).toMatchObject({ conversation: 'group:' + gid, state: 'partial' })
+  })
+
+  it('rejects empty, non-image and unavailable-target clipboard image bytes without a helper command', async () => {
+    const { session, event, commands } = await start()
+    const before = commands.filter(c => c.op === 'sendImage').length
+    await expect(session.offerImageBytes('nwt:' + uid, new ArrayBuffer(0))).resolves.toBe('image-unavailable')
+    const text = new TextEncoder().encode('not an image').buffer as ArrayBuffer
+    await expect(session.offerImageBytes('nwt:' + uid, text)).resolves.toBe('image-unavailable')
+    const bytes = png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer
+    await expect(session.offerImageBytes('nwt:' + 'c'.repeat(32), bytes)).resolves.toBe('file-unavailable')
+    event({ event: 'peer', uid, ip: '192.0.2.1', name: 'NWT', file: false })
+    await expect(session.offerImageBytes('nwt:' + uid, bytes)).resolves.toBe('file-unavailable')
+    event({ event: 'offline', uid })
+    await expect(session.offerImageBytes('nwt:' + uid, bytes)).resolves.toBe('file-unavailable')
+    expect(commands.filter(c => c.op === 'sendImage')).toHaveLength(before)
+  })
+
+  it('only exposes a fully assembled image and retains the advertised port on connection failure', async () => {
+    const { session, event, image } = await start()
+    const bytes = Buffer.concat([png, Buffer.alloc(8 * 1024 * 1024)])
+    const key = md5(bytes)
+    const incoming = (num: string, key: string) => event({ event: 'message', uid, num, stamp: num, text: '', parts: [{ kind: 'image', key }] })
+    incoming('31', key)
+    event({ event: 'imageChunk', uid, key, size: bytes.length, offset: 49152, data: bytes.subarray(49152, 98304).toString('base64') })
+    event({ event: 'image', uid, key, size: bytes.length })
+    expect(session.readImage(uid + '/' + key)).toBeNull()
+    expect(session.snapshot().messages[0].parts?.[0]).toMatchObject({ state: 'failed', reason: 'transfer' })
+    incoming('32', key)
+    image(key, bytes)
+    expect(Buffer.from(session.readImage(uid + '/' + key)!.bytes).equals(bytes)).toBe(true)
+    const missing = 'a'.repeat(32)
+    incoming('33', missing)
+    event({ event: 'image', uid, key: missing, reason: 'connect', port: 9500 })
+    expect(session.snapshot().messages[2].parts?.[0]).toMatchObject({ state: 'failed', reason: 'connect', port: 9500 })
+  })
+})

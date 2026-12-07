@@ -28,3 +28,7 @@ The left navigation uses `message-circle`, `users`, `package-2`, `refresh-cw` an
 
 - Lucide: <https://github.com/lucide-icons/lucide/tree/0.468.0>, ISC License (some artwork originates from Feather / MIT)
 - Full copyright and license notices: [navigation-icons.txt](build/licenses/navigation-icons.txt), bundled as `licenses/navigation-icons.txt`.
+
+## Neiwangtong compatibility test packages
+
+The test packages include ENet 1.3.18 (MIT) and CPython. The ENet license is in `nwt/ENet-LICENSE`. Windows uses the official CPython 3.8.10 embeddable distribution and includes `nwt/python/LICENSE.txt`. Linux and macOS use the CPython 3.11.18 distribution from python-build-standalone and include `nwt/python/lib/python3.11/LICENSE.txt`.

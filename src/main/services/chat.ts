@@ -3,12 +3,10 @@ import { formatTemplate } from '../../i18n'
 import { parseScreenRecord, type ScreenRecord, type ScreenState } from '../../shared/remote-view'
 import type { SystemMessageKey } from '../../shared/i18n'
 import { randomInt } from 'node:crypto'
+import { consumeNudgeLimit } from './nudge-limit'
 import { EventEmitter } from 'node:events'
 import {
   MSG_TYPES,
-  NUDGE_MAX_PER_WINDOW,
-  NUDGE_MIN_INTERVAL_MS,
-  NUDGE_RATE_WINDOW_MS,
   RECALL_WINDOW_MS,
   TEXT_TCP_LIMIT,
   type Envelope,
@@ -196,7 +194,7 @@ export class ChatService extends EventEmitter {
   async sendNudge(peerId: string): Promise<NudgeResult> {
     if (!peerId || peerId.length > 64) return { ok: false, reason: 'invalid' }
     const convId = this.deps.convRepo.ensureSingle(peerId)
-    const limit = this.consumeNudgeLimit(this.outgoingNudges, peerId, Date.now())
+    const limit = consumeNudgeLimit(this.outgoingNudges, peerId, Date.now())
     if (!limit.ok) return limit
 
     const env = makeEnvelope<MsgPayload>(MSG_TYPES.msg, this.deps.selfId, { kind: 'nudge' })
@@ -409,7 +407,7 @@ export class ChatService extends EventEmitter {
     const payload = env.payload
     if (payload.kind !== 'nudge') return
     if (this.deps.msgRepo.get(env.id)) return
-    const limit = this.consumeNudgeLimit(this.incomingNudges, env.from, Date.now())
+    const limit = consumeNudgeLimit(this.incomingNudges, env.from, Date.now())
     if (!limit.ok) return
     const ts = Date.now()
     const convId = this.deps.convRepo.ensureSingle(env.from)
@@ -559,32 +557,6 @@ export class ChatService extends EventEmitter {
 
   private isConversationMuted(convId: string): boolean {
     return (this.deps.convRepo.get(convId)?.muted ?? 0) !== 0
-  }
-
-  private consumeNudgeLimit(
-    bucket: Map<string, number[]>,
-    peerId: string,
-    now: number
-  ): NudgeResult {
-    const windowStart = now - NUDGE_RATE_WINDOW_MS
-    const recent = (bucket.get(peerId) ?? []).filter((ts) => ts > windowStart)
-    const last = recent[recent.length - 1]
-    let retryAfterMs = 0
-
-    if (last !== undefined && now - last < NUDGE_MIN_INTERVAL_MS) {
-      retryAfterMs = Math.max(retryAfterMs, NUDGE_MIN_INTERVAL_MS - (now - last))
-    }
-    if (recent.length >= NUDGE_MAX_PER_WINDOW) {
-      retryAfterMs = Math.max(retryAfterMs, NUDGE_RATE_WINDOW_MS - (now - recent[0]))
-    }
-    if (retryAfterMs > 0) {
-      bucket.set(peerId, recent)
-      return { ok: false, reason: 'rate-limited', retryAfterMs }
-    }
-
-    recent.push(now)
-    bucket.set(peerId, recent)
-    return { ok: true }
   }
 }
 

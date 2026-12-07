@@ -246,14 +246,8 @@ const replyMeta = computed((): ReplyMeta => {
   </div>
 </template>
 
+<style scoped src="../styles/message-surface.css"></style>
 <style scoped>
-.sep {
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  font-size: 12px;
-  color: var(--text-3);
-  margin: 4px 0 14px;
-}
 .system-line {
   text-align: center;
   font-size: 12px;
@@ -271,15 +265,6 @@ const replyMeta = computed((): ReplyMeta => {
   color: var(--primary);
   text-decoration: underline;
 }
-.row {
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
-  margin: 10px 0;
-}
-.row.mine {
-  flex-direction: row-reverse;
-}
 .row.highlight .message-surface {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
@@ -290,42 +275,6 @@ const replyMeta = computed((): ReplyMeta => {
     0%, 55% { outline-color: var(--primary); }
     100% { outline-color: transparent; }
   }
-}
-.msg-avatar {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-size: 13px;
-  flex: 0 0 30px;
-  align-self: flex-start;
-  margin-top: 18px;
-}
-.message-stack {
-  max-width: 68%;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  flex-shrink: 0;
-}
-.row.mine .message-stack {
-  align-items: flex-end;
-}
-.message-stack.file-stack {
-  max-width: 100%;
-  min-width: 0;
-  flex-shrink: 1;
-}
-.sender {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--text-3);
-  margin-left: 4px;
 }
 .message-surface {
   flex-shrink: 0;
@@ -375,27 +324,6 @@ const replyMeta = computed((): ReplyMeta => {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-2);
-}
-.bubble {
-  max-width: 100%;
-  padding: 9px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-panel);
-  font-size: 15px;
-  line-height: 1.5;
-  word-break: break-word;
-  white-space: pre-wrap;
-  user-select: text;
-}
-.row.peer .bubble {
-  background: var(--bubble-peer);
-  border-color: transparent;
-  box-shadow: none;
-}
-.row.mine .bubble {
-  background: var(--bubble-mine);
-  border-color: transparent;
-  box-shadow: none;
 }
 .text-link {
   border: none;

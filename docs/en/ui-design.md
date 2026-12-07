@@ -12,7 +12,7 @@
 
 Teahouse uses the familiar structure of a stable desktop messenger, with restrained material, spacing, and feedback principles inspired by Apple platform design.
 
-- **Mist blue:** `#4E79AF` for primary actions and selection, slate-blue navigation `#354F75`, pale blue-gray lists and white content. Preserve the teacup brand and user-selected avatar colors.
+- **Fog blue, paper and ink:** the light theme anchors the window with an ink rail (`#304866 → #233952`), pale blue-gray lists (`#F2F5F8`), a paper chat canvas (`#F7F9FB`), and primary `#416D9F`. Received bubbles stay white while sent bubbles use pale blue. The dark theme uses primary `#86ADE0`, chat canvas `#18212C`, and rail `#22354B → #162639` with the same selection, border, and radius treatment. Preserve the teacup brand and user-selected avatar colors.
 - **System typography:** PingFang SC, Microsoft YaHei, and Noto Sans CJK fallbacks; 14px body text.
 - **Project-owned line icons:** 1.6px rounded strokes, current-color inheritance, and no emoji as system controls.
 - **Local cross-platform emoji:** bundled Twemoji SVG subsets support Windows 7 and UOS without a color emoji font. Clipboard and protocol retain original UTF-8 characters.
@@ -20,7 +20,7 @@ Teahouse uses the familiar structure of a stable desktop messenger, with restrai
 - **Restrained motion:** 150–220ms easing, immediate pointer-down scale around 0.97–0.98, no decorative loops, and a reduced-motion path.
 - **Purposeful material:** structural panes use lightweight surfaces and borders. Blur is reserved for actual overlays and is disabled in software-rendered Windows/Linux profiles.
 - **Consistent shape scale:** 8–10px controls, 12–16px cards/panels, and 999px pills.
-- **Token discipline:** every color, type size, radius, shadow, and motion value comes from `styles/tokens.css`.
+- **Token discipline:** every color, type size, radius, shadow, and motion value comes from `styles/tokens.css`; LIGHT/DARK switching changes tokens only, never structure, control heights, or interaction paths.
 
 Naive UI 2.43.2 provides standard form, search, and common action primitives through centralized Teahouse theme overrides. Navigation, chat bubbles, media/file/game cards, capture, image viewing, brand, and specialized cabinet interactions remain project components.
 
@@ -94,7 +94,7 @@ Ungrouped
 - A single click opens the complete contact profile in the content pane. It includes avatar, note/display name, status, organization, IP, hostname, platform, last-seen time, local-note editing, and a Send message action.
 - A double click opens the private chat and triggers the secondary liveness probe.
 - Discussion groups occupy a fixed section above organization trees.
-- The paused compatibility mode reserves a separate Neiwangtong section and simplified profile; it does not mix compatibility peers into the Teahouse organization tree.
+- Neiwangtong contacts use a conditional “Neiwangtong contacts” entry and simplified profile; they do not mix into the Teahouse organization tree. That page is an address book, not another switch.
 
 ## 5. Chat content
 
@@ -172,7 +172,7 @@ Clicking a notification opens the exact conversation. Tray unread attention uses
 
 ### 7.4 First launch
 
-The setup flow collects the minimum required local identity and makes device-as-identity semantics clear. It uses the same brand and form tokens as Settings and never requests an Internet account.
+The setup flow collects the minimum required local identity, then asks once: “Are any coworkers still using NeiWangTong?” Nickname, team, and file destination are saved before that final step. The compatibility control is a real off-by-default switch with inline client/port conflict guidance and manual recheck; it does not expose protocol choices. Finishing only records an explicit opt-out when no choice exists and never retries a failed enable. Interrupted or migrated profiles with a complete profile but no compatibility choice return only to that final question. After setup, Settings → Network → Client interoperability is the sole permanent switch; the wizard never becomes a second permanent control. The flow uses the same brand and form tokens as Settings and never requests an Internet account.
 
 ### 7.5 Offline messages
 

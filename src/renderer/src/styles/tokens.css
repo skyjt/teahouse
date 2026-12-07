@@ -4,22 +4,23 @@ head { display: none; }
 /* 雾蓝主题：结构表面保持纯色，颜色用于导航、选中和主操作。 */
 :root {
   color-scheme: light;
-  --primary: #4e79af;
-  --primary-rgb: 78, 121, 175;
-  --primary-hover: #416b9f;
-  --primary-weak: #edf3fb;
-  --primary-border: #b8cce5;
-  --on-primary: #ffffff;
-  --text-1: #293241;
-  --text-2: #546479;
-  --text-3: #637185;
-  --text-placeholder: #687586;
+  --primary: #416d9f;
+  --primary-rgb: 65,109,159;
+  --primary-hover: #355d8a;
+  --primary-weak: #eaf1f8;
+  --primary-border: #b4c9e0;
+  --on-primary: #fff;
+  --text-1: #253449;
+  --text-2: #495e74;
+  --text-3: #596b80;
+  --text-placeholder: #596b80;
   --font-xs: 12px;
   --font-sm: 13px;
   --font-md: 14px;
   --font-lg: 16px;
-  --radius-control: 6px;
-  --radius-panel: 8px;
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --radius-overlay: 16px;
   --radius-pill: 999px;
   --control-square: 32px;
   --control-square-sm: 28px;
@@ -29,73 +30,89 @@ head { display: none; }
   --media-toolbar: #202a38;
   --media-ink: #e6edf6;
   --media-muted: #c1cbd9;
-  --media-edge: rgba(255, 255, 255, 0.16);
+  --media-edge: #ffffff29;
+  --media-tool-hover: #354558;
+  --media-tool-selected: #385677;
+  --media-tool-selected-ink: #eef5ff;
+  --media-tool-edge: #728daa;
   --media-focus: #b8d4fa;
-  --media-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  --media-shadow: 0 4px 14px #0000004d;
   --pane-inset: 16px;
   --motion-feedback: 120ms;
   --motion-enter: 160ms;
   --motion-exit: 100ms;
-  --ease-out: cubic-bezier(.2, .7, .2, 1);
-  --bg-window: #ffffff;
-  --bg-list: #f4f8fd;
-  --bg-chat: #ffffff;
-  --bg-input: #ffffff;
-  --image-edge: rgba(0, 0, 0, 0.1);
-  --bubble-peer: #f0f3f7;
-  --bubble-mine: #e5edf9;
-  --line: #e5e9f0;
-  --online: #34869b;
+  --ease-out: cubic-bezier(.2,.7,.2,1);
+  --bg-window: #fff;
+  --bg-list: #f2f5f8;
+  --bg-chat: #f7f9fb;
+  --bg-input: #fff;
+  --image-edge: #0000001a;
+  --bubble-peer: #fff;
+  --bubble-mine: #dceafa;
+  --bubble-peer-edge: #dce4eb;
+  --bubble-mine-edge: #c8daef;
+  --control-edge: #c6d3e0;
+  --line: #dce3eb;
+  --online: #36788a;
   --online-weak: #edf5f8;
   --offline: #b6bec9;
-  --danger: #d94b55;
-  --badge: #dc5260;
-  --rail-bg: #354f75;
+  --danger: #ac394a;
+  --danger-surface: #fcf0ef;
+  --badge: #bd4452;
+  --on-badge: #fff;
+  --rail-bg: #304866;
+  --rail-end: #233952;
   --rail-text: #dfe9f7;
-  --rail-hover: #425f86;
-  --rail-active: #527cad;
+  --rail-hover: #3c5676;
+  --rail-active: #496d95;
   --rail-focus: #b8d4fa;
   --bg-pinned: #f0f3f8;
-  --material-bar: #ffffff;
-  --material-panel: #f4f8fd;
+  --material-bar: #fff;
+  --material-panel: #f2f5f8;
   --material-strong: #ffffff;
-  --surface-hover: #eef2f7;
-  --surface-selected: #e5edf9;
-  --surface-pressed: #d8e5f5;
-  --shadow-soft: 0 2px 6px rgba(29, 45, 68, 0.06);
-  --shadow-float: 0 4px 18px rgba(29, 45, 68, 0.12);
+  --surface-hover: #e8eef4;
+  --surface-selected: #dce8f5;
+  --surface-pressed: #cfdeef;
+  --shadow-soft: 0 2px 6px #1d2d440f;
+  --shadow-float: 0 4px 18px #1d2d441f;
   --highlight-edge: inset 0 0 0 0 transparent;
 }
 
 html[data-theme='dark'] {
   color-scheme: dark;
-  --primary: #5d8fd0;
-  --primary-rgb: 93, 143, 208;
-  --primary-hover: #77a3dd;
-  --primary-weak: #253a54;
-  --primary-border: #405f87;
-  --on-primary: #101e31;
+  --primary: #86ade0;
+  --primary-rgb: 134,173,224;
+  --primary-hover: #a1c3ed;
+  --primary-weak: #253c56;
+  --primary-border: #4a6889;
+  --on-primary: #172639;
   --text-1: #e6edf6;
   --text-2: #b2bfd0;
   --text-3: #9ba9bc;
   --text-placeholder: #8290a3;
   --bg-window: #171e29;
   --bg-list: #202a38;
-  --bg-chat: #171e29;
-  --bg-input: #1d2633;
-  --image-edge: rgba(255, 255, 255, 0.1);
-  --bubble-peer: #273240;
-  --bubble-mine: #294b74;
+  --bg-chat: #18212c;
+  --bg-input: #212c3a;
+  --image-edge: #ffffff1a;
+  --bubble-peer: #263342;
+  --bubble-mine: #2b4666;
+  --bubble-peer-edge: #39495c;
+  --bubble-mine-edge: #3b5878;
+  --control-edge: #465a72;
   --line: #334154;
   --online: #76bdd0;
   --online-weak: #233c49;
   --offline: #657285;
-  --danger: #ff7b83;
-  --badge: #e86976;
-  --rail-bg: #192c46;
+  --danger: #ffa8a0;
+  --danger-surface: #392c32;
+  --badge: #ec838b;
+  --on-badge: #202b40;
+  --rail-bg: #22354b;
+  --rail-end: #162639;
   --rail-text: #dce7f6;
   --rail-hover: #2b4263;
-  --rail-active: #365a87;
+  --rail-active: #385b80;
   --rail-focus: #a7caff;
   --bg-pinned: #243040;
   --material-bar: #171e29;
@@ -104,22 +121,22 @@ html[data-theme='dark'] {
   --surface-hover: #293647;
   --surface-selected: #2b4263;
   --surface-pressed: #365378;
-  --shadow-soft: 0 2px 6px rgba(0, 0, 0, 0.16);
-  --shadow-float: 0 4px 18px rgba(0, 0, 0, 0.3);
+  --shadow-soft: 0 2px 6px #00000029;
+  --shadow-float: 0 4px 18px #0000004d;
 }
 
 /* Chrome 108 的原生 dialog backdrop 不继承根元素变量。 */
-:root, ::backdrop { --scrim: rgba(22, 34, 52, 0.36); }
-html[data-theme='dark'], html[data-theme='dark'] ::backdrop { --scrim: rgba(0, 0, 0, 0.58); }
+:root, ::backdrop { --scrim: #1622345c; }
+html[data-theme='dark'], html[data-theme='dark'] ::backdrop { --scrim: #00000094; }
 
 /* 浮层为不透明纯色，不需要逐帧背景重采样；保留软渲染平台的短阴影。 */
 html[data-rendering='software'] {
-  --shadow-soft: 0 1px 3px rgba(29, 45, 68, 0.08);
-  --shadow-float: 0 4px 14px rgba(29, 45, 68, 0.14);
+  --shadow-soft: 0 1px 3px #1d2d4414;
+  --shadow-float: 0 4px 14px #1d2d4424;
 }
 html[data-rendering='software'][data-theme='dark'] {
-  --shadow-soft: 0 1px 3px rgba(0, 0, 0, 0.24);
-  --shadow-float: 0 4px 14px rgba(0, 0, 0, 0.34);
+  --shadow-soft: 0 1px 3px #0000003d;
+  --shadow-float: 0 4px 14px #00000057;
 }
 
 @media (prefers-contrast: more) {
@@ -173,6 +190,14 @@ html[data-window='capture'] #app {
 
 button, input, textarea, select {
   font-family: inherit;
+}
+::selection {
+  background: var(--surface-selected);
+  color: var(--text-1);
+}
+input:not([type='color']),
+textarea {
+  caret-color: var(--primary);
 }
 button:focus-visible, select:focus-visible, summary:focus-visible {
   outline: 2px solid var(--primary);
@@ -265,20 +290,20 @@ textarea::placeholder {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.16);
+  background: #00000029;
   border: 3px solid transparent;
   border-radius: 6px;
   background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.3);
+  background: #0000004d;
   background-clip: padding-box;
 }
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
 html[data-theme='dark'] ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  background: #ffffff29;
   background-clip: padding-box;
 }
 html[data-theme='dark'] ::-webkit-scrollbar-thumb:hover {

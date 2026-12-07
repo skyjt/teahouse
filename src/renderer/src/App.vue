@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nwtKey } from '../../shared/nwt'
 import { tr, language } from './utils/i18n'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { darkTheme, dateZhCN, dateEnUS, enUS, NButton, NConfigProvider, NInput, zhCN } from 'naive-ui'
@@ -9,6 +10,8 @@ import type {
   ScanProgressView,
   SettingsView
 } from '../../shared/ipc'
+import { useNwtStore } from './stores/nwt'
+import { nwtErrors } from './utils/nwt-feedback'
 import { usePeersStore } from './stores/peers'
 import { useChatStore } from './stores/chat'
 import { useUpdateStore } from './stores/update'
@@ -42,6 +45,10 @@ import {
   teahouseLightThemeOverrides
 } from './ui/naive-theme'
 
+const NwtCompatPanel = defineAsyncComponent(() => import('./components/NwtCompatPanel.vue'))
+const NwtChatPane = defineAsyncComponent(() => import('./components/NwtChatPane.vue'))
+const nwt = useNwtStore()
+const nwtSelected = ref(false)
 const ContactDiscovery = defineAsyncComponent(() => import('./components/ContactDiscovery.vue'))
 
 type Tab = 'chat' | 'contacts' | 'cabinet'
@@ -90,6 +97,7 @@ function onGlobalBlur(): void {
   })
 }
 function showLocatedChat(): void {
+  nwt.activeKey = ''
   tab.value = 'chat'
   selectedPeerId.value = null
   chatPane.value?.revealMessages()
@@ -98,6 +106,7 @@ function showLocatedChat(): void {
 const contactsList = ref<InstanceType<typeof PeerList> | null>(null)
 async function findColleague(): Promise<void> {
   selectedPeerId.value = null
+  nwtSelected.value = false
   tab.value = 'contacts'
   await nextTick()
   contactsList.value?.focusHeading()
@@ -123,10 +132,23 @@ const selectedPeer = computed<PeerView | null>(() =>
 )
 
 function onSelectPeer(peer: PeerView): void {
+  nwtSelected.value = false
   selectedPeerId.value = peer.nodeId
 }
 
+function openNwtChat(ip: string): void {
+  history.value = null
+  globalFocused.value = false
+  searchQuery.value = ''
+  selectedPeerId.value = null
+  nwtSelected.value = false
+  if (chatStore.activeConvId) void chatStore.toggleConv(chatStore.activeConvId)
+  tab.value = 'chat'
+  nwt.open(ip)
+}
+
 function showChat(): void {
+  nwt.activeKey = ''
   history.value = null
   globalFocused.value = false
   selectedPeerId.value = null
@@ -286,11 +308,14 @@ function applyWindowTitle(next: SettingsView | null): void {
   document.title = nick ? `${nick}-🍵Teahouse` : tr('茶话间')
 }
 
+const nwtChat = computed(() => tab.value === 'chat' && !history.value ? nwt.byKey.get(nwt.activeKey) : undefined)
+const unread = computed(() => chatStore.totalUnread + nwt.totalUnread)
+const showNwt = computed(() => tab.value === 'contacts' && nwtSelected.value && !history.value && !searchQuery.value.trim())
 const showContactDiscovery = computed(() =>
-  tab.value === 'contacts' && !peersStore.peers.length && !history.value && !searchQuery.value.trim()
+  tab.value === 'contacts' && !peersStore.peers.length && !nwt.contacts.length && !history.value && !searchQuery.value.trim()
 )
 const displayedConversation = computed(() =>
-  tab.value === 'cabinet' || showContactDiscovery.value || (tab.value === 'contacts' && selectedPeer.value) ||
+  tab.value === 'cabinet' || nwtChat.value || showNwt.value || showContactDiscovery.value || (tab.value === 'contacts' && selectedPeer.value) ||
   showWizard.value || settingsWindowOpen.value || showGroupCreator.value || showScanConfirm.value
     ? null : chatStore.activeConv?.id ?? null
 )
@@ -322,6 +347,33 @@ function dismissCaptureFailure(): void {
   captureNotice.value = null
   if (captureNoticeTimer) clearTimeout(captureNoticeTimer)
   captureNoticeTimer = null
+}
+
+const dismissedStartupIssue = ref('')
+const nwtStartupNotice = computed(() => {
+  const issue = nwt.view.startupIssue
+  return issue && issue !== dismissedStartupIssue.value ? tr(nwtErrors[issue]) : ''
+})
+function dismissNwtStartupNotice(): void {
+  dismissedStartupIssue.value = nwt.view.startupIssue ?? ''
+}
+
+type VisibleNotice = 'transfer' | 'capture' | 'nwt' | null
+const visibleNotice = computed<VisibleNotice>(() => {
+  if (transferWarning.value) return 'transfer'
+  if (captureNotice.value) return 'capture'
+  if (nwtStartupNotice.value) return 'nwt'
+  return null
+})
+const visibleNoticeText = computed(() => {
+  if (visibleNotice.value === 'transfer') return transferWarning.value
+  if (visibleNotice.value === 'capture') return captureNotice.value?.message ?? ''
+  return nwtStartupNotice.value
+})
+function dismissVisibleNotice(): void {
+  if (visibleNotice.value === 'transfer') blockedTransfer.value = undefined
+  else if (visibleNotice.value === 'capture') dismissCaptureFailure()
+  else if (visibleNotice.value === 'nwt') dismissNwtStartupNotice()
 }
 
 function clearRailHintTimer(): void {
@@ -465,6 +517,7 @@ onMounted(async () => {
     settingsWindowOpen.value = open
   })
   stopCabinetOpen = window.pantry.onCabinetFocusPeer((peerId) => showCabinet(peerId))
+  nwt.start()
   void peersStore.init()
   void chatStore.init(showChat)
   void groupsStore.init()
@@ -475,7 +528,7 @@ onMounted(async () => {
   settings.value = await window.pantry.getSettings()
   applyAppearance(settings.value)
   applyWindowTitle(settings.value)
-  showWizard.value = settings.value !== null && !settings.value.setupDone
+  showWizard.value = !!settings.value && (!settings.value.setupDone || settings.value.nwtChoicePending === true)
   stopSettings = window.pantry.onSettingsUpdated((next) => {
     settings.value = next
     applyAppearance(next)
@@ -496,6 +549,7 @@ onUnmounted(() => {
   document.removeEventListener('compositionstart', onCompositionStart)
   document.removeEventListener('compositionend', onCompositionEnd)
   window.removeEventListener('blur', onCompositionEnd)
+  nwt.stop()
   stopSettings?.()
   stopSettingsWindowState?.()
   stopCabinetOpen?.()
@@ -581,8 +635,8 @@ onUnmounted(() => {
         @click="activateTab('chat', $event)"
       >
         <RailNavIcon name="chat" />
-        <span v-if="chatStore.totalUnread > 0" class="rail-badge">{{
-          chatStore.totalUnread > 99 ? '99+' : chatStore.totalUnread
+        <span v-if="unread > 0" class="rail-badge">{{
+          unread > 99 ? '99+' : unread
         }}</span>
       </button>
       <button
@@ -722,7 +776,7 @@ onUnmounted(() => {
           <PantryIcon name="send-many" :size="16" />
         </button>
         -->
-        <NButton
+        <NButton v-if="!nwtChat"
           class="new-group"
           size="small"
           :title="tr('发起讨论组')"
@@ -737,23 +791,29 @@ onUnmounted(() => {
         @click="findEverywhere">
         <PantryIcon name="search" :size="16" /><span>{{ tr('在全部聊天中查找') }}</span><PantryIcon name="chevron-right" :size="14" />
       </button>
+      <button v-if="tab === 'contacts' && !searchQuery.trim() && (nwt.view.running || nwtSelected || nwt.contacts.length)" class="history-shortcut" type="button" :aria-pressed="showNwt"
+        @click="nwtSelected = true; selectedPeerId = null">
+        {{ tr('内网通联系人') }} <PantryIcon name="chevron-right" :size="14" />
+      </button>
       <GroupCreator v-if="showGroupCreator" @created="showChat" @close="showGroupCreator = false" />
       <!-- <MassSender v-if="showMassSender" @close="showMassSender = false" /> 群发已停用（决议 #62） -->
       <SearchPanel
         v-if="searchQuery.trim() && tab !== 'cabinet'"
-        :query="searchQuery.trim()"
+        :query="searchQuery.trim()" @compat="openNwtChat"
         @navigate="showChat"
         @history="openHistory"
         @located="showLocatedChat"
       />
       <CabinetList v-else-if="tab === 'cabinet'" />
-      <ConvList v-else-if="tab === 'chat'" />
-      <PeerList v-else ref="contactsList" @select="onSelectPeer" @chat="chatWith" />
+      <ConvList v-else-if="tab === 'chat'" @compat="openNwtChat" @native="nwt.activeKey = ''" />
+      <PeerList v-else ref="contactsList" :selected-id="selectedPeerId" @compat="openNwtChat" @select="onSelectPeer" @chat="chatWith" />
       </div>
     </aside>
 
     <main class="content">
       <CabinetPane v-if="tab === 'cabinet'" @chat="chatWith" />
+      <NwtChatPane v-else-if="nwtChat" :key="nwtKey(nwtChat)" :peer="nwtChat" :view="nwt.view" @read="nwt.markRead" :send-key="settings?.sendKey" />
+      <NwtCompatPanel v-else-if="showNwt" :view="nwt.view" @changed="nwt.reload" />
       <ContactDiscovery v-else-if="showContactDiscovery" :local-ip="info?.localIp" />
       <ProfileCard
         v-else-if="tab === 'contacts' && selectedPeer"
@@ -767,7 +827,7 @@ onUnmounted(() => {
         @find="findInChat"
         :win7-ime-compat="info?.windows7 === true"
       />
-      <section v-else-if="tab === 'chat' && settings?.setupDone && !chatStore.visibleConvs.length && !history && !searchQuery.trim()" class="pane-empty" aria-labelledby="first-chat-title">
+      <section v-else-if="tab === 'chat' && settings?.setupDone && !chatStore.visibleConvs.length && !nwt.recent.length && !history && !searchQuery.trim()" class="pane-empty" aria-labelledby="first-chat-title">
         <span class="pane-empty-icon"><PantryIcon name="chat" :size="30" /></span>
         <h2 id="first-chat-title">{{ tr('开始第一段对话') }}</h2>
         <p>{{ tr('从通讯录选择一位同事，就能发送消息和文件。') }}</p>
@@ -818,21 +878,22 @@ onUnmounted(() => {
   </div>
   <Transition name="notice">
     <div
-      v-if="captureNotice || transferWarning"
+      v-if="visibleNotice"
       class="capture-toast"
       role="status"
       aria-live="assertive"
     >
       <PantryIcon name="warning" :size="18" />
-      <span>{{ transferWarning || captureNotice?.message }}</span>
-      <button type="button" class="icon-control compact-icon" :aria-label="transferWarning ? tr('关闭') : tr('关闭截图提示')"
-        @click="blockedTransfer = undefined; dismissCaptureFailure()"><PantryIcon name="x" size="inline" /></button>
+      <span>{{ visibleNoticeText }}</span>
+      <button type="button" class="icon-control compact-icon" :aria-label="visibleNotice === 'capture' ? tr('关闭截图提示') : tr('关闭')"
+        @click="dismissVisibleNotice"><PantryIcon name="x" size="inline" /></button>
     </div>
   </Transition>
   </NConfigProvider>
 </template>
 
 <style scoped>
+
 .settings-scrim {
   position: fixed;
   inset: 0;
@@ -865,8 +926,8 @@ onUnmounted(() => {
   /* 保持 68px 导航宽度与 mac 红绿灯预留区。 */
   width: 68px;
   flex: 0 0 68px;
-  background: var(--rail-bg);
-  border-right: 1px solid var(--line);
+  background: linear-gradient(165deg, var(--rail-bg), var(--rail-end));
+  border-right: 1px solid var(--rail-end);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1017,7 +1078,6 @@ onUnmounted(() => {
 }
 .self-card-detail dd {
   min-width: 0;
-  margin: 0;
   color: var(--text-2);
   font-size: 12px;
   font-weight: 500;
@@ -1052,7 +1112,7 @@ onUnmounted(() => {
   width: 40px;
   height: 40px;
   border: none;
-  border-radius: 8px;
+  border-radius: 10px;
   appearance: none;
   -webkit-appearance: none;
   outline: none;
@@ -1109,7 +1169,7 @@ onUnmounted(() => {
 .rail-btn.active:hover {
   background: var(--rail-active);
   color: #ffffff;
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16);
 }
 .rail-btn:active:not(.is-disabled) {
   background: var(--rail-active);
@@ -1291,7 +1351,7 @@ onUnmounted(() => {
   height: 16px;
   border-radius: 8px;
   background: var(--badge);
-  color: #fff;
+  color: var(--on-badge);
   font-size: 10px;
   display: grid;
   place-items: center;
@@ -1365,7 +1425,6 @@ onUnmounted(() => {
      padding-top 32px 让出拖拽带与 mac 红绿灯，与 .head 一致 */
   height: 84px;
   flex: 0 0 84px;
-  box-sizing: border-box;
   padding: 32px 14px 0;
   display: flex;
   gap: 8px;
@@ -1453,7 +1512,6 @@ onUnmounted(() => {
   box-shadow: inset 0 0 0 1px rgba(196, 138, 18, 0.18);
 }
 .scan-confirm-card h3 {
-  margin: 0;
   font-size: 15px;
   font-weight: 600;
   color: var(--text-1);
@@ -1467,7 +1525,6 @@ onUnmounted(() => {
 }
 .scan-confirm-list {
   margin: 12px 0 0;
-  padding: 0;
   list-style: none;
   display: flex;
   flex-direction: column;
@@ -1491,7 +1548,6 @@ onUnmounted(() => {
   color: var(--text-1);
   letter-spacing: 0.01em;
   background: transparent;
-  padding: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1511,41 +1567,6 @@ onUnmounted(() => {
   margin-top: 16px;
   padding-top: 14px;
   border-top: 1px solid var(--line);
-}
-.scan-confirm-actions button {
-  height: 32px;
-  padding: 0 14px;
-  border-radius: var(--radius-panel);
-  font-size: 13px;
-  cursor: pointer;
-  transition:
-    background 0.12s ease,
-    border-color 0.12s ease,
-    color 0.12s ease,
-    filter 0.12s ease,
-    transform 0.1s ease;
-}
-.scan-confirm-cancel {
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--text-2);
-}
-.scan-confirm-cancel:hover {
-  border-color: var(--primary);
-  color: var(--primary);
-}
-.scan-confirm-cancel:active,
-.scan-confirm-go:active {
-  transform: scale(0.98);
-}
-.scan-confirm-go {
-  border: none;
-  background: var(--primary);
-  color: var(--on-primary);
-  font-weight: 600;
-}
-.scan-confirm-go:hover {
-  filter: brightness(0.96);
 }
 @keyframes scan-confirm-fade {
   from {
@@ -1569,13 +1590,6 @@ onUnmounted(() => {
   .scan-confirm-mask,
   .scan-confirm-card {
     animation: none;
-  }
-  .scan-confirm-actions button {
-    transition: none;
-  }
-  .scan-confirm-cancel:active,
-  .scan-confirm-go:active {
-    transform: none;
   }
 }
 

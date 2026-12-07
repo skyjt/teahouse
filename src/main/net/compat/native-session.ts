@@ -1,0 +1,476 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { createHash, randomInt } from 'node:crypto'
+import { constants } from 'node:fs'
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { createInterface } from 'node:readline'
+import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
+import { NWT_MAX_INLINE_IMAGE_BYTES, canRetryNwtImage, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView, type NwtEnableIssue } from '../../../shared/nwt'
+import { consumeNudgeLimit } from '../../services/nudge-limit'
+import { activeLanInterfaces, type LanInterface } from './lan'
+import { validNwtTarget } from './nwt'
+
+interface Options {
+  root: string
+  python?: string
+  groupFile: string
+  identity: () => { nick: string; uid: string }
+  changed: () => void
+  onNudge: () => void
+  interfaces?: () => LanInterface[]
+}
+type FileState = NonNullable<NwtMessage['file']>['state']
+const maxImageBytes = NWT_MAX_INLINE_IMAGE_BYTES
+const imageChunkBytes = 48 * 1024
+const fileStates = new Set<FileState>(['offered', 'saving', 'saved', 'failed', 'waiting', 'served', 'expired', 'declined', 'cancelled'])
+const id = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9]{32}$/.test(s)
+const identityKey = (uid: string): string => 'nwt:' + uid
+
+/** Supervises the bundled ENet endpoint. Only selected paths cross this private pipe. */
+export class NativeSession {
+  private child?: ChildProcessWithoutNullStreams
+  private groupStorageError = false
+  private running = false
+  private error: NwtView['error'] = ''
+  private lifecycle = Promise.resolve()
+  private refreshTimer?: NodeJS.Timeout
+  private sequence = 0
+  private counter = BigInt(Date.now()) * 1048576n + BigInt(randomInt(1048576))
+  private requests = new Map<number, (result: NwtResult) => void>()
+  private peers = new Map<string, NwtPeer>()
+  private groups = new Map<string, NwtGroup>()
+  private targets = new Set<string>()
+  private messages: NwtMessage[] = []
+  private images = new Map<string, { bytes: Buffer; mime: string }>()
+  private loadingImages = new Set<string>()
+  private incomingImage?: { key: string; bytes: Buffer; received: number }
+  private imageBytes = 0
+  private acks = new Map<string, NodeJS.Timeout>()
+  private incomingNudges = new Map<string, number[]>()
+  private outgoingNudges = new Map<string, number[]>()
+
+  constructor(private readonly opts: Options) {}
+
+  enableIssue(): NwtEnableIssue | undefined {
+    if (this.running || !this.error) return undefined
+    return this.error === 'port-busy' ? 'native-ports-busy' : 'compat-start-failed'
+  }
+
+  isRunning(): boolean { return this.running }
+
+  snapshot(): NwtView {
+    const own = this.opts.identity().uid
+    const groups = [...this.groups.values()].map(g => {
+      const others = g.members.filter(m => m.id !== own)
+      const offlineMembers = others.filter(m => !this.peers.get(m.id)?.online).length
+      const online = this.running && (g.state === 'joined' ? offlineMembers < others.length : !!this.peers.get(g.owner)?.online)
+      return { ...g, online, offlineMembers }
+    })
+    return { mode: 'native', groupStorageError: this.groupStorageError, running: this.running, error: this.error, targets: [...this.targets],
+      peers: [...this.peers.values()], groups, messages: this.messages }
+  }
+
+  private config() {
+    return { ...this.opts.identity(), targets: [...this.targets], interfaces: (this.opts.interfaces ?? activeLanInterfaces)() }
+  }
+
+  setEnabled(enable: boolean): Promise<void> {
+    this.lifecycle = this.lifecycle.then(() => enable ? this.start() : this.stop())
+    return this.lifecycle
+  }
+
+  private start(): Promise<void> {
+    if (this.child) return Promise.resolve()
+    this.error = ''
+    const python = this.opts.python ?? (process.platform === 'win32' ? 'python' : 'python3')
+    const child = spawn(python, ['-I', '-B', '-u', join(this.opts.root, 'endpoint.py')], { stdio: 'pipe', windowsHide: true })
+    this.child = child
+    child.stderr.resume()
+    child.stdin.on('error', () => {})
+    return new Promise(resolve => {
+      const startup = setTimeout(() => child.kill(), 6500)
+      const settled = () => { clearTimeout(startup); resolve() }
+      createInterface({ input: child.stdout }).on('line', line => {
+        if (this.child !== child || line.length > 262144) return
+        try {
+          const e = JSON.parse(line)
+          if (e.event === 'imageChunk') {
+            this.imageChunk(e)
+            return
+          }
+          if (e.event === 'ready') {
+            this.running = true
+            this.refreshTimer = setInterval(() => this.refresh(), 45000)
+            this.refreshTimer.unref()
+            settled()
+          } else if (e.event === 'error') {
+            this.error = e.reason === 'port-busy' ? 'port-busy' : 'network'
+          } else this.event(e)
+          this.opts.changed()
+        } catch { /* Ignore an incomplete helper event. */ }
+      })
+      const closed = () => {
+        if (child !== this.child) return
+        this.child = undefined
+        this.running = false
+        this.error ||= 'network'
+        clearInterval(this.refreshTimer)
+        for (const p of this.peers.values()) p.online = false
+        for (const m of this.messages) {
+          if (m.state === 'pending') m.state = 'unconfirmed'
+          if (m.file && ['offered', 'waiting', 'saving', 'failed'].includes(m.file.state)) m.file.state = 'expired'
+        }
+        for (const key of this.loadingImages) this.imageState(key, 'failed', 'transfer')
+        this.loadingImages.clear()
+        this.incomingImage = undefined
+        for (const t of this.acks.values()) clearTimeout(t)
+        this.acks.clear()
+        for (const finish of this.requests.values()) finish('disabled')
+        settled()
+        this.opts.changed()
+      }
+      child.once('error', closed)
+      child.once('close', closed)
+      child.stdin.write(JSON.stringify({ ...this.config(), stateFile: this.opts.groupFile }) + '\n')
+    })
+  }
+
+  private async stop(): Promise<void> {
+    const child = this.child
+    if (child) await new Promise<void>(resolve => {
+      const timer = setTimeout(() => child.kill('SIGKILL'), 1500)
+      child.once('close', () => { clearTimeout(timer); resolve() })
+      child.stdin.end('{"op":"stop"}\n')
+    })
+    this.error = ''
+    this.opts.changed()
+  }
+
+  private write(op: string, data: object): boolean {
+    if (!this.running || !this.child?.stdin.writable || this.child.stdin.writableLength > 262144) return false
+    this.child.stdin.write(JSON.stringify({ op, ...data }) + '\n')
+    return true
+  }
+
+  private request(op: string, data: object): Promise<NwtResult> {
+    if (!this.running || this.requests.size >= 128) return Promise.resolve('disabled')
+    return new Promise(resolve => {
+      const req = ++this.sequence
+      const timer = setTimeout(() => finish('network'), 6000)
+      const finish = (result: NwtResult) => { clearTimeout(timer); this.requests.delete(req); resolve(result) }
+      this.requests.set(req, finish)
+      if (!this.write(op, { ...data, req })) finish('network')
+    })
+  }
+
+  private add(m: NwtMessage): void {
+    this.messages.push(m)
+    if (this.messages.length > 256) {
+      const old = this.messages.findIndex(x => !this.acks.has(x.id) && !['waiting', 'saving', 'offered'].includes(x.file?.state ?? ''))
+      if (old >= 0) this.messages.splice(old, 1)
+    }
+  }
+
+  readImage(key: unknown): NwtInlineImage | null {
+    const image = typeof key === 'string' && this.images.get(key)
+    if (!image) return null
+    return { mime: image.mime, bytes: Uint8Array.from(image.bytes).buffer }
+  }
+
+  retryImage(key: unknown): NwtResult {
+    if (typeof key !== 'string' || key.length !== 65) return 'disabled'
+    const [uid, digest] = key.split('/')
+    const offered = this.messages.some(m => m.parts?.some(p => p.kind === 'image' && p.key === key && canRetryNwtImage(p)))
+    if (!offered || !this.peers.get(uid)?.online || this.loadingImages.has(key)) return 'disabled'
+    if (!this.write('loadImage', { uid, key: digest })) return 'network'
+    this.loadingImages.add(key)
+    this.imageState(key, 'loading')
+    this.opts.changed()
+    return 'ok'
+  }
+
+  private imageState(key: string, state: 'loading' | 'ready' | 'failed', reason?: NwtImageFailure, port?: number): void {
+    for (const m of this.messages) {
+      for (const part of m.parts ?? []) {
+        if (part.kind !== 'image' || part.key !== key) continue
+        part.state = state
+        if (reason) part.reason = reason
+        else delete part.reason
+        if (port) part.port = port
+        else delete part.port
+      }
+    }
+  }
+
+  private imageChunk(e: Record<string, unknown>): void {
+    const { uid, key: digest, size, offset, data } = e
+    if (!id(uid) || !id(digest) || typeof data !== 'string' ||
+        typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0 || size > maxImageBytes ||
+        typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset >= size) return
+    const key = uid + '/' + digest
+    const length = Math.min(imageChunkBytes, size - offset)
+    if (!this.loadingImages.has(key) || data.length !== 4 * Math.ceil(length / 3)) return
+    if (offset === 0) this.incomingImage = { key, bytes: Buffer.alloc(size), received: 0 }
+    const image = this.incomingImage
+    if (image?.key !== key || image.bytes.length !== size || image.received !== offset) return
+    image.received += image.bytes.write(data, offset, length, 'base64')
+  }
+
+  private imageResult(uid: string, digest: string, e: Record<string, unknown>): void {
+    const key = uid + '/' + digest
+    if (!this.loadingImages.delete(key)) return
+    const image = this.incomingImage?.key === key ? this.incomingImage : undefined
+    if (image) this.incomingImage = undefined
+    if (typeof e.reason === 'string' && Object.prototype.hasOwnProperty.call(nwtImageFailureText, e.reason)) {
+      const port = typeof e.port === 'number' && Number.isInteger(e.port) && e.port >= 1024 && e.port <= 65535 ? e.port : undefined
+      this.imageState(key, 'failed', e.reason as NwtImageFailure, port)
+      return
+    }
+    if (!image || image.received !== image.bytes.length || image.received !== e.size) {
+      this.imageState(key, 'failed', 'transfer')
+      return
+    }
+    const bytes = image.bytes
+    const meta = inspectImageMetadata(bytes)
+    if (createHash('md5').update(bytes).digest('hex') !== digest) this.imageState(key, 'failed', 'checksum')
+    else if (!meta) this.imageState(key, 'failed', 'format')
+    else if (!isInlineImageMetadata(meta)) this.imageState(key, 'failed', 'dimensions')
+    else { this.cacheImage(key, bytes, 'image/' + meta.format); return }
+    this.write('imageUnsupported', { uid, key: digest })
+  }
+
+  private cacheImage(key: string, bytes: Buffer, mime: string): void {
+    if (!this.images.has(key)) {
+      this.images.set(key, { bytes, mime })
+      this.imageBytes += bytes.length
+      while (this.imageBytes > 64 * 1024 * 1024 || this.images.size > 256) {
+        const [oldKey, image] = this.images.entries().next().value!
+        this.imageBytes -= image.bytes.length
+        this.images.delete(oldKey)
+        this.imageState(oldKey, 'failed', 'expired')
+      }
+    }
+    this.imageState(key, 'ready')
+  }
+
+  private contentParts(uid: string, raw: unknown): NwtContentPart[] | undefined {
+    if (!Array.isArray(raw) || !raw.length || raw.length > 256) return
+    return raw.map(part => {
+      if (part?.kind === 'text' && typeof part.text === 'string') return { kind: 'text', text: part.text }
+      if (part?.kind === 'image' && id(part.key)) {
+        const key = uid + '/' + part.key
+        if (this.images.has(key)) return { kind: 'image', key, state: 'ready' }
+        if (!this.loadingImages.has(key)) {
+          if (!this.write('loadImage', { uid, key: part.key })) return { kind: 'image', key, state: 'failed' }
+          this.loadingImages.add(key)
+        }
+        return { kind: 'image', key, state: 'loading' }
+      }
+      return { kind: 'unavailable', image: part?.image === true }
+    })
+  }
+
+  private event(e: Record<string, unknown>): void {
+    if (e.event === 'reply' && typeof e.req === 'number' && typeof e.result === 'string') {
+      this.requests.get(e.req)?.(e.result as NwtResult)
+      return
+    }
+    if (e.event === 'groupStorageError') { this.groupStorageError = true; return }
+    if (e.event === 'group' && id(e.id) && id(e.owner) && typeof e.name === 'string' && Array.isArray(e.members)
+        && ['invited','waiting','joined','left'].includes(String(e.state))) {
+      this.groups.set(e.id, { kind: 'group', id: e.id, owner: e.owner, name: e.name, online: false, seen: Date.now(),
+        ...(typeof e.pendingInvitations === 'number' ? { pendingInvitations: e.pendingInvitations } : {}),
+        state: e.state as NwtGroup['state'], members: e.members.filter(m => m && id(m.id) && typeof m.name === 'string') })
+      return
+    }
+    if (e.event === 'fileState' && fileStates.has(e.state as FileState)) {
+      const m = this.messages.find(x => x.id === e.key)
+      if (m?.file) m.file.state = e.state as FileState
+      return
+    }
+    if (!id(e.uid)) return
+    const at = Date.now(), uid = e.uid, conversation = identityKey(uid)
+    let p = this.peers.get(uid)
+    if ((e.event === 'discovered' || e.event === 'peer') && validNwtTarget(e.ip)) {
+      if (!p) {
+        if (this.peers.size >= 512) {
+          const inactive = [...this.peers].find(([,x]) => !x.online && !this.messages.some(m => m.conversation === identityKey(x.uid!)))
+          if (!inactive) return
+          this.peers.delete(inactive[0])
+        }
+        p = { uid, ip: e.ip, name: e.ip, client: 'nwt', group: '', online: false, seen: at }
+        this.peers.set(uid, p)
+      }
+      if (e.event === 'peer' && typeof e.name === 'string') Object.assign(p, {
+        ip: e.ip, name: e.name, online: true, supportsFile: e.file === true,
+        supportsNudge: e.nudge === true, supportsGroup: e.groupChat === true
+      })
+      p.seen = at
+      return
+    }
+    if (!p) return
+    if (e.event === 'offline') { p.online = false; return }
+    if (e.event === 'image' && id(e.key)) { this.imageResult(uid, e.key, e); return }
+    if (e.event === 'ack' && typeof e.num === 'string') {
+      const key = conversation + '/' + e.num, m = this.messages.find(x => x.id === key)
+      if (m && (m.state === 'pending' || m.state === 'unconfirmed')) m.state = 'acknowledged'
+      clearTimeout(this.acks.get(key)); this.acks.delete(key)
+    } else if (e.event === 'message' && typeof e.num === 'string' && typeof e.text === 'string') {
+      this.add({ id: 'in/' + (e.gid || '') + '/' + uid + '/' + e.num + '/' + e.stamp, wireNumber: e.num, ip: p.ip, at, sender: p.name, state: 'received', text: e.text,
+        conversation: id(e.gid) ? 'group:' + e.gid : conversation, parts: this.contentParts(uid, e.parts), ...(e.notice === 'native-media' ? { notice: e.notice } : {}) })
+    } else if (e.event === 'nudge' && consumeNudgeLimit(this.incomingNudges, uid, at).ok) {
+      this.add({ id: 'shake/' + (++this.counter), ip: p.ip, conversation, at, text: '', notice: 'nudge', state: 'received' })
+      this.opts.onNudge()
+    } else if (e.event === 'file' && typeof e.key === 'string' && typeof e.name === 'string' && typeof e.size === 'number'
+        && !this.messages.some(x => x.id === e.key) && (e.state === 'offered' || e.state === 'waiting')) {
+      this.add({ id: e.key, ip: p.ip, at, conversation, text: '', state: e.direction === 'in' ? 'received' : 'sent',
+        file: { name: e.name, size: e.size, state: e.state } })
+    }
+  }
+
+  refresh(): void { this.write('configure', this.config()) }
+  probe(ip: string): void { if (validNwtTarget(ip)) this.write('probe', { ip }) }
+  replaceTargets(items: string[]): void {
+    this.targets = new Set(items.filter(validNwtTarget).slice(0,32))
+    this.refresh()
+    this.opts.changed()
+  }
+  changeTarget(ip: unknown, add: boolean): NwtResult {
+    if (!validNwtTarget(ip) || ip.startsWith('127.') || this.config().interfaces.some(n => n.address === ip)) return 'invalid-target'
+    if (add && !this.targets.has(ip) && this.targets.size >= 32) return 'too-many'
+    if (add) this.targets.add(ip)
+    else this.targets.delete(ip)
+    this.refresh(); this.opts.changed()
+    return 'ok'
+  }
+  private contact(target: unknown): NwtPeer | undefined {
+    if (typeof target !== 'string') return
+    return target.startsWith('nwt:') ? this.peers.get(target.slice(4)) : [...this.peers.values()].find(p => p.ip === target)
+  }
+
+  canOffer(target: unknown): boolean { const p = this.contact(target); return !!(this.running && p?.online && p.supportsFile) }
+  canSendImage(target: unknown): boolean {
+    if (typeof target !== 'string' || !this.running) return false
+    const group = target.startsWith('group:') && this.groups.get(target.slice(6))
+    if (!group) return this.canOffer(target)
+    return group.state === 'joined' && group.members.some(m => this.peers.get(m.id)?.online)
+  }
+
+  async offerImage(target: unknown, path: string): Promise<NwtResult> {
+    if (!this.canSendImage(target)) return 'file-unavailable'
+    try {
+      const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
+      let bytes: Buffer
+      try {
+        const file = await handle.stat()
+        if (!file.isFile() || file.size <= 0 || file.size > maxImageBytes) return 'image-unavailable'
+        bytes = Buffer.alloc(file.size)
+        let offset = 0
+        while (offset < file.size) {
+          const { bytesRead } = await handle.read(bytes, offset, file.size - offset, offset)
+          if (!bytesRead) return 'file-unavailable'
+          offset += bytesRead
+        }
+      } finally { await handle.close() }
+      const meta = inspectImageMetadata(bytes)
+      if (!isInlineImageMetadata(meta)) return 'image-unavailable'
+      return this.sendInlineBytes(target, path, bytes, 'image/' + meta.format)
+    } catch { return 'file-unavailable' }
+  }
+
+  private sendInlineBytes(target: unknown, path: string, bytes: Buffer, mime: string): Promise<NwtResult> {
+    const digest = createHash('md5').update(bytes).digest('hex')
+    const key = this.opts.identity().uid + '/' + digest
+    this.cacheImage(key, bytes, mime)
+    return this.sendMessage(target, '', { path, key: digest, localKey: key })
+  }
+
+  async offerImageBytes(target: unknown, value: unknown): Promise<NwtResult> {
+    if (!this.canSendImage(target)) return 'file-unavailable'
+    if (!(value instanceof ArrayBuffer) || !value.byteLength || value.byteLength > NWT_MAX_INLINE_IMAGE_BYTES) return 'image-unavailable'
+    const bytes = Buffer.from(new Uint8Array(value))
+    const meta = inspectImageMetadata(bytes)
+    if (!isInlineImageMetadata(meta)) return 'image-unavailable'
+    let dir: string | undefined
+    try {
+      dir = await mkdtemp(join(tmpdir(), 'teahouse-nwt-image-'))
+      const path = join(dir, 'clipboard.' + meta.format)
+      await writeFile(path, bytes, { flag: 'wx', mode: 0o600 })
+      if (!this.canSendImage(target)) return 'file-unavailable'
+      return await this.sendInlineBytes(target, path, bytes, 'image/' + meta.format)
+    } catch { return 'file-unavailable' }
+    finally { if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {}) }
+  }
+  offerFile(target: unknown, path: string): Promise<NwtResult> {
+    return this.canOffer(target) ? this.request('offer', { target, path }) : Promise.resolve('file-unavailable')
+  }
+  async saveFile(key: unknown, choose: (name: string) => Promise<string | null>): Promise<NwtResult> {
+    const file = this.messages.find(m => m.id === key && m.state === 'received')?.file
+    if (!this.running || !file || !['offered','failed'].includes(file.state)) return 'file-unavailable'
+    const path = await choose(file.name)
+    return path ? this.request('save', { key, path }) : 'ok'
+  }
+  declineFile(key: unknown): Promise<NwtResult> { return this.request('decline', { key }) }
+  cancelFile(key: unknown): Promise<NwtResult> { return this.request('cancel', { key }) }
+  answer(gid: unknown, accept: boolean): Promise<NwtResult> { return this.request('groupAnswer', { gid, accept }) }
+  createGroup(name: unknown, invitees: unknown): Promise<NwtResult> {
+    if (typeof name !== 'string' || !name.trim() || [...name].length > 64 ||
+        !Array.isArray(invitees) || !invitees.length || invitees.length > 32 ||
+        !invitees.every(uid => id(uid) && this.peers.get(uid)?.supportsGroup && this.peers.get(uid)?.online)) {
+      return Promise.resolve('group-unavailable')
+    }
+    return this.request('groupCreate', { name: name.trim(), invitees })
+  }
+  async nudge(target: unknown): Promise<NwtResult> {
+    const p = this.contact(target)
+    if (!p?.online || !p.uid || !p.supportsNudge) return 'disabled'
+    if (!consumeNudgeLimit(this.outgoingNudges, p.uid, Date.now()).ok) return 'rate-limited'
+    const result = await this.request('nudge', { target })
+    if (result === 'ok') {
+      this.add({ id: 'out/shake/' + (++this.counter), conversation: identityKey(p.uid), ip: p.ip,
+        at: Date.now(), state: 'sent', text: '', notice: 'outgoing-nudge' })
+      this.opts.changed()
+    }
+    return result
+  }
+
+  markRead(target: unknown, lastId: unknown): void {
+    if (typeof target !== 'string' || !target.startsWith('nwt:')) return
+    const last = this.messages.findIndex(m => m.id === lastId && m.conversation === target)
+    if (last < 0) return
+    const uid = target.slice(4)
+    const nums = this.messages.slice(0, last + 1).flatMap(m => {
+      if (m.conversation !== target || !m.wireNumber) return []
+      const readable = !m.parts || m.parts.some(p => p.kind === 'text' && p.text.length > 0 || p.kind === 'image' && p.state === 'ready')
+      return readable ? [m.wireNumber] : []
+    })
+    if (nums.length) this.write('read', { uid, nums })
+  }
+
+  async send(target: unknown, text: unknown): Promise<NwtResult> {
+    if (typeof text !== 'string' || !text.trim() || text.includes('\0') || [...text].length > 4096) return 'invalid-text'
+    return this.sendMessage(target, text)
+  }
+
+  private async sendMessage(target: unknown, text: string, image?: { path: string; key: string; localKey: string }): Promise<NwtResult> {
+    if (typeof target !== 'string' || !this.running) return 'disabled'
+    const group = target.startsWith('group:') ? this.groups.get(target.slice(6)) : undefined
+    const peer = this.contact(target)
+    if (!(group?.state === 'joined' || peer?.online)) return 'disabled'
+    const conversation = group ? target : identityKey(peer!.uid!), num = String(++this.counter), key = conversation + '/' + num
+    const m: NwtMessage = { id: key, at: Date.now(), ip: peer?.ip ?? '', conversation, text, state: 'pending' }
+    if (image) m.parts = [{ kind: 'image', key: image.localKey, state: 'ready' }]
+    this.add(m)
+    const result = image ? await this.request('sendImage', { target, path: image.path, key: image.key, num })
+      : await this.request('text', { target, text, num })
+    if (result === 'partial-group') m.state = 'partial'
+    else if (result !== 'ok') this.messages = this.messages.filter(x => x !== m)
+    else if (group) m.state = 'sent'
+    else if (m.state === 'pending') this.acks.set(key, setTimeout(() => {
+      m.state = 'unconfirmed'; this.acks.delete(key); this.opts.changed()
+    }, 8000))
+    this.opts.changed()
+    return result
+  }
+}

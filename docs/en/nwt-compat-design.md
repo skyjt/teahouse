@@ -2,6 +2,112 @@
 
 > [简体中文](../nwt-compat-design.md) · **English**
 
+## Current compatibility-choice model
+
+Neiwangtong compatibility is off by default. The final first-run step asks once; afterwards Settings → Network → Client interoperability is the sole permanent switch. A missing or non-boolean value means no choice has been made; only a strictly saved `true` is restored automatically on the next launch. Ordinary Teahouse chat is independent of this choice. A saved `false` is different from a completed profile with no answer: the former is never asked again, while the latter sees only the optional question once. When native protocol support is present, protocol selection lives only in the collapsed Protocol options area beside that settings switch; neither the wizard nor Contacts can change it.
+
+Every enable operation is serialized and rechecked at startup; a successful interface preflight never bypasses the authoritative check. A running local Neiwangtong client blocks both modes. Native mode requires UDP 9011 and UDP 9012. IP Messenger / FeiQ mode requires UDP 2425, TCP 2425 and UDP 9011. If inspection or binding fails, compatibility remains off and the interface names the client or port responsible while ordinary chat continues. No presence is announced until every fixed socket has been acquired. Failure on any fixed port releases the handles acquired by that attempt, after which the user can check or retry again.
+
+## Classic emoticons and screenshot callbacks in 0.67.0-nwt.9
+
+The receiver recognizes all 84 numeric IDs in the classic 3.4.3055 original emoticon palette in both private and group chat. It uses local artwork for 78 IDs and the original Chinese label for six. The 15 built-in bus stickers use bare GIF filenames. Teahouse displays a local static symbol and the original Chinese label for each. Both palettes work offline.
+
+If the direct connection to the sender’s advertised image port fails, Teahouse requests a callback on the established conversation. Classic returns the task binding after receiving a complete size query for the offered file ID. Teahouse matches the address and one-time task ID before receiving file data, then checks size and MD5. Callbacks to the same sender run one at a time. If the sender closes the connection before confirming the task, Teahouse retries once with a fresh task ID. If neither direction connects, the image bubble shows the direct failure and offers a retry while the peer and its offer are available.
+
+## Private file completion in 0.67.0-nwt.8
+
+After saving a file, Teahouse sends its total size, the number of bytes saved and a readable completion status. The official 3.4.3055 sender removes the pending transfer and records success in the conversation. A Debian x64 desktop and the official client under Wine verified that behavior and matched the contents of files transferred in both directions. The official sender also displayed the recipient's refusal when Teahouse declined a file.
+
+## Windows clipboard screenshots in 0.67.0-nwt.7
+
+Classic 3.4.3055 converts the test Windows clipboard bitmap to PNG. The receiver downloads it from the sender's advertised TCP port. Teahouse previews images up to 32 MiB, 8192 pixels per side, and 32 million pixels in total. The native helper verifies the length and MD5 before passing the image to the desktop in chunks. A transient network failure gets one retry. Failure bubbles show the cause and, for connection failures, the advertised port. The surrounding text and other images keep their original order.
+
+## Cross-platform test packages in 0.67.0-nwt.6
+
+The 0.67.0-nwt.6 test builds historically defaulted to the same native Neiwangtong protocol; current versions use the explicit-choice model above. Each installer included the Python interpreter and ENet library for its CPU architecture so native discovery can start offline. The test and stable editions use separate data directories. Windows has 32-bit and 64-bit installer and portable editions. Debian / UOS has amd64 and arm64 DEB and AppImage packages. macOS has disk images and ZIP archives. Before signing or archiving, the build starts the packaged endpoint, checks its command response and verifies that it exits cleanly.
+
+## Native rich messages in 0.67.0-nwt.5
+
+Official 3.4.3055 clients can interleave text, emoticons and multiple images in a single private or group message. Teahouse shows each image and its surrounding text in separate bubbles in the original order. The conversation preview uses “[Image]” at each image position. One incoming message adds one unread item. Opening the private chat handles a requested read receipt for that original message. Images have individual loading and failure states, so captions stay visible even when an image cannot be displayed.
+
+The official message includes a file ID and MD5 for each user-selected image. Teahouse retrieves it from the sending peer's advertised file port, checks the length, chunks and MD5, and validates the image format and dimensions before preview. Inline images are limited to 8 MiB each. The preview supports PNG, JPEG, GIF, WebP and BMP within Teahouse's image size limits. If an image cannot be retrieved, the sender gets a private suggestion to resend it as a file. Repeated failures are rate limited.
+
+Teahouse's **Send image** action sends one inline image in a native private or group chat. The recipient can view it inside the official conversation. **Send file** in private chat also accepts original files and larger images. Native groups have been verified for text, emoticons and inline images. Ordinary group file attachments are still unverified.
+
+The Debian x64 package was tested with two official 3.4.3055 clients running under Wine 11.23. An official group message containing three text runs and two images produced five bubbles and one unread item. A private mixed message generated one requested read receipt. Both official group recipients retrieved the exact image sent by Teahouse, and the private image transfer also matched its source. An 8,989,840-byte PNG sent by an official client left both captions visible around the failed image, and the sender received the private resend suggestion.
+
+## Native interoperability in 0.67.0-nwt.4
+
+In the historical 0.67.0-nwt.4 test, the Linux x64 package used native Neiwangtong on first launch; that sentence describes the test setup at the time. Classic 3.4.3055 shows Teahouse as a regular native contact with its own persistent ID and display name. The official group picker can select that contact. Each machine runs its own client. Only one compatibility transport runs at a time. Users can select IP Messenger / FeiQ manually in settings. The app remembers their choice across restarts.
+
+| Operation | Behavior |
+| --- | --- |
+| Discovery and identity | UDP 9011 discovers local contacts. A reliable UDP 9012 session exchanges profiles and confirms the contact ID. Contact lists, search, recent conversations and chat show a Neiwangtong or group badge. |
+| Private chat and nudges | Both clients can send Chinese, English, line breaks, Unicode and window nudges. Delivery acknowledgments and requested read receipts are separate. Opening and viewing a conversation triggers its read receipt. |
+| Emoticons | The receiver recognizes 84 classic original faces. The composer sends 😀 😍 👍 🍎 as classic emoticons. Teahouse renders local assets and the official client renders its own artwork. Other Unicode characters use the recipient's fonts. |
+| Files and images | Users can offer a regular file or image attachment in private chat, choose a destination, decline an offer or cancel an outgoing one. Teahouse uses only the basename of a Windows path. Inline images and custom stickers can be resent as files. |
+| Official groups | Either client can create a group. In Teahouse, open Contacts → Neiwangtong compatibility → Create a Neiwangtong group. Invited contacts become members when they accept. Incoming invitations can be accepted or declined. Group text and the four stock emoticons work in both directions. Accepted membership survives a restart. With some members offline, Teahouse sends to those online and reports partial delivery. |
+| Other operations | Group file and image attachments remain open. The group composer displays text and emoticons. Unsupported rich messages preserve recognized text and generate a private fallback notice. Folder offers receive a native refusal. |
+
+Two isolated Wine 11.23 VMs ran official 3.4.3055 clients alongside a Debian x64 Teahouse node. Tests covered the official group picker and member list, text in both directions in private and group chat, nudges, stock emoticons and the official read-receipt display. A 91,111-byte file with a Chinese filename from the official client and a PNG from Teahouse matched their source SHA-256 digests at the recipient. With IP Messenger / FeiQ disabled, official client B acknowledged a private message and created a three-person group with client A and Teahouse. After a full application restart, Teahouse recovered the three-member roster from the owner, sent to the same group and received group replies from both A and B. In the other direction, Teahouse created a new group and both official clients accepted. The official group windows displayed all three members and exchanged messages in that group. With A powered down, Teahouse reported partial delivery and B displayed the message in the same group. A separate test blocked TCP/UDP 2425 on the Teahouse node. Physical UOS and other official client versions still need field testing.
+
+Run `npm run test:nwt:native` for the two-client ENet transport, transfer, refusal, cancellation, membership and reconnect checks. Run `npm run dist:nwt:uos` to build the test package. The build pins and verifies ENet and the protocol codec. The installed client uses the system Python 3 and the packaged library. Recent chat content lives in memory. Group membership is saved in the test client's own profile. [Protocol research revision](https://github.com/skyjt/nwt-reverse/tree/a9fb033aeb49a262ab1d33eb895ece7fe581d466)
+
+## Test branch results, December 4, 2026
+
+Version `0.67.0-nwt.3` on `codex/nwt-compat-lab` interoperates directly with the classic Neiwangtong 3.4.3055 client. Two isolated Wine 11.23 VMs ran official clients and a third Debian amd64 node ran Teahouse on the same virtual switch. Physical UOS systems and other Neiwangtong versions still need validation.
+
+| Case | Teahouse to Neiwangtong | Neiwangtong to Teahouse |
+| --- | --- | --- |
+| LAN presence | Starting with no manual addresses, Teahouse appears in the official IP Messenger/FeiQ roster | Both official peers appear under Contacts. Their Neiwangtong badges also appear in recent chats, search and the conversation header |
+| Direct text | Chinese, English and ASCII emoticons arrive intact. A GBK encoding warning preserves an unrepresentable draft | Normal text receives a receipt. The official client already replaces `🙂👍` with `????` on the wire |
+| Files and PNG attachments | Select File or Image attachment. The official recipient accepts the file. Compare the saved SHA-256 | Use the official file button, then Save as in Teahouse. Invitations and disk transfers have separate states |
+| Decline | An official rejection closes access to the offered file and updates the Teahouse sender | Declining an offer updates the official sender’s transfer to cancelled by recipient, with a Resend link. Cancelling the Save as dialog keeps the offer available |
+| Sender cancellation | Cancelling an outstanding offer updates the official recipient | Cancelling from the official transfer UI removes Save as for the corresponding offer in Teahouse |
+| Folders | Send a compressed archive as a regular file | The official folder action sends a compatibility notice. The sender receives instructions to send a compressed archive |
+| Inline images and graphical faces | Images can be sent as ordinary attachments | The official client sends a compatibility notice without the original media. The official chat receives a visible explanation and how to resend |
+| Window nudge | Both tested FeiQ/IP Messenger extensions left the official window stationary. The send control is hidden | The official nudge button sends a fixed compatibility notice. Teahouse shows a nudge, moves its window, and sends the official chat an acknowledgement |
+| Native mixed groups | Teahouse could not join the official group in this test, so mixed group messaging could not be exercised | Two official peers can create a group and exchange group text. Teahouse is absent from both the creation and invitation pickers |
+
+Teahouse also identifies the classic client from UDP 9011 discovery on the local subnet. A peer with only native discovery appears by IP until its name is known. A shared device identifier links new native announcements to the last known name. When the official peer disables IP Messenger interoperability, the conversation explains the setting and hides its composer and attachment controls. Re-enabling it on official client B restored the controls in the same open conversation, and B acknowledged the next bilingual message. Manually added generic IP Messenger peers have their own label. Compatible conversation history lasts for the running session.
+
+### Sender feedback
+
+A requested `RECVMSG(33)` acknowledges the envelope by decimal packet number. Receipt of an attachment offer and actual pickup over TCP are separate. Duplicate offers get the necessary machine responses without duplicate messages. Official Reject sends command 230 in two encodings. Teahouse accepts both, and transmits the decimal packet-number-plus-file-ID form that made the official sender show its native failure and retry UI. The official sender cancels outstanding offers with command 232. Generic IP Messenger peers receive `RELEASEFILES(97)`. A mixed offer containing an unsupported item is declined in full.
+
+The official toolbar emits fixed ordinary texts for inline pictures, graphical faces, folders and nudges. An exact match from an identified peer prompts the corresponding `SENDMSG | AUTORETOPT (8224)` feedback in the original sender's chat. The original notice is available in Teahouse. Repeats are suppressed, and automatic or broadcast messages cannot start a reply loop. Both official sets of compatibility notices (IP Messenger and FeiQ) also cover group creation, remote assistance, browsing shared files, private mode and screenshots. An actual group fallback receives a readable explanation that the recipient cannot join and can accept a direct message or file. When official A clicked Create group inside its private chat with the installed app, the capture showed command 33 acknowledging the original packet and command 8224 carrying the explanation. A displayed the response in that chat. Its shared-file browser and private-mode buttons also produced the corresponding visible responses. The screenshot and remote-assistance templates are covered by protocol tests. Protocol tests also cover locked messages, unreadable encrypted content and repeat receipts. A native group message excluded by the official member picker never reaches the compatible endpoint.
+
+### Testing a fresh native client identity
+
+Both official clients used the same 32-character hexadecimal device ID in their UDP 9011 discovery and UDP 2425 presence packets. Each test peer generated a fresh ID and used one IP address for native discovery, ENet and IP Messenger. Both got discovery replies and application type `1000` on an established ENet connection. With IP Messenger version `1`, both official clients also returned presence replies and direct-text receipts. With `1@shiyeline`, neither returned either reply. The installable app keeps version `1` for direct messaging.
+
+With only official A and the simulated peers online, A's native group creation picker was empty. Starting official B made B eligible. Toggling the official FeiQ/IP Messenger grouping preference made neither simulated peer eligible. In the earlier test the two official clients created a group and exchanged marked text in both directions. The group invitation picker offered no additional members.
+
+Relative to B's first native discovery packet, B sent type `4` at 0.36 s. A and B sent type `1000` at 0.65 s and 13.32 s respectively. In this run both messages were 1481 bytes, compared with 1480 bytes in the previous run. Each then sent a 105-byte type `1018` at 14.17 s and 15.31 s. Both sides also sent 34-byte type `1016`. The first screenshot of A's native contact roster showing B was sampled at 17.79 s. The independent prototype receives `1000` but cannot yet generate its own corresponding message or complete that exchange. The fields and their role in group eligibility are unverified.
+
+Official client B changed only its display name from `NWT-B` to `NWT-Q`, then restored it. Within one second of each save, B sent A a 470-byte type `1003` message. A's group roster reflected the changes. Neither message contained the literal nickname. This gives a separate reference for profile update tests.
+
+The standalone Linux probe generates a new identity for each run and sends a discovery request to one specified IPv4 address. On a development machine with `libenet-dev`, build from the repository root and substitute the local interface and official peer addresses in the example. The probe and the test app both use UDP 9011. Run the probe on another test machine or exit the app first.
+
+```sh
+cc -std=c11 -O2 scripts/nwt-native-probe.c -o /tmp/nwt-native-probe -lenet
+/tmp/nwt-native-probe 192.0.2.30 192.0.2.11 90 ipmsg
+```
+
+The optional `ipmsg` mode pairs ordinary presence with the same native identity. Use `shiyeline` to compare the vendor version string or omit the argument to exercise native discovery and ENet alone. Exit status `0` means that the probe observed a discovery reply, an ENet connection and application type `1000`. Status `2` means the observation interval ended before all three were recorded. Status `1` indicates an argument or runtime error. To check invitation eligibility, open the official group picker during the run. [Probe source](../../scripts/nwt-native-probe.c) · [ENet 1.3.18](https://github.com/lsalzman/enet/tree/v1.3.18)
+
+### Manual test on UOS or Debian x64
+
+1. Install `Teahouse-0.67.0-nwt.3-linux-amd64.deb` and start **茶话间内网通测试版**. The test profile is `~/.config/Teahouse-NWT-Test`. Enable IP Messenger interoperability in the official client.
+2. Open Contacts, select a badged peer, then find Teahouse in the official IP Messenger/FeiQ group. When broadcast is blocked use Contacts → Neiwangtong contacts to add an IPv4 address.
+3. Send marked text in both directions. Send a regular file and PNG from each side, save and open both, and compare `sha256sum` or PowerShell `Get-FileHash -Algorithm SHA256`. Start pickup within ten minutes.
+4. Decline a second file, then check the official sender's retry action. Exercise the official picture, face and nudge toolbar buttons. Check the receiving app and the feedback in the sender's own chat. Compare the normal contact list and both native group membership pickers. Record versions, direction, action and visible result.
+5. Disable IP Messenger interoperability in the official client and allow time for presence to refresh. Re-enable it and send text in the same conversation to check for the official receipt. UDP 2425 carries legacy presence, receipts and offers. UDP 9011 carries native discovery. The standalone probe also uses UDP 9012. TCP 2425 carries file pickup. Include interface broadcasts when validating discovery.
+
+[Official download](https://www.51nwt.com/down.htm) · [Vendor interoperability notes](https://www.51nwt.com/help/g2.htm) · [Vendor group guide](https://www.51nwt.com/help/g4.htm) · [IP Messenger protocol](https://github.com/shirouzu/ipmsg/blob/master/prot-eng.txt)
+
+## July 2026 research and design
+
 > **Status: paused, design only.** Decisions #194–#196 define this isolated compatibility approach. Decision #199 pauses implementation and scheduling because protocol research and VM validation are substantial. No compatibility code should be added until the product decision is reopened.
 
 The [Chinese design](../nwt-compat-design.md) is the canonical research record, including packet evidence and unresolved product choices. This document translates the intended current architecture and resumption criteria.
@@ -176,21 +282,19 @@ Any database migration is append-only and requires import/export policy plus Ele
 
 ### 9.1 Settings
 
-Network Settings reserves a Compatibility section:
+Network Settings opens with a Client interoperability section:
 
-- enable switch, default off;
-- local compatibility UDP port;
-- explicit CIDR table with last scan, peer count, Scan, and Remove;
-- manual peer entries;
-- status: off, listening, port occupied, scanning, or last discovery count.
+- an off-by-default **Neiwangtong compatibility** switch with Off/On/Checking states;
+- concise discovery copy and inline client/port/save failure feedback with Check again;
+- when native support exists, a collapsed Protocol options details control offering the native protocol or IP Messenger/FeiQ interoperability. While active, the copy warns that changing protocol briefly disconnects compatibility sessions.
 
-Experimental attachments remain hidden until the TCP phase is accepted.
+The wizard asks only once. No second switch appears in General, Chat, conversations or Contacts. Experimental attachments remain hidden until the TCP phase is accepted.
 
 ### 9.2 Contacts and conversations
 
-Compatibility peers appear under a fixed “Neiwangtong compatibility” group between Discussion groups and the organization tree. A row shows display nickname/hostname, `Neiwangtong · IP:port`, status dot, and a small outline badge. Offline rows are gray.
+Compatibility peers appear behind a conditional “Neiwangtong contacts” entry when the feature is running, selected, or already has contacts. A row shows display nickname/hostname, `Neiwangtong · IP:port`, status dot, and a small outline badge. Offline rows are gray.
 
-A simplified profile shows only reliable fields. The chat header retains the badge and IP. Unsupported composer actions are hidden through conversation capabilities, with a concise explanation when needed. Compatibility sessions never show cabinet, group, recall, game, sticker, avatar, update, or organization actions.
+The contacts page is an address book with online count and one quiet Network settings link; it never duplicates enablement or protocol controls. A simplified profile shows only reliable fields. The chat header retains the badge and IP. Unsupported composer actions are hidden through conversation capabilities, with a concise explanation when needed. Compatibility sessions never show cabinet, group, recall, game, sticker, avatar, update, or organization actions.
 
 ## 10. Presence and reliability
 

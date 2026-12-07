@@ -1,3 +1,4 @@
+import type { NwtControlState, NwtInlineImage, NwtMode, NwtResult, NwtView } from './nwt'
 import type { Language, SystemMessage } from './i18n'
 import type { ScanRangeImportOutcome } from './cidr'
 // IPC 契约：main 与 renderer 之间唯一的对话词汇表（tech-design §4）。
@@ -8,6 +9,8 @@ import type { PkGame, PkRefView } from './pk'
 import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenImage, ScreenSample, ScreenRequestResult } from './remote-view'
 
 export const IpcChannels = {
+  nwtRead: 'nwt:read', nwtImage: 'nwt:image', nwtRetryImage: 'nwt:retry-image', nwtMode: 'nwt:mode', nwtNudge: 'nwt:nudge', nwtGroupAnswer: 'nwt:group-answer', nwtGroupCreate: 'nwt:group-create',
+  nwtView: 'nwt:view', nwtControl: 'nwt:control', nwtAvailability: 'nwt:availability', nwtGuideComplete: 'nwt:guide-complete', nwtEnable: 'nwt:enable', nwtTarget: 'nwt:target', nwtRefresh: 'nwt:refresh', nwtSend: 'nwt:send', nwtSaveFile: 'nwt:save-file', nwtDeclineFile: 'nwt:decline-file', nwtCancelFile: 'nwt:cancel-file', nwtOfferFile: 'nwt:offer-file', nwtSendImageBytes: 'nwt:send-image-bytes',
   diagnosticsExport: 'diagnostics:export',
   diagnosticsCopy: 'diagnostics:copy',
   diagnosticsReveal: 'diagnostics:reveal',
@@ -143,6 +146,8 @@ export const IpcChannels = {
 
 /** main → renderer 的事件推送 */
 export const IpcEvents = {
+  nwtChanged: 'nwt:changed',
+  nwtControlChanged: 'nwt:control-changed',
   screenState: 'screen:state',
   screenSample: 'screen:sample',
   screenImage: 'screen:image',
@@ -170,6 +175,8 @@ export const IpcEvents = {
   avatarReady: 'avatar:ready',
   /** Windows / Linux 设置模态窗开关状态，主窗据此显示静态暗色遮罩（决议 #222） */
   settingsWindowState: 'ui:settings-window-state',
+  /** 已打开的设置窗直接定位到网络组（联系人页内网通入口） */
+  openNetworkSettings: 'ui:open-network-settings',
   /** 主界面全局网段刷新进度 */
   netScanProgress: 'net:scan-progress',
   /** 主窗收到 Command/Ctrl+V；renderer 只在输入框聚焦时兜底读图片剪贴板 */
@@ -573,6 +580,7 @@ export interface SettingsView {
   avatar: number
   avatarHash: string
   setupDone: boolean
+  nwtChoicePending?: boolean
   /** 用户自选的文件保存目录；空 = 跟随默认 */
   fileDir: string
   /** 系统默认下载目录（向导第三步展示用） */
@@ -808,6 +816,28 @@ export interface CaptureFailureNotice {
 
 /** preload 经 contextBridge 暴露到 window.pantry 的 API 形状 */
 export interface PantryApi {
+  offerNwtFile(ip: string, kind?: 'image'): Promise<NwtResult>
+  sendNwtImageBytes(target: string, bytes: ArrayBuffer): Promise<NwtResult>
+  saveNwtFile(id: string): Promise<NwtResult>
+  declineNwtFile(id: string): Promise<NwtResult>
+  cancelNwtFile(id: string): Promise<NwtResult>
+  setNwtMode(mode: NwtMode): Promise<NwtResult>
+  readNwt(target: string, lastId: string): Promise<void>
+  retryNwtImage(key: string): Promise<NwtResult>
+  readNwtImage(key: string): Promise<NwtInlineImage | null>
+  nudgeNwt(target: string): Promise<NwtResult>
+  respondNwtGroup(gid: string, accept: boolean): Promise<NwtResult>
+  createNwtGroup(name: string, invitees: string[]): Promise<NwtResult>
+  getNwt(): Promise<NwtView>
+  getNwtControl(): Promise<NwtControlState>
+  checkNwtAvailability(): Promise<NwtResult>
+  completeNwtGuide(): Promise<boolean>
+  setNwtEnabled(enabled: boolean): Promise<NwtResult>
+  setNwtTarget(ip: string, added: boolean): Promise<NwtResult>
+  refreshNwt(): Promise<void>
+  sendNwt(ip: string, text: string): Promise<NwtResult>
+  onNwtChanged(listener: () => void): () => void
+  onNwtControlChanged(listener: () => void): () => void
   requestScreen(peerId: string, focusOnly?: boolean): Promise<ScreenRequestResult>
   getScreenSources(sessionId: string): Promise<ScreenSource[]>
   respondScreen(sessionId: string, accepted: boolean, sourceId?: string): Promise<boolean>
@@ -977,8 +1007,8 @@ export interface PantryApi {
   scanAllRanges(): Promise<ScanProgressView>
   /** 设置联系人本地备注（空串=清除） */
   setPeerRemark(nodeId: string, remark: string): Promise<void>
-  /** 打开设置窗口 */
-  openSettings(): Promise<void>
+  /** 打开设置窗口；仅可信主窗可请求直接定位到网络组 */
+  openSettings(target?: 'network'): Promise<void>
   /** 设置窗口已应用主题并完成首次绘制 */
   mainReady(): void
   settingsReady(): void
@@ -1052,6 +1082,7 @@ export interface PantryApi {
   onSettingsWindowState(listener: (open: boolean) => void): () => void
   /** 文件柜窗口：已开着时被要求切到某位同事的柜子（决议 #283） */
   onCabinetFocusPeer(listener: (peerId: string) => void): () => void
+  onOpenNetworkSettings(listener: () => void): () => void
   /** 主界面全局网段刷新进度 */
   onScanProgress(listener: (progress: ScanProgressView) => void): () => void
   /** 主窗 Command/Ctrl+V 图片剪贴板兜底 */

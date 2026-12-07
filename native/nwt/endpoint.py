@@ -1,0 +1,620 @@
+"""Private native-contact endpoint for the Teahouse test client. Commands arrive on its parent pipe."""
+
+import base64
+import errno
+import hashlib
+import ipaddress
+import json
+import os
+import queue
+import threading
+import socket
+import struct
+import sys
+import time
+import uuid
+from collections import OrderedDict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from native_transport import Transport
+from files import Files
+from images import Images, MAX_IMAGE
+from groups import Groups
+from wire import (
+    TAGS,
+    MAX_TEXT,
+    doc,
+    fields,
+    message_number,
+    parse_doc,
+    probe,
+    profile,
+    read_probe,
+    read_content,
+    text_doc,
+    valid_id,
+)
+from wire_codec import decode_payload, encode_payload
+
+
+def emit(event, **data):
+    print(json.dumps(dict(event=event, **data), ensure_ascii=True, separators=(",", ":")), flush=True)
+
+
+class Endpoint:
+    def __init__(self, conf):
+        self.uid, self.nick = conf["uid"], conf["nick"][:128]
+        if not valid_id(self.uid) or not self.nick:
+            raise ValueError("identity")
+        self.instance = uuid.uuid4().hex[:16]
+        self.corp = hashlib.sha256(("teahouse-nwt-corp/" + self.uid).encode()).hexdigest()[:32]
+        self.local_port, self.net_port = conf.get("discoveryPort", 9011), conf.get("enetPort", 9012)
+        self.networks, self.targets = [], set()
+        self.configure(conf)
+        bind = conf.get("bind", "0.0.0.0")
+        self.discovery = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.discovery.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        self.discovery.bind((bind, self.local_port))
+        self.discovery.setblocking(False)
+        self.net = Transport(bind, self.net_port)
+        self.slots, self.dialed, self.announced = {}, {}, {}
+        self.seen, self.feedback_at = OrderedDict(), {}
+        self.receipts = OrderedDict()
+        self.groups = Groups(self.uid, conf.get("stateFile"), emit, self.send_to)
+        self.files = Files(bind, emit, self.send_to)
+        self.images = Images(bind, self.image_complete, self.request_image_reverse)
+        self.next_announce = 0
+        self.next_heartbeat = 0
+
+    def configure(self, data):
+        self.networks = []
+        for n in data.get("interfaces", [])[:64]:
+            try:
+                net = ipaddress.ip_interface(n["address"] + "/" + n["netmask"])
+                if net.version == 4 and net.network.prefixlen:
+                    self.networks.append(net)
+            except (ValueError, KeyError, TypeError):
+                continue
+        self.targets = set()
+        for ip in data.get("targets", [])[:32]:
+            try:
+                a = ipaddress.IPv4Address(ip)
+                if not a.is_multicast and not a.is_unspecified and str(a) != "255.255.255.255":
+                    self.targets.add(str(a))
+            except ValueError:
+                pass
+
+    def allowed(self, ip):
+        adr = ipaddress.IPv4Address(ip)
+        if any(adr == n.ip for n in self.networks) or adr.is_multicast or adr.is_unspecified:
+            return False
+        return ip in self.targets or any(
+            adr in n.network
+            and (
+                n.network.prefixlen >= 31
+                or adr not in (n.network.network_address, n.network.broadcast_address)
+            )
+            for n in self.networks
+        )
+
+    def broadcast_for(self, ip):
+        adr = ipaddress.IPv4Address(ip)
+        return next(
+            (str(n.network.broadcast_address) for n in self.networks if adr in n.network), "0.0.0.0"
+        )
+
+    def beacon(self, ip, kind=1, port=None):
+        data = probe(
+            kind, self.uid, self.instance, self.broadcast_for(ip), self.local_port, self.net_port
+        )
+        try:
+            self.discovery.sendto(data, (ip, port or self.local_port))
+        except OSError:
+            pass
+
+    def announce(self):
+        for ip in self.targets | {
+            str(n.network.broadcast_address) for n in self.networks if n.network.prefixlen < 31
+        }:
+            self.beacon(ip)
+        self.next_announce = time.monotonic() + 5
+
+    def discover(self):
+        for _ in range(32):
+            try:
+                data, (ip, port) = self.discovery.recvfrom(1024)
+            except BlockingIOError:
+                return
+            except ConnectionResetError:
+                # Winsock reports a probe to an offline UDP peer on the next receive.
+                continue
+            if not self.allowed(ip):
+                continue
+            card = read_probe(data)
+            if not card:
+                continue
+            kind, uid, ports = card
+            if uid == self.uid or kind not in (1, 2) or port != ports[0] or ports[1] < 1024:
+                continue
+            if ip not in self.announced and len(self.announced) >= 512:
+                continue
+            now = time.monotonic()
+            previous = self.announced.get(ip)
+            self.announced[ip] = (uid, now, ports[1])
+            if not previous or previous[0] != uid:
+                emit("discovered", uid=uid, ip=ip)
+            if kind == 1:
+                self.beacon(ip, 2, port)
+            if (
+                not any(s["ip"] == ip for s in self.slots.values())
+                and now - self.dialed.get(ip, -100) >= 10
+            ):
+                self.dialed[ip] = now
+                self.net.connect(ip, ports[1])
+
+    def send_slot(self, slot, cmd, xml):
+        return self.net.send(slot, encode_payload(cmd, xml))
+
+    def slot_for(self, uid):
+        return next((slot for slot, s in self.slots.items() if s.get("uid") == uid), None)
+
+    def send_to(self, uid, cmd, xml):
+        slot = self.slot_for(uid)
+        return slot is not None and self.send_slot(slot, cmd, xml)
+
+    def resolve(self, target):
+        uid = target[4:] if target.startswith("nwt:") else None
+        return next(
+            (
+                s
+                for s in self.slots.values()
+                if s.get("uid") and (s["uid"] == uid if uid else s["ip"] == target)
+            ),
+            None,
+        )
+
+    def forget(self, slot):
+        s = self.slots.pop(slot, None)
+        if s and s.get("uid") and self.slot_for(s["uid"]) is None:
+            self.groups.disconnected(s["uid"])
+            self.files.forget_pictures(s["uid"])
+            self.images.forget(s["uid"])
+            emit("offline", uid=s["uid"])
+
+    def register(self, s):
+        announced = self.announced.get(s["ip"])
+        # The classic client can omit its type-4 card on the surviving direction
+        # of a simultaneous connection. Match READY to the same advertised endpoint.
+        card = s.get("card") or (announced[0] if announced and s["port"] == announced[2] else None)
+        uid = s.get("ready")
+        if not uid or uid != card or not s.get("name") or s.get("uid") == uid:
+            return
+        if any(x["ip"] != s["ip"] and x.get("uid") == uid for x in self.slots.values()):
+            return
+        announced = self.announced.get(s["ip"])
+        if announced and announced[0] != uid:
+            return
+        first = self.slot_for(uid) is None
+        s["uid"] = uid
+        self.publish_peer(s)
+        if first:
+            self.groups.connected(uid)
+
+    def publish_peer(self, s):
+        emit(
+            "peer",
+            ip=s["ip"],
+            uid=s["uid"],
+            name=s["name"],
+            file=bool(s.get("filePort")),
+            groupChat=s.get("groupChat", False),
+            nudge=s.get("nudge", False),
+        )
+
+    def remember(self, key):
+        if key in self.seen:
+            return False
+        self.seen[key] = True
+        if len(self.seen) > 2048:
+            self.seen.popitem(last=False)
+        return True
+
+    def feedback(self, s, kind, info):
+        key = (s["uid"], kind)
+        if time.monotonic() - self.feedback_at.get(key, -100) < 30:
+            return
+        self.feedback_at[key] = time.monotonic()
+        self.send_to(s["uid"], 1004, text_doc(info, secrets_number()))
+
+    def request_image_reverse(self, uid, ip, token):
+        slot = self.slot_for(uid)
+        peer = self.slots.get(slot)
+        return bool(peer and peer["ip"] == ip and peer.get("filePort") and self.allowed(ip)
+                    and self.send_slot(slot, 1019, doc("X_REVERSE_FILE_REQ", fields(TASK_ID=token))))
+
+    def image_complete(self, uid, digest, data, reason=None, port=None):
+        if data is not None:
+            # Finish one verified image before starting the next, using small pipe records.
+            view = memoryview(data)
+            for offset in range(0, len(view), 48 * 1024):
+                encoded = base64.b64encode(view[offset : offset + 48 * 1024]).decode("ascii")
+                emit("imageChunk", uid=uid, key=digest, size=len(view), offset=offset, data=encoded)
+            emit("image", uid=uid, key=digest, size=len(view))
+            return
+        emit("image", uid=uid, key=digest, reason=reason, port=port)
+        slot = self.slot_for(uid)
+        if slot is not None:
+            self.feedback(self.slots[slot], "media", "消息中的图片未能显示，请用发送文件重发原图。")
+
+    def on_data(self, slot, s, payload):
+        card = read_probe(payload)
+        if card and card[0] == 4:
+            if card[1] == self.uid or s.get("card", card[1]) != card[1]:
+                self.net.drop(slot)
+                self.forget(slot)
+                return
+            s["card"] = card[1]
+            self.register(s)
+            return
+        if len(payload) < 8:
+            return
+        size, cmd = struct.unpack_from("!II", payload)
+        if size != len(payload) or cmd not in TAGS:
+            return
+        decoded = decode_payload(payload)
+        root = parse_doc(cmd, decoded[1]) if decoded else None
+        if root is None:
+            return
+        if cmd == 1000:
+            name = root.findtext("INFO/NAME", "").strip()[:128]
+            if not name:
+                return
+            try:
+                port = socket.ntohs(int(root.findtext("NET/FILE_TRAN_TCP_PORT", "0")))
+            except (ValueError, OverflowError):
+                port = 0
+            s.update(
+                name=name,
+                filePort=(
+                    port
+                    if 1024 <= port <= 65535 and root.findtext("FEATURE/FILE_TRAN", "") not in ("", "0")
+                    else 0
+                ),
+                nudge=root.findtext("FEATURE/MAJOR") == "3"
+                and root.findtext("FEATURE/MSG", "") not in ("", "0"),
+                groupChat=root.findtext("FEATURE/QGROUP_MSG", "") not in ("", "0"),
+            )
+            if s.get("uid"):
+                self.publish_peer(s)
+            self.register(s)
+            return
+        if cmd == 1018:
+            uid = root.findtext("USER_ID", "").lower()
+            if valid_id(uid) and s.get("ready", uid) == uid:
+                s["ready"] = uid
+                self.register(s)
+            return
+        if not s.get("uid"):
+            return
+        uid, ip = s["uid"], s["ip"]
+        if cmd == 1017:
+            self.net.drop(slot)
+            self.forget(slot)
+        elif cmd == 1003:
+            name = (root.findtext("INFO/NAME") or root.findtext("NAME") or "").strip()[:128]
+            if name:
+                s["name"] = name
+                self.publish_peer(s)
+        elif cmd in (1004, 3011):
+            num = message_number(root)
+            gid = root.findtext("QGROUP_ID", "").lower() if cmd == 3011 else None
+            if not num or (gid is not None and not self.groups.permits(gid, uid)):
+                return
+            if cmd == 1004:
+                self.send_slot(slot, 1005, doc("X_SEND_MSG_ACK", fields(MSG_ID=num)))
+            # Classic can restart its MSG_ID counter. Preserve distinct messages after reconnect.
+            stamp = hashlib.sha256(root.findtext("MSG", "").encode()).hexdigest()[:16]
+            if not self.remember((uid, cmd, gid, num, stamp)):
+                return
+            if root.findtext("HIDE_RECORD", "0") == "1":
+                self.feedback(s, "private", "本次密聊未建立，请改发普通消息。")
+                return
+            kind, parts = read_content(root)
+            if kind == "receipt":
+                return
+            for part in parts:
+                if part["kind"] == "image":
+                    self.images.offer(uid, ip, s.get("filePort", 0), part)
+                    del part["fileId"]
+            text = "".join(p["text"] for p in parts if p["kind"] == "text")
+            missing = any(p["kind"] == "unavailable" for p in parts)
+            if (
+                not gid
+                and any(p["kind"] != "unavailable" for p in parts)
+                and (kind == "requested" or root.findtext("RECEIPT") == "1")
+            ):
+                self.receipts[(uid, num)] = (text or "[图片]", kind == "requested")
+                if len(self.receipts) > 256:
+                    self.receipts.popitem(last=False)
+            if missing:
+                self.feedback(s, "media", "消息中有内容无法显示，如需发送原图，请用发送文件。")
+            emit(
+                "message",
+                uid=uid,
+                ip=ip,
+                gid=gid,
+                num=num,
+                stamp=stamp,
+                name=s["name"],
+                text=text,
+                parts=parts if any(p["kind"] != "text" for p in parts) else None,
+            )
+        elif cmd == 1005:
+            num = message_number(root)
+            if num:
+                emit("ack", uid=uid, num=num)
+        elif cmd == 1007:
+            if root.findtext("TYPE") in ("0", "1", "2"):
+                emit("nudge", uid=uid, ip=ip, name=s["name"])
+        elif cmd == 1009:
+            self.files.incoming(uid, ip, s.get("filePort", 0), root)
+        elif cmd in (1010, 1011):
+            self.files.operate(uid, cmd, root)
+        elif cmd == 1013:
+            task = root.findtext("TASK_ID", "")
+            if not task or len(task) > 64:
+                return
+            self.send_slot(slot, 1015, doc("X_OPERATE_RECV_FOLDER", fields(TASK_ID=task, OP=3)))
+            self.feedback(s, "folder", "对方无法接收文件夹，请压缩后用发送文件重发。")
+        elif 3000 <= cmd <= 3010:
+            self.groups.receive(cmd, root, uid, s["name"])
+
+    def tick(self):
+        now = time.monotonic()
+        if now >= self.next_announce:
+            self.announce()
+        self.discover()
+        for kind, slot, ip, port, payload in self.net.events():
+            if kind == 1:
+                self.forget(slot)
+                if not self.allowed(ip):
+                    self.net.drop(slot)
+                    continue
+                self.slots[slot] = dict(ip=ip, port=port, at=now)
+                self.net.send(
+                    slot,
+                    probe(
+                        4,
+                        self.uid,
+                        self.instance,
+                        self.broadcast_for(ip),
+                        self.local_port,
+                        self.net_port,
+                    ),
+                )
+                self.send_slot(slot, 1000, profile(self.nick, self.corp, self.files.port, self.images.port))
+                self.send_slot(slot, 1018, doc("X_READY", fields(USER_ID=self.uid, PARAM=0)))
+            elif kind == 2:
+                self.forget(slot)
+            elif kind == 3 and slot in self.slots:
+                s = self.slots[slot]
+                s["at"] = now
+                self.on_data(slot, s, payload)
+        if now >= self.next_heartbeat:
+            for slot, s in list(self.slots.items()):
+                if not self.allowed(s["ip"]) or (not s.get("uid") and now - s["at"] > 25):
+                    self.net.drop(slot)
+                    self.forget(slot)
+                else:
+                    self.send_slot(slot, 1016, doc("X_HEARTBEAT"))
+            for ip, (uid, t, _) in list(self.announced.items()):
+                if now - t > 660:
+                    del self.announced[ip]
+                    self.dialed.pop(ip, None)
+                    if self.slot_for(uid) is None:
+                        emit("offline", uid=uid)
+            # A simultaneous ENet connection can disappear after READY but before its first roster reply.
+            for uid in {s["uid"] for s in self.slots.values() if s.get("uid")}:
+                self.groups.synchronize(uid)
+            self.feedback_at = {k: t for k, t in self.feedback_at.items() if now - t < 30}
+            self.next_heartbeat = now + 5
+        self.files.tick()
+        self.images.tick()
+
+    def command(self, m):
+        op = m.get("op")
+        if op in ("loadImage", "imageUnsupported"):
+            uid, digest = m.get("uid"), m.get("key")
+            if not valid_id(uid) or not valid_id(digest):
+                return "disabled"
+            slot = self.slot_for(uid)
+            if op == "loadImage":
+                self.images.load(uid, digest, self.slots[slot]["ip"] if slot is not None else None)
+            elif slot is not None and (uid, digest) in self.images.offers:
+                self.feedback(self.slots[slot], "media", "消息中的图片未能显示，请用发送文件重发原图。")
+            return "ok"
+        if op == "configure":
+            self.configure(m)
+            nick = m.get("nick", self.nick)
+            if isinstance(nick, str) and nick.strip() and nick[:128] != self.nick:
+                self.nick = nick[:128]
+                for slot in self.slots:
+                    self.send_slot(slot, 1000, profile(self.nick, self.corp, self.files.port, self.images.port))
+            self.announce()
+            return "ok"
+        if op == "probe":
+            ip = m.get("ip", "")
+            if self.allowed(ip):
+                self.beacon(ip)
+            return "ok"
+        if op == "read":
+            uid = m.get("uid")
+            for num in m.get("nums", [])[:256]:
+                entry = self.receipts.get((uid, num))
+                if not entry:
+                    continue
+                text, modern = entry
+                delivered = (
+                    self.send_to(uid, 1004, text_doc(text, secrets_number(), receipt=True))
+                    if modern
+                    else self.send_to(uid, 1006, doc("X_SEND_RECEIPT", fields(MSG_ID=num)))
+                )
+                if delivered:
+                    self.receipts.pop((uid, num), None)
+            return "ok"
+        if op == "groupAnswer":
+            return self.groups.respond(m.get("gid"), m.get("accept") is True, self.nick)
+        if op == "groupCreate":
+            invitees = m.get("invitees")
+            if not isinstance(invitees, list) or not 1 <= len(invitees) <= 32:
+                return "group-unavailable"
+            for uid in invitees:
+                if not valid_id(uid):
+                    return "group-unavailable"
+                slot = self.slot_for(uid)
+                if slot is None or not self.slots[slot].get("groupChat"):
+                    return "group-unavailable"
+            return self.groups.create(m.get("name"), invitees, self.nick)
+        if op in ("save", "cancel", "decline"):
+            return self.files.action(m.get("key"), op, m.get("path"))
+        target = m.get("target", "")
+        if op in ("text", "sendImage"):
+            text = m.get("text", "")
+            num = m.get("num", "")
+            if op == "text" and (
+                not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT or "\0" in text
+            ):
+                return "invalid-text"
+            if not num.isascii() or not num.isdigit() or not 0 < int(num) < 2**64:
+                return "invalid-text"
+            gid = target[6:] if target.startswith("group:") else None
+            if gid is not None:
+                g = self.groups.items.get(gid)
+                if not g or not self.groups.permits(gid, self.uid):
+                    return "disabled"
+                others = [u for u in g["members"] if u != self.uid]
+                reachable = [uid for uid in others if self.slot_for(uid) is not None]
+                if not reachable:
+                    return "members-offline"
+            else:
+                s = self.resolve(target)
+                if not s:
+                    return "disabled"
+                others = reachable = [s["uid"]]
+            image = None
+            if op == "sendImage":
+                digest = m.get("key")
+                if not valid_id(digest) or not isinstance(m.get("path"), str):
+                    return "file-unavailable"
+                try:
+                    fid = self.files.picture(m["path"], digest, MAX_IMAGE)
+                except (ValueError, OSError):
+                    return "file-unavailable"
+                if fid is None:
+                    return "offer-limit"
+                image = (fid, digest)
+            xml = text_doc(text, num, gid, image=image)
+            delivered = [uid for uid in reachable if self.send_to(uid, 3011 if gid else 1004, xml)]
+            if image:
+                if delivered:
+                    self.files.pictures[fid]["peers"] = {
+                        uid: self.slots[self.slot_for(uid)]["ip"] for uid in delivered
+                    }
+                else:
+                    del self.files.pictures[fid]
+            if len(delivered) == len(others):
+                return "ok"
+            return "partial-group" if delivered else "network"
+        s = self.resolve(target)
+        if not s:
+            return "disabled"
+        if op == "offer":
+            if not s.get("filePort"):
+                return "file-unavailable"
+            return self.files.offer(s["uid"], s["ip"], m["path"])
+        if op == "nudge" and s.get("nudge"):
+            return (
+                "ok"
+                if self.send_to(s["uid"], 1007, doc("X_SEND_FLASH_SCREEN", fields(TYPE=1)))
+                else "network"
+            )
+        return "disabled"
+
+    def close(self):
+        for slot in self.slots:
+            self.send_slot(slot, 1017, doc("X_QUIT"))
+        self.images.close()
+        self.files.close()
+        self.net.close()
+        self.discovery.close()
+
+
+def secrets_number():
+    return uuid.uuid4().int & ((1 << 62) - 1) or 1
+
+
+def read_commands(commands):
+    # Windows select() accepts sockets only. Read the parent pipe off the network thread.
+    pending = b""
+    try:
+        while True:
+            chunk = os.read(0, 65536)
+            if not chunk:
+                return
+            pending += chunk
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
+                if len(line) > 262144:
+                    return
+                commands.put(line)
+            if len(pending) > 262144:
+                return
+    finally:
+        commands.put(None)
+
+
+def run():
+    commands = queue.Queue(maxsize=32)
+    threading.Thread(target=read_commands, args=(commands,), daemon=True).start()
+    init = commands.get()
+    if not init or len(init) > 65536:
+        return
+    endpoint = Endpoint(json.loads(init))
+    try:
+        emit("ready")
+        for group in endpoint.groups.items.values():
+            endpoint.groups.publish(group)
+        while True:
+            endpoint.tick()
+            try:
+                line = commands.get(timeout=0.018)
+            except queue.Empty:
+                continue
+            if line is None:
+                return
+            m = json.loads(line)
+            if m.get("op") == "stop":
+                return
+            try:
+                result = endpoint.command(m)
+            except (OSError, ValueError, KeyError, TypeError):
+                result = "file-unavailable" if m.get("op") in ("offer", "save") else "network"
+            if "req" in m:
+                emit("reply", req=m["req"], result=result)
+    finally:
+        endpoint.close()
+
+
+if __name__ == "__main__":
+    try:
+        run()
+    except (OSError, ValueError, KeyError, ImportError) as e:
+        emit(
+            "error",
+            reason=(
+                "port-busy"
+                if getattr(e, "errno", None) in (errno.EADDRINUSE, 10048) or str(e) == "enet-bind"
+                else "network"
+            ),
+        )

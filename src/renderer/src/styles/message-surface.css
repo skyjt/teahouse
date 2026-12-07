@@ -1,0 +1,85 @@
+.sep {
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-3);
+  margin: 4px 0 14px;
+}
+
+.row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.row.mine {
+  flex-direction: row-reverse;
+}
+
+.msg-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  flex: 0 0 30px;
+  align-self: flex-start;
+  margin-top: 18px;
+}
+
+.message-stack {
+  max-width: 68%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.row.mine .message-stack {
+  align-items: flex-end;
+}
+
+.message-stack.file-stack {
+  max-width: 100%;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.sender {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-3);
+  margin-left: 4px;
+}
+
+.bubble {
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-panel);
+  font-size: 15px;
+  line-height: 1.55;
+  word-break: break-word;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.row.peer .bubble {
+  background: var(--bubble-peer);
+  border-color: var(--bubble-peer-edge);
+  border-bottom-left-radius: 4px;
+  box-shadow: none;
+}
+
+.row.mine .bubble {
+  background: var(--bubble-mine);
+  border-color: var(--bubble-mine-edge);
+  border-bottom-right-radius: 4px;
+  box-shadow: none;
+}

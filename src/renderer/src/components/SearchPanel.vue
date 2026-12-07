@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { nwtKey } from '../../../shared/nwt'
 import { tr } from '../utils/i18n'
 import { messageText } from '../utils/message-text'
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import type { ConversationSearchKind, PeerView } from '../../../shared/ipc'
+import { useNwtStore } from '../stores/nwt'
 import { usePeersStore } from '../stores/peers'
 import { useChatStore } from '../stores/chat'
 import { useGroupsStore } from '../stores/groups'
@@ -14,8 +16,12 @@ import PantryIcon from './PantryIcon.vue'
 // 全局搜索结果面板（ui-design §6）：联系人 / 聊天记录（按会话聚合）/ 文件，
 // 聚合结果展开该会话的全部命中，文件结果可直接查看原文。
 
+const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
+const nwt = useNwtStore()
+const nwtResults = computed(() => nwt.match(props.query))
 const props = defineProps<{ query: string }>()
 const emit = defineEmits<{
+  compat: [ip: string]
   navigate: []
   located: []
   history: [request: { convId: string; query: string; kind: ConversationSearchKind }]
@@ -93,8 +99,12 @@ async function openHit(convId: string, seq: number, msgId: string): Promise<void
     </div>
     <div v-if="searching" class="placeholder" role="status">{{ tr('正在搜索…') }}</div>
     <div v-else-if="failed" class="placeholder" role="status">{{ tr('聊天记录读取失败') }} <button type="button" class="retry" @click="retry">{{ tr('重试') }}</button></div>
-    <div v-else-if="empty" class="placeholder">{{ tr('没有找到「{0}」相关的内容', { 0: props.query }) }}</div>
+    <div v-else-if="empty && !nwtResults.length" class="placeholder">{{ tr('没有找到「{0}」相关的内容', { 0: props.query }) }}</div>
     <div v-else class="results">
+      <template v-if="nwtResults.length">
+        <div class="sec">{{ tr('兼容联系人') }}</div>
+        <NwtPeerRow v-for="peer in nwtResults" :key="nwtKey(peer)" :peer="peer" @open="ip => emit('compat', ip)" />
+      </template>
       <template v-if="result.peers.length > 0">
         <div class="sec">{{ tr('联系人') }}</div>
         <button
@@ -180,7 +190,7 @@ async function openHit(convId: string, seq: number, msgId: string): Promise<void
 .retry { color: var(--primary-hover); background: transparent; border: 0; cursor: pointer; font: inherit; }
 .sec {
   font-size: var(--font-xs);
-  font-weight: 600;
+  font-weight: 650;
   color: var(--text-2);
   letter-spacing: 0.3px;
   padding: 14px var(--pane-inset) 6px;
@@ -198,6 +208,7 @@ async function openHit(convId: string, seq: number, msgId: string): Promise<void
   font: inherit;
   text-align: left;
   padding: 8px var(--pane-inset);
+  border-radius: var(--radius-control);
   cursor: pointer;
   display: flex;
   flex-direction: column;

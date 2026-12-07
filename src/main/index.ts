@@ -17,9 +17,15 @@ import {
   screen,
   shell,
   systemPreferences,
-  type Tray
+  type Tray,
+  type WebContents
 } from 'electron'
-import { networkInterfaces } from 'node:os'
+import { hostname, networkInterfaces } from 'node:os'
+import { NwtSession } from './net/compat/nwt'
+import { NativeSession } from './net/compat/native-session'
+import { checkNwtAvailability as inspectNwtAvailability } from './net/compat/availability'
+import type { NwtControlState, NwtEnableIssue, NwtMode, NwtResult } from '../shared/nwt'
+import { atomicWriteJson } from './util/atomic-write'
 import { isIPv4 } from 'node:net'
 import {
   accessSync,
@@ -116,7 +122,7 @@ import {
 } from './store/app-state'
 import { refreshTrayLanguage, setupTray, stopTrayUnreadFlash, updateTrayUnread } from './windows/tray'
 import { WindowDragController } from './windows/window-drag'
-import { syncSettingsWindowLanguage, openSettingsWindow, syncSettingsWindowZoom } from './windows/settings-window'
+import { syncSettingsWindowLanguage, openSettingsWindow, syncSettingsWindowZoom, getSettingsWebContents } from './windows/settings-window'
 import {
   CAPTURE_MAX_BYTES,
   closeCaptureWindow,
@@ -225,20 +231,23 @@ protocol.registerSchemesAsPrivileged([
 app.commandLine.appendSwitch('no-proxy-server')
 
 // 已有用户的默认数据目录按「茶话间」派生（决议 #60）。
+const nwtTestBuild = app.getVersion().includes('-nwt.')
 app.setName('茶话间')
 // Windows 通知/任务栏归属名（决议 #66）：不设则 Win10/11 的 toast 顶部显示默认
 // "electron.app.Teahouse"；设为 appId，与 NSIS 安装的快捷方式 AUMID 一致，显示为「茶话间」。
-if (process.platform === 'win32') app.setAppUserModelId('com.pantry.app')
+if (process.platform === 'win32') app.setAppUserModelId(nwtTestBuild ? 'com.pantry.nwt-test' : 'com.pantry.app')
 
 // 本机双实例联调：PANTRY_USER_DATA 隔离数据目录（同时绕开单实例锁），见 README「开发」
 if (process.env['PANTRY_USER_DATA']) {
   app.setPath('userData', resolve(process.env['PANTRY_USER_DATA']))
+} else if (nwtTestBuild) {
+  app.setPath('userData', join(app.getPath('appData'), 'Teahouse-NWT-Test'))
 }
 
 if (process.platform === 'linux') {
   // 先固定当前数据目录，再用桌面文件声明的 StartupWMClass 创建窗口。
   app.setPath('userData', app.getPath('userData'))
-  app.setName('teahouse')
+  app.setName(nwtTestBuild ? 'teahouse-nwt-test' : 'teahouse')
 }
 
 const gotLock = app.requestSingleInstanceLock()
@@ -325,6 +334,164 @@ if (!gotLock) {
   let pruneTimer: ReturnType<typeof setInterval> | null = null
   let avatarPruneTimer: ReturnType<typeof setTimeout> | null = null
   let appState: AppState | null = null
+  let nwtUpdate: NodeJS.Timeout | undefined
+  const nativeAvailable = ['linux', 'darwin', 'win32'].includes(process.platform)
+  function nwtChanged(): void {
+    if (nwtUpdate) return
+    nwtUpdate = setTimeout(() => {
+      nwtUpdate = undefined
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IpcEvents.nwtChanged)
+      sendNwtControl()
+    }, 40)
+  }
+  const legacyNwt = new NwtSession({
+    onNudge: shakeMainWindowForNudge, changed: nwtChanged,
+    identity: () => ({ nick: appState?.config.nick || 'Teahouse', host: hostname() })
+  })
+  const nwtRoot = app.isPackaged ? join(process.resourcesPath, 'nwt') : join(app.getAppPath(), 'build/nwt-runtime')
+  const nativeNwt = new NativeSession({
+    root: nwtRoot,
+    python: app.isPackaged ? join(nwtRoot, 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3.11') : undefined,
+    groupFile: join(app.getPath('userData'), 'nwt-groups.json'),
+    identity: () => ({ nick: appState?.config.nick || 'Teahouse', uid: (appState?.nodeId || '').replace(/-/g, '') }),
+    onNudge: shakeMainWindowForNudge, changed: nwtChanged
+  })
+  let nwt: NativeSession | NwtSession = legacyNwt
+  let nwtChanging: Promise<unknown> = Promise.resolve()
+  let nwtEnableIssue: NwtEnableIssue | null = null
+  let nwtStartupIssue: NwtEnableIssue | undefined
+  let lastNwtControlKey = ''
+  function changeNwt<T>(run: () => Promise<T>): Promise<T> {
+    const operation = nwtChanging.catch(() => undefined).then(run)
+    nwtChanging = operation
+    return operation
+  }
+  function currentNwtMode(): NwtMode { return nwt === nativeNwt ? 'native' : 'ipmsg' }
+  function nwtControlState(): NwtControlState {
+    const running = nwt.isRunning()
+    return { running, mode: currentNwtMode(), issue: running ? null : nwtEnableIssue ?? nwt.enableIssue() ?? null, nativeAvailable }
+  }
+  function sendNwtControl(force = false): void {
+    const state = nwtControlState()
+    const key = `${state.mode}/${state.running}/${state.issue ?? ''}`
+    if (!force && key === lastNwtControlKey) return
+    lastNwtControlKey = key
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send(IpcEvents.nwtControlChanged)
+    }
+    const settings = getSettingsWebContents()
+    if (settings) settings.send(IpcEvents.nwtControlChanged)
+  }
+  function setNwtIssue(issue: NwtEnableIssue | null): void {
+    if (nwtEnableIssue === issue) return
+    nwtEnableIssue = issue
+    sendNwtControl(true)
+  }
+  function persistNwtConfig(patch: Partial<Pick<NonNullable<AppState>['config'], 'nwtEnabled' | 'nwtMode'>>): void {
+    if (!appState) throw new Error('app state unavailable')
+    const next = { ...appState.config, ...patch }
+    atomicWriteJson(appState.configPath, next)
+    Object.assign(appState.config, next)
+  }
+  async function rejectNwtEnable(issue: NwtEnableIssue, automatic: boolean): Promise<NwtResult> {
+    let result = issue
+    if (appState?.config.nwtEnabled === true) {
+      try {
+        persistNwtConfig({ nwtEnabled: false })
+      } catch {
+        result = 'compat-save-failed'
+      }
+    }
+    setNwtIssue(result)
+    if (automatic) nwtStartupIssue = result
+    sendNwtControl(true)
+    nwtChanged()
+    return result
+  }
+  async function stopNwtService(): Promise<boolean> {
+    try {
+      await nwt.setEnabled(false)
+      return true
+    } catch {
+      return false
+    }
+  }
+  async function applyNwtEnabled(enabled: boolean, automatic = false): Promise<NwtResult> {
+    if (!appState || isQuitting) return 'disabled'
+    if (!enabled) {
+      if (!await stopNwtService()) {
+        setNwtIssue('compat-start-failed')
+        sendNwtControl(true)
+        nwtChanged()
+        return 'compat-start-failed'
+      }
+      if (isQuitting) return 'disabled'
+      try {
+        persistNwtConfig({ nwtEnabled: false })
+      } catch {
+        setNwtIssue('compat-save-failed')
+        sendNwtControl(true)
+        nwtChanged()
+        return 'compat-save-failed'
+      }
+      setNwtIssue(null)
+      if (!automatic) nwtStartupIssue = undefined
+      sendNwtControl(true)
+      nwtChanged()
+      return 'ok'
+    }
+    if (!nwt.isRunning()) {
+      let issue: NwtEnableIssue | null
+      try {
+        issue = await inspectNwtAvailability(currentNwtMode())
+      } catch {
+        issue = 'check-unavailable'
+      }
+      if (isQuitting) return 'disabled'
+      if (issue) return rejectNwtEnable(issue, automatic)
+      try {
+        await nwt.setEnabled(true)
+      } catch {
+        await stopNwtService()
+        return rejectNwtEnable('compat-start-failed', automatic)
+      }
+      if (isQuitting) {
+        void stopNwtService()
+        return 'disabled'
+      }
+      const view = nwt.snapshot()
+      const lowerIssue = nwt.enableIssue()
+      if (!view.running || view.nativeDiscoveryError || lowerIssue) {
+        const problem = lowerIssue ?? (view.nativeDiscoveryError === 'port-busy' ? 'udp-9011-busy' as const : 'compat-start-failed' as const)
+        await stopNwtService()
+        return rejectNwtEnable(problem, automatic)
+      }
+    }
+    try {
+      persistNwtConfig({ nwtEnabled: true })
+    } catch {
+      await stopNwtService()
+      const result: NwtEnableIssue = 'compat-save-failed'
+      setNwtIssue(result)
+      if (automatic) nwtStartupIssue = result
+      sendNwtControl(true)
+      nwtChanged()
+      return result
+    }
+    setNwtIssue(null)
+    if (!automatic) nwtStartupIssue = undefined
+    sendNwtControl(true)
+    nwtChanged()
+    return 'ok'
+  }
+  function trustedNwtControlSender(sender: WebContents): boolean {
+    if (mainWindow && !mainWindow.isDestroyed() && sender === mainWindow.webContents) return true
+    const settings = getSettingsWebContents()
+    return !!settings && sender === settings
+  }
+  function trustedMainNwtSender(sender: WebContents): boolean {
+    return !!mainWindow && !mainWindow.isDestroyed() && sender === mainWindow.webContents
+  }
   let rangeSync: RangeSync | null = null
   const remoteView = new RemoteViewWindows(() => mainWindow, () => {
     if (!appState || !remoteView.service) return
@@ -815,12 +982,13 @@ if (!gotLock) {
   }
 
   function applyAutoLaunch(enabled: boolean): boolean {
+    if (nwtTestBuild && process.platform !== 'linux') return false
     if (process.env['PANTRY_SMOKE']) return true
     if (!app.isPackaged) return true
     try {
       if (process.platform === 'linux') {
         const dir = join(app.getPath('home'), '.config', 'autostart')
-        const file = join(dir, 'pantry.desktop')
+        const file = join(dir, nwtTestBuild ? 'teahouse-nwt-test.desktop' : 'pantry.desktop')
         if (!enabled) {
           rmSync(file, { force: true })
           return true
@@ -829,7 +997,7 @@ if (!gotLock) {
         const content = [
           '[Desktop Entry]',
           'Type=Application',
-          'Name=茶话间',
+          nwtTestBuild ? 'Name=茶话间内网通测试版' : 'Name=茶话间',
           `Exec="${process.execPath}"`,
           'Terminal=false',
           'X-GNOME-Autostart-enabled=true',
@@ -955,6 +1123,7 @@ if (!gotLock) {
   }
 
   function canAdvertiseUpdateSource(): boolean {
+    if (nwtTestBuild) return false
     if (
       !canServeUpdates({
         platform: process.platform,
@@ -1167,6 +1336,7 @@ if (!gotLock) {
 
     discovery.scanHosts(hosts, udpPort, 8, {
       key: 'global',
+      onProbe: host => nwt.probe(host),
       onProgress: (done) => setGlobalScanProgress({ done }),
       onComplete: () => setGlobalScanProgress({
         status: 'done', running: false, done: hosts.length, finishedAt: Date.now()
@@ -1794,6 +1964,141 @@ if (!gotLock) {
     }
   })
 
+  ipcMain.handle(IpcChannels.nwtOfferFile, async (event, ip: unknown, kind: unknown): Promise<NwtResult> => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
+    const session = nwt
+    if (session instanceof NativeSession && !(kind === 'image' ? session.canSendImage(ip) : session.canOffer(ip))) return 'file-unavailable'
+    if (session instanceof NwtSession && session.isNativeOnly(ip)) return 'native-only'
+    if (kind !== undefined && kind !== 'image') return 'file-unavailable'
+    const selected = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'],
+      ...(kind === 'image' ? { filters: [{ name: tr('图片'), extensions: IMAGE_PICKER_EXTENSIONS }] } : {}) })
+    if (selected.canceled || !selected.filePaths.length) return 'ok'
+    const [path] = kind === 'image' ? filterImagePickerPaths(selected.filePaths) : selected.filePaths
+    if (!path || session !== nwt) return 'file-unavailable'
+    return session instanceof NativeSession && kind === 'image' ? session.offerImage(ip, path) : session.offerFile(ip, path)
+  })
+  ipcMain.handle(IpcChannels.nwtSendImageBytes, (event, target: unknown, bytes: unknown): Promise<NwtResult> | NwtResult => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting || !(nwt instanceof NativeSession)) return 'disabled'
+    return nwt.offerImageBytes(target, bytes)
+  })
+  ipcMain.handle(IpcChannels.nwtCancelFile, (event, id: unknown) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
+    return nwt.cancelFile(id)
+  })
+  ipcMain.handle(IpcChannels.nwtDeclineFile, (event, id: unknown) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
+    return nwt.declineFile(id)
+  })
+  ipcMain.handle(IpcChannels.nwtSaveFile, (event, id: unknown) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
+    const owner = mainWindow
+    return nwt.saveFile(id, async name => {
+      const selected = await dialog.showSaveDialog(owner, { defaultPath: join(app.getPath('downloads'), name) })
+      return selected.canceled ? null : selected.filePath || null
+    })
+  })
+  ipcMain.handle(IpcChannels.nwtView, () => ({
+    ...nwt.snapshot(), mode: currentNwtMode(), nativeAvailable,
+    ...(nwtStartupIssue ? { startupIssue: nwtStartupIssue } : {})
+  }))
+  ipcMain.handle(IpcChannels.nwtControl, event => trustedNwtControlSender(event.sender) ? nwtControlState() : { running: false, mode: currentNwtMode(), issue: 'check-unavailable' as const })
+  ipcMain.handle(IpcChannels.nwtAvailability, event => changeNwt(async (): Promise<NwtResult> => {
+    if (!appState || isQuitting || !trustedNwtControlSender(event.sender)) return 'disabled'
+    if (nwt.isRunning()) return 'ok'
+    const issue = await inspectNwtAvailability(currentNwtMode())
+    if (isQuitting) return 'disabled'
+    setNwtIssue(issue)
+    if (!issue && !nwt.isRunning() && nwt.enableIssue()) {
+      try {
+        await nwt.setEnabled(false)
+        sendNwtControl(true)
+      } catch {
+        setNwtIssue('check-unavailable')
+        return 'check-unavailable'
+      }
+    }
+    return issue ?? 'ok'
+  }))
+  ipcMain.handle(IpcChannels.nwtGuideComplete, event => changeNwt(async () => {
+    if (!appState || isQuitting || !trustedMainNwtSender(event.sender)) return false
+    if (typeof appState.config.nwtEnabled === 'boolean') return true
+    try {
+      persistNwtConfig({ nwtEnabled: false })
+      setNwtIssue(null)
+      sendNwtControl(true)
+      return true
+    } catch { return false }
+  }))
+  ipcMain.handle(IpcChannels.nwtMode, (event, mode: unknown) => changeNwt(async () => {
+    if (!appState || !trustedNwtControlSender(event.sender) || isQuitting || !nativeAvailable ||
+        (mode !== 'native' && mode !== 'ipmsg')) return 'disabled'
+    const enabled = appState.config.nwtEnabled === true
+    const previousMode = currentNwtMode()
+    const sameMode = previousMode === mode
+    if (sameMode && (!enabled || nwt.isRunning())) return 'ok'
+    const next = mode === 'native' ? nativeNwt : legacyNwt
+    try {
+      persistNwtConfig({ nwtMode: mode })
+    } catch {
+      return 'compat-save-failed'
+    }
+    if (nwt.isRunning() && !await stopNwtService()) {
+      let reverted = false
+      try {
+        persistNwtConfig({ nwtMode: previousMode })
+        reverted = true
+      } catch { /* 保持当前服务为权威状态。 */ }
+      const result: NwtEnableIssue = reverted ? 'compat-start-failed' : 'compat-save-failed'
+      setNwtIssue(result)
+      sendNwtControl(true)
+      nwtChanged()
+      return result
+    }
+    if (isQuitting) return 'disabled'
+    if (nwt !== next) {
+      nwt = next
+      nwt.replaceTargets(appState.config.nwtTargets ?? [])
+    }
+    setNwtIssue(null)
+    if (!enabled) {
+      nwtStartupIssue = undefined
+      sendNwtControl(true)
+      nwtChanged()
+      return 'ok'
+    }
+    return applyNwtEnabled(true)
+  }))
+  ipcMain.handle(IpcChannels.nwtGroupAnswer, (event, gid: unknown, accept: unknown) =>
+    mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt && typeof gid === 'string' && typeof accept === 'boolean'
+      ? nativeNwt.answer(gid, accept) : 'disabled')
+  ipcMain.handle(IpcChannels.nwtGroupCreate, (event, name: unknown, invitees: unknown) =>
+    mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt
+      ? nativeNwt.createGroup(name, invitees) : 'disabled')
+  ipcMain.handle(IpcChannels.nwtRead, (event, target: unknown, lastId: unknown) => {
+    if (mainWindow?.isFocused() && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt)
+      nativeNwt.markRead(target, lastId)
+  })
+  ipcMain.handle(IpcChannels.nwtRetryImage, (event, key: unknown) =>
+    mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt ? nativeNwt.retryImage(key) : 'disabled')
+  ipcMain.handle(IpcChannels.nwtImage, (event, key: unknown) =>
+    mainWindow && event.sender === mainWindow.webContents && nwt === nativeNwt ? nativeNwt.readImage(key) : null)
+  ipcMain.handle(IpcChannels.nwtNudge, (event, target: unknown) =>
+    mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt ? nativeNwt.nudge(target) : 'disabled')
+  ipcMain.handle(IpcChannels.nwtEnable, (event, enabled: unknown) => changeNwt(async () => {
+    if (!appState || typeof enabled !== 'boolean' || isQuitting || !trustedNwtControlSender(event.sender)) return 'disabled'
+    return applyNwtEnabled(enabled)
+  }))
+  ipcMain.handle(IpcChannels.nwtTarget, (_event, ip: unknown, added: unknown): NwtResult => {
+    if (!appState || typeof added !== 'boolean' || isQuitting) return 'disabled'
+    const result = nwt.changeTarget(ip, added)
+    if (result === 'ok') {
+      appState.config.nwtTargets = nwt.snapshot().targets
+      atomicWriteJson(appState.configPath, appState.config)
+    }
+    return result
+  })
+  ipcMain.handle(IpcChannels.nwtRefresh, () => nwt.refresh())
+  ipcMain.handle(IpcChannels.nwtSend, (_event, ip: unknown, text: unknown) => nwt.send(ip, text))
   ipcMain.handle(IpcChannels.netState, currentNetState)
   ipcMain.handle(IpcChannels.transferImageFailed, (_event, transferId: unknown) => {
     if (typeof transferId === 'string' && transferId.length > 0 && transferId.length <= 64) {
@@ -1917,6 +2222,7 @@ if (!gotLock) {
       avatar: c?.avatar ?? -1,
       avatarHash: c?.avatarHash ?? '',
       setupDone: c?.setupDone ?? true,
+      nwtChoicePending: !!c && typeof c.nwtEnabled !== 'boolean',
       fileDir: c?.fileDir ?? '',
       defaultFileDir: defaultFileDir(),
       notifications: c?.notifications !== false,
@@ -2734,6 +3040,7 @@ if (!gotLock) {
         manualPeers: [...appState.config.manualPeers, normalized].slice(0, 100)
       })
     }
+    if (!m[2]) nwt.probe(host)
     discovery?.probe(host, port) // 立即探测，秒回 alive 即上列表
     return true
   })
@@ -2744,7 +3051,7 @@ if (!gotLock) {
     if (!normalized) return -1
     const hosts = parseCidr(normalized)
     if (!hosts) return -1
-    return discovery.scanHosts(hosts, udpPort, 8, { key: `manual:${normalized}` })
+    return discovery.scanHosts(hosts, udpPort, 8, { key: `manual:${normalized}`, onProbe: host => nwt.probe(host) })
   })
 
   ipcMain.handle(IpcChannels.netScanAllRanges, (): ScanProgressView => startGlobalRangeScan())
@@ -2759,9 +3066,10 @@ if (!gotLock) {
     broadcastEvent(IpcEvents.peersUpdated, peerViews())
   })
 
-  ipcMain.handle(IpcChannels.uiOpenSettings, () => {
+  ipcMain.handle(IpcChannels.uiOpenSettings, (event, target: unknown) => {
     const { fontScale, theme } = settingsView()
-    openSettingsWindow(mainWindow, fontScale, theme)
+    const network = target === 'network' && trustedMainNwtSender(event.sender) ? 'network' as const : undefined
+    openSettingsWindow(mainWindow, fontScale, theme, network)
   })
 
   // 文件柜（决议 #283，形态改为主窗页签见 #284）：把主窗切到文件柜页签，
@@ -3272,6 +3580,9 @@ if (!gotLock) {
       CAPS.avatarImages,
       CAPS.fileCabinet
     ], app.getPreferredSystemLanguages()[0] || app.getLocale())
+    nwt = nativeAvailable && appState.config.nwtMode !== 'ipmsg' ? nativeNwt : legacyNwt
+    nwt.replaceTargets(Array.isArray(appState.config.nwtTargets) ? appState.config.nwtTargets : [])
+    if (!process.env.PANTRY_SMOKE && appState.config.setupDone && appState.config.nwtEnabled === true) void changeNwt(() => applyNwtEnabled(true, true))
     diagnostics.checkpoint('profile', 'ready')
     beginStage('language')
     await setLanguage(appState.config.language)
@@ -3422,6 +3733,7 @@ if (!gotLock) {
     event.preventDefault()
     if (diagnosticClosing) return
     diagnosticClosing = true
+    const nwtClosed = nwt.setEnabled(false)
     clearTimeout(earlyTimeout)
     remoteView.close()
     isQuitting = true
@@ -3450,7 +3762,7 @@ if (!gotLock) {
       console.error('[store] 退出落库失败：', err)
     }
     let timer: ReturnType<typeof setTimeout>
-    void Promise.race([diagnostics.close(), new Promise<void>(resolve => { timer = setTimeout(resolve, 2000) })])
+    void Promise.race([Promise.all([nwtClosed, diagnostics.close()]), new Promise<void>(resolve => { timer = setTimeout(resolve, 2000) })])
       .finally(() => { clearTimeout(timer); diagnosticQuit = true; app.quit() })
   })
 

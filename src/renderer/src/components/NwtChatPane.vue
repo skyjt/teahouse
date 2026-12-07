@@ -1,0 +1,487 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import {
+  NWT_MAX_INLINE_IMAGE_BYTES,
+  canRetryNwtImage,
+  isNwtGroup,
+  nwtKey,
+  nwtMessageKey,
+  nwtImageFailureText,
+  nwtNoticeText,
+  type NwtMessage,
+  type NwtContact,
+  type NwtView,
+  type NwtResult
+} from '../../../shared/nwt'
+import { IMAGE_FILE_EXTENSIONS } from '../../../shared/media'
+import { tr } from '../utils/i18n'
+import { nwtErrors } from '../utils/nwt-feedback'
+import { formatBytes } from '../utils/format'
+import { isImeCompositionKey } from '../utils/ime'
+import { shouldShowSeparator } from '../utils/message-row'
+import { separatorTime } from '../utils/time'
+import { usePendingAttachments, type PendingAttachment } from '../utils/pending-attachments'
+import { useChatInputResize } from '../utils/chat-input-resize'
+import CompatEmoji from './CompatEmoji.vue'
+import MessageTimeline from './MessageTimeline.vue'
+import NwtInlineImage from './NwtInlineImage.vue'
+import { splitNwtEmojiText } from '../utils/nwt-emoji'
+import AvatarMark from './AvatarMark.vue'
+import PantryIcon from './PantryIcon.vue'
+import PendingAttachments from './PendingAttachments.vue'
+import FileTypeIcon from './FileTypeIcon.vue'
+
+const props = defineProps<{ peer: NwtContact; view: NwtView; sendKey?: 'enter' | 'ctrlEnter' }>()
+const api = window.pantry
+const emit = defineEmits<{ read: [ip: string] }>()
+const draft = ref('')
+const composing = ref(false)
+const notice = ref('')
+const showFaces = ref(false)
+const faces = ['😀', '😍', '👍', '🍎'] as const
+const busy = ref(false)
+const log = ref<HTMLElement | null>(null)
+const inputEl = ref<HTMLTextAreaElement | null>(null)
+const loadedImageReads = new Set<string>()
+const attachments = usePendingAttachments()
+const { items: pendingAttachments, busy: attachmentsSending, failed: attachmentsFailed } = attachments
+const { inputShellHeight, startInputResize } = useChatInputResize()
+let atBottom = true
+let pasteEpoch = 0
+
+function onScroll(): void {
+  const el = log.value
+  if (el) atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 8
+}
+async function onImageLoaded(readId?: string): Promise<void> {
+  if (readId) { loadedImageReads.add(readId); read() }
+  if (!atBottom) return
+  await nextTick()
+  if (log.value && atBottom) log.value.scrollTop = log.value.scrollHeight
+}
+const key = computed(() => nwtKey(props.peer))
+const group = computed(() => isNwtGroup(props.peer) ? props.peer : undefined)
+const direct = computed(() => isNwtGroup(props.peer) ? undefined : props.peer)
+const waitingForMember = computed(() => group.value?.pendingInvitations !== undefined && group.value.members.length < 2)
+const messages = computed(() => props.view.messages.filter(m => nwtMessageKey(m) === key.value))
+type DisplayBubble = NwtMessage & { imageKey?: string; loadingImage?: boolean; imageReadId?: string; imageError?: string; imagePort?: number; retryKey?: string }
+const bubbles = computed(() => messages.value.flatMap<DisplayBubble>(m => {
+  if (!m.parts?.length) return [m]
+  return m.parts.map((part, index) => ({
+    ...m, id: m.id + '/' + index,
+    text: part.kind === 'text' ? part.text : '',
+    imageKey: part.kind === 'image' && part.state === 'ready' ? part.key : undefined,
+    imageReadId: part.kind === 'image' && !m.text && m.state === 'received' && !group.value ? m.id : undefined,
+    loadingImage: part.kind === 'image' && part.state === 'loading',
+    imageError: part.kind === 'image' && part.state === 'failed' && part.reason ? nwtImageFailureText[part.reason]
+      : part.kind === 'unavailable' && part.image ? '无法识别对方发送的图片引用' : undefined,
+    retryKey: part.kind === 'image' && canRetryNwtImage(part) ? part.key : undefined,
+    imagePort: part.kind === 'image' && part.state === 'failed' && ['connect', 'refused', 'unreachable', 'timeout', 'permission'].includes(part.reason ?? '') ? part.port : undefined,
+    notice: (part.kind === 'image' && part.state === 'failed' ? 'native-image-unavailable'
+      : part.kind === 'unavailable' ? (part.image ? 'native-image-unavailable' : 'native-media') : undefined) as NwtMessage['notice']
+  })).filter(part => part.text || part.imageKey || part.loadingImage || part.imageError || part.notice || part.file)
+}))
+const available = computed(() => props.view.running && props.peer.online && !direct.value?.nativeOnly &&
+  (!group.value || group.value.state === 'joined' && !waitingForMember.value))
+const fileCap = computed(() => !!direct.value && (props.view.mode !== 'native' || direct.value.supportsFile))
+const imageCap = computed(() => fileCap.value || (props.view.mode === 'native' && !!group.value))
+const clipboardImageCap = computed(() => props.view.mode === 'native' && imageCap.value)
+const imageAction = computed(() => props.view.mode === 'native' ? '发送图片' : '发送图片附件')
+const nudgeCap = computed(() => props.view.mode === 'native' && direct.value?.supportsNudge === true)
+const protocolLabel = computed(() => group.value ? tr('内网通群') : direct.value?.client === 'nwt' ? tr('内网通') : direct.value?.client === 'unknown' ? tr('手动地址') : 'IP Messenger')
+const memberNames = computed(() => group.value?.members.map(m => m.name || m.id).join('、') ?? '')
+const memberSummary = computed(() => group.value ? tr('{0} 位成员', { 0: group.value.members.length }) : '')
+const mac = /Mac/i.test(navigator.platform)
+const sendHint = computed(() => props.sendKey === 'ctrlEnter'
+  ? mac ? tr('⌘+Enter 发送，Enter 换行') : tr('Ctrl+Enter 发送，Enter 换行')
+  : tr('Enter 发送，Shift+Enter 换行'))
+const sendDisabled = computed(() => busy.value || attachmentsSending.value || !available.value ||
+  (!draft.value.trim() && !pendingAttachments.value.length) ||
+  (pendingAttachments.value.length > 0 && !clipboardImageCap.value))
+const states: Record<NwtMessage['state'], string> = {
+  received: '对方发来', sent: '已发出', partial: '已向部分群成员发出', pending: '等待回执', acknowledged: '对端已回执', unconfirmed: '未收到回执', failed: '发送失败'
+}
+const fileStates = { offered: '等待接收', saving: '正在接收', saved: '文件已保存', failed: '文件传输失败',
+  waiting: '等待对端领取', served: '文件数据已发出', expired: '领取已过期', declining: '正在拒收', declined: '已拒收', cancelled: '已取消发送' } as const
+
+async function answer(accept: boolean): Promise<void> {
+  if (group.value && !busy.value) {
+    busy.value = true
+    await action(() => api.respondNwtGroup(group.value!.id, accept))
+    busy.value = false
+  }
+}
+function read(): void {
+  if (document.visibilityState !== 'visible' || !document.hasFocus()) return
+  emit('read', key.value)
+  for (const id of loadedImageReads) void api.readNwt(key.value, id)
+  loadedImageReads.clear()
+}
+watch(() => messages.value[messages.value.length - 1]?.id, async () => {
+  await nextTick()
+  atBottom = true
+  if (log.value) log.value.scrollTop = log.value.scrollHeight
+  read()
+}, { immediate: true })
+watch([key, () => props.view.mode], () => {
+  pasteEpoch++
+  attachments.clear()
+  notice.value = ''
+})
+onMounted(() => { window.addEventListener('focus', read); document.addEventListener('visibilitychange', read) })
+onUnmounted(() => {
+  window.removeEventListener('focus', read)
+  document.removeEventListener('visibilitychange', read)
+  pasteEpoch++
+  attachments.clear()
+})
+async function action(run: () => Promise<NwtResult>): Promise<boolean> {
+  notice.value = ''
+  try {
+    const result = await run()
+    if (result !== 'ok') notice.value = nwtErrors[result]
+    return result === 'ok' || result === 'partial-group'
+  } catch { notice.value = nwtErrors.network; return false }
+}
+
+async function submitAttachment(target: string, item: PendingAttachment, valid: () => boolean): Promise<boolean> {
+  if (!valid() || !available.value || !clipboardImageCap.value || key.value !== target) return false
+  const bytes = await item.file.arrayBuffer()
+  if (!valid() || !available.value || !clipboardImageCap.value || key.value !== target) return false
+  if (!bytes.byteLength || bytes.byteLength > NWT_MAX_INLINE_IMAGE_BYTES) {
+    notice.value = nwtErrors['image-unavailable']
+    return false
+  }
+  try {
+    const result = await api.sendNwtImageBytes(target, bytes)
+    if (result !== 'ok' && valid() && key.value === target) notice.value = nwtErrors[result]
+    return result === 'ok' || result === 'partial-group'
+  } catch {
+    if (valid() && key.value === target) notice.value = nwtErrors.network
+    return false
+  }
+}
+
+async function send(): Promise<void> {
+  if (sendDisabled.value) return
+  notice.value = ''
+  const target = key.value
+  const text = draft.value
+  const originalDraft = draft.value
+  const generation = attachments.token()
+  await attachments.send((item, valid) => submitAttachment(target, item, valid), text.trim() ? async () => {
+    draft.value = ''
+    const restore = (): void => {
+      if (!attachments.isCurrent(generation) || key.value !== target) return
+      draft.value = originalDraft + (draft.value ? '\n' + draft.value : '')
+    }
+    try {
+      const result = await api.sendNwt(target, text)
+      const ok = result === 'ok' || result === 'partial-group'
+      const current = attachments.isCurrent(generation) && key.value === target
+      if (result !== 'ok' && current) notice.value = nwtErrors[result]
+      if (!ok) restore()
+      return ok
+    } catch (error) {
+      notice.value = nwtErrors.network
+      restore()
+      throw error
+    }
+  } : undefined)
+}
+
+function imageExtFromMime(type: string): string {
+  if (type === 'image/jpeg') return '.jpg'
+  if (type === 'image/webp') return '.webp'
+  if (type === 'image/gif') return '.gif'
+  if (type === 'image/bmp' || type === 'image/x-ms-bmp') return '.bmp'
+  return '.png'
+}
+const clipboardImageMimes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/x-ms-bmp'])
+function supportedImageName(name: string, type: string): boolean {
+  const lower = name.toLowerCase()
+  return clipboardImageMimes.has(type) || IMAGE_FILE_EXTENSIONS.some(ext => lower.endsWith(ext))
+}
+function supportedImageFile(file: File): boolean {
+  return supportedImageName(file.name, file.type)
+}
+function queueImageFiles(files: File[]): void {
+  let invalid = false
+  for (const file of files) {
+    const hasImageExtension = IMAGE_FILE_EXTENSIONS.some(ext => file.name.toLowerCase().endsWith(ext))
+    const name = file.name && (hasImageExtension || file.name.includes('.'))
+      ? file.name
+      : tr('粘贴图片{0}', { 0: imageExtFromMime(file.type) })
+    if (!supportedImageFile(file) || !file.size || file.size > NWT_MAX_INLINE_IMAGE_BYTES) { invalid = true; continue }
+    attachments.add(file, name)
+  }
+  if (invalid) notice.value = nwtErrors['image-unavailable']
+}
+
+async function readClipboardImageFallback(token: number, epoch: number): Promise<void> {
+  try {
+    const bytes = await api.readImageFromClipboard()
+    if (!attachments.isCurrent(token) || epoch !== pasteEpoch || !available.value || !clipboardImageCap.value || !bytes) return
+    if (bytes.byteLength > NWT_MAX_INLINE_IMAGE_BYTES) {
+      notice.value = nwtErrors['image-unavailable']
+      return
+    }
+    attachments.add(new Blob([bytes], { type: 'image/png' }), tr('粘贴图片.png'))
+  } catch {
+    if (attachments.isCurrent(token) && epoch === pasteEpoch) notice.value = tr('无法读取剪贴板图片，请重新复制后粘贴。')
+  }
+}
+async function onPaste(event: ClipboardEvent): Promise<void> {
+  if (!available.value) return
+  const token = attachments.token()
+  const epoch = ++pasteEpoch
+  const data = event.clipboardData
+  if (!data) {
+    if (clipboardImageCap.value) await readClipboardImageFallback(token, epoch)
+    return
+  }
+  const files = Array.from(data.files)
+  const images = files.filter(supportedImageFile)
+  const hasLocalImage = images.some(file => Boolean((file as File & { path?: string }).path))
+  if (data.getData('text/plain') && !hasLocalImage) return
+  const candidates = images.length ? images : Array.from(data.items)
+    .filter(item => item.kind === 'file' && clipboardImageMimes.has(item.type))
+    .map(item => item.getAsFile())
+    .filter((file): file is File => !!file)
+  if (candidates.length) {
+    if (!clipboardImageCap.value) {
+      notice.value = imageCap.value ? tr('请使用工具栏发送图片附件。') : tr('对方不支持接收图片。')
+      return
+    }
+    event.preventDefault()
+    notice.value = ''
+    queueImageFiles(candidates)
+    return
+  }
+  if (files.length || Array.from(data.items).some(item => item.kind === 'file' && !item.type.startsWith('image/'))) return
+  if (clipboardImageCap.value) await readClipboardImageFallback(token, epoch)
+}
+
+function cancelAttachments(): void {
+  pasteEpoch++
+  attachments.clear()
+  notice.value = ''
+  inputEl.value?.focus()
+}
+function chooseFace(face: string): void {
+  draft.value += face
+  showFaces.value = false
+  inputEl.value?.focus()
+}
+function insertNewline(): void {
+  const el = inputEl.value
+  if (!el) return
+  el.setRangeText('\n', el.selectionStart, el.selectionEnd, 'end')
+  draft.value = el.value
+}
+function onKey(event: KeyboardEvent): void {
+  if (isImeCompositionKey(event, composing.value)) return
+  if (event.key === 'Escape') {
+    if (showFaces.value) {
+      event.preventDefault()
+      showFaces.value = false
+      inputEl.value?.focus()
+      return
+    }
+    if (pendingAttachments.value.length && !attachmentsSending.value) {
+      event.preventDefault()
+      cancelAttachments()
+    }
+    return
+  }
+  if (event.key !== 'Enter' || event.shiftKey || event.altKey) return
+  const modified = event.ctrlKey || event.metaKey
+  if ((props.sendKey === 'ctrlEnter') === modified) {
+    event.preventDefault()
+    void send()
+    return
+  }
+  if (props.sendKey !== 'ctrlEnter' && modified) {
+    event.preventDefault()
+    insertNewline()
+  }
+}
+</script>
+
+<template>
+  <section class="chat nwt-chat" :aria-label="tr('兼容会话')">
+    <header class="head">
+      <AvatarMark class="head-avatar" :name="peer.name" :avatar="-1" :presence="peer.online ? 'online' : 'offline'" />
+      <div class="title-text">
+        <h2 class="title" :title="peer.name">{{ peer.name }}</h2>
+        <span class="subtitle" :title="group ? memberNames : direct?.ip">
+          <span class="state-word" :class="{ on: peer.online }">{{ peer.online ? tr('在线') : tr('离线') }}</span>
+          · {{ protocolLabel }} · {{ group ? memberSummary : direct?.ip }}
+        </span>
+      </div>
+    </header>
+
+    <div ref="log" class="msgs" role="log" @scroll.passive="onScroll" :aria-label="tr('兼容会话')">
+      <MessageTimeline>
+      <template v-for="(m, index) in bubbles" :key="m.id">
+        <div v-if="shouldShowSeparator(m.at, index ? bubbles[index - 1].at : null)" class="sep">{{ separatorTime(m.at) }}</div>
+        <article class="row" :class="m.state === 'received' ? 'peer' : 'mine'">
+          <div class="message-stack" :class="{ 'file-stack': m.file }">
+            <div v-if="group && m.sender && m.state === 'received'" class="sender">{{ m.sender }}</div>
+            <NwtInlineImage v-if="m.imageKey" :image-key="m.imageKey" @loaded="onImageLoaded(m.imageReadId)" />
+            <p v-else-if="m.loadingImage" class="bubble image-notice" role="status">{{ tr('正在加载图片') }}</p>
+            <p v-else-if="m.imageError" class="bubble image-notice">
+              <span>{{ tr(m.imageError) }}<template v-if="m.imagePort"> (TCP {{ m.imagePort }})</template></span>
+              <button v-if="m.retryKey" class="inline-action" type="button" :disabled="!available" @click="action(() => api.retryNwtImage(m.retryKey!))">{{ tr('重新接收图片') }}</button>
+            </p>
+            <details v-else-if="m.notice && m.text" class="bubble notice-details"><summary>{{ tr(nwtNoticeText[m.notice]) }}</summary><p>{{ m.text }}</p></details>
+            <p v-else-if="m.notice" class="bubble image-notice">{{ tr(nwtNoticeText[m.notice]) }}</p>
+            <p v-else-if="m.text" class="bubble"><template v-for="(part, i) in splitNwtEmojiText(m.text)" :key="i"><CompatEmoji v-if="part.emoji" :emoji="part.text" /><template v-else>{{ part.text }}</template></template></p>
+            <div v-if="m.file" class="file-card">
+              <FileTypeIcon :name="m.file.name" :size="32" />
+              <div class="file-info">
+                <strong class="file-name" :title="m.file.name">{{ m.file.name }}</strong>
+                <small>{{ formatBytes(m.file.size) }} · {{ tr(fileStates[m.file.state]) }}</small>
+              </div>
+              <div v-if="(m.state === 'received' && ['offered', 'failed'].includes(m.file.state)) || (m.file.state === 'waiting' && direct?.client === 'nwt')" class="file-actions">
+                <button v-if="m.state === 'received' && ['offered', 'failed'].includes(m.file.state)" class="file-action" type="button"
+                  :disabled="!available" @click="action(() => api.saveNwtFile(m.id))">
+                  {{ tr(m.file.state === 'failed' ? '重新接收文件' : '另存为…') }}
+                </button>
+                <button v-if="m.file.state === 'waiting' && direct?.client === 'nwt'" class="file-action" type="button" :disabled="!view.running"
+                  @click="action(() => api.cancelNwtFile(m.id))">{{ tr('取消发送') }}</button>
+                <button v-if="m.state === 'received' && ['offered', 'failed'].includes(m.file.state)" class="file-action" type="button"
+                  :disabled="!available" @click="action(() => api.declineNwtFile(m.id))">{{ tr('拒收本次附件') }}</button>
+              </div>
+            </div>
+            <small v-if="m.state !== 'received'" class="message-meta">{{ tr(states[m.state]) }}</small>
+          </div>
+        </article>
+      </template>
+      </MessageTimeline>
+    </div>
+
+    <footer class="input-area">
+      <div class="input-resizer" aria-hidden="true" @pointerdown="startInputResize"></div>
+      <div v-if="direct?.nativeOnly" class="contextual" role="status">{{ tr(nwtErrors['native-only']) }}</div>
+      <div v-else-if="waitingForMember" class="contextual" role="status">
+        {{ tr(group?.pendingInvitations ? '群邀请已发出，等待对方接受。' : '群内尚无其他成员。') }}
+      </div>
+      <div v-else-if="group && group.state !== 'joined'" class="invite-state">
+        <p>{{ tr(group.state === 'invited' ? '收到内网通群邀请' : '等待群主同步成员名单') }}</p>
+        <div v-if="group.state === 'invited'" class="invite-actions">
+          <button class="send invite-button" type="button" :disabled="busy || !peer.online" @click="answer(true)">{{ tr('接受邀请') }}</button>
+          <button class="file-action" type="button" :disabled="busy || !peer.online" @click="answer(false)">{{ tr('拒绝邀请') }}</button>
+        </div>
+        <small v-if="notice" role="status">{{ tr(notice) }}</small>
+      </div>
+      <template v-else>
+        <div v-if="fileCap || nudgeCap || view.mode === 'native'" class="toolbar" role="toolbar" :aria-label="tr('兼容会话')">
+          <button v-if="view.mode === 'native' && (group || direct?.uid)" class="icon-control tool" type="button" :aria-label="tr('内网通表情')" :title="tr('内网通表情')" :aria-expanded="showFaces" :disabled="!available" @click="showFaces = !showFaces">
+            <PantryIcon name="smile" size="action" /></button>
+          <button v-if="nudgeCap" class="icon-control tool" type="button" :aria-label="tr('发送窗口震动')" :title="tr('发送窗口震动')" :disabled="!available"
+            @click="action(() => api.nudgeNwt(key))"><PantryIcon name="nudge" size="action" /></button>
+          <button v-if="imageCap" class="icon-control tool" type="button" :aria-label="tr(imageAction)" :title="tr(imageAction)" :disabled="!available"
+            @click="action(() => api.offerNwtFile(key, 'image'))"><PantryIcon name="image" size="action" /></button>
+          <button v-if="fileCap" class="icon-control tool" type="button" :aria-label="tr('发送文件')" :title="tr('发送文件')" :disabled="!available"
+            @click="action(() => api.offerNwtFile(key))"><PantryIcon name="file" size="action" /></button>
+        </div>
+        <div v-if="showFaces && available" class="face-row" :aria-label="tr('内网通表情')">
+          <button v-for="face in faces" :key="face" type="button" :aria-label="face" @click="chooseFace(face)"><CompatEmoji :emoji="face" /></button>
+        </div>
+        <p v-if="group?.offlineMembers" class="contextual">{{ tr(group.online ? '部分群成员离线' : '其他群成员均离线') }}</p>
+        <PendingAttachments
+          v-if="pendingAttachments.length"
+          :items="pendingAttachments"
+          :busy="attachmentsSending"
+          :failed="attachmentsFailed"
+          :available="available && clipboardImageCap"
+          @remove="attachments.remove"
+          @cancel="cancelAttachments"
+        />
+        <div class="input-shell" :style="{ height: `${inputShellHeight}px` }">
+          <textarea
+            ref="inputEl"
+            v-model="draft"
+            class="input"
+            :disabled="!available"
+            :aria-label="tr('输入消息')"
+            :placeholder="tr('输入消息…')"
+            :title="clipboardImageCap ? tr('可粘贴截图') : tr('输入消息')"
+            aria-describedby="nwt-composer-send-hint"
+            @keydown="onKey"
+            @paste="onPaste"
+            @compositionstart="composing = true"
+            @compositionend="composing = false"
+          ></textarea>
+        </div>
+        <div class="input-bar">
+          <small v-if="notice" class="notice" role="status">{{ tr(notice) }}</small>
+          <span v-if="available" id="nwt-composer-send-hint" class="send-hint">{{ sendHint }}</span>
+          <button class="send" type="button" :disabled="sendDisabled" @click="send">{{ attachmentsSending ? tr('正在发送…') : pendingAttachments.length ? tr('发送（{0}）', { 0: pendingAttachments.length }) : tr('发送') }}</button>
+        </div>
+      </template>
+    </footer>
+  </section>
+</template>
+
+<style scoped src="../styles/chat-surface.css"></style>
+<style scoped src="../styles/message-surface.css"></style>
+<style scoped>
+.nwt-chat { width: 100%; }
+.nwt-chat .head { flex-shrink: 0; }
+.nwt-chat .title { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nwt-chat .title-text { flex: 1; }
+.nwt-chat .subtitle { display: block; overflow: hidden; text-overflow: ellipsis; }
+.msgs { background: var(--bg-chat); }
+.bubble { margin: 0; }
+.bubble.image-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-2); font-size: var(--font-sm); }
+.notice-details summary { cursor: pointer; color: var(--text-2); }
+.notice-details p { margin: 6px 0 0; white-space: pre-wrap; }
+.inline-action, .file-action {
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--primary);
+  font-size: var(--font-xs);
+  min-height: 26px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.inline-action:hover:enabled, .file-action:hover:enabled { background: var(--primary-weak); }
+.inline-action:disabled, .file-action:disabled { color: var(--text-3); cursor: default; }
+.file-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(100%, 420px);
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--bg-window);
+  color: var(--text-1);
+}
+.file-info { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-sm); font-weight: 600; }
+.file-info small, .message-meta, .contextual, .invite-state small { color: var(--text-2); font-size: var(--font-xs); }
+.file-actions { display: flex; align-items: center; gap: 2px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+.message-meta { align-self: flex-end; margin: 1px 3px 0; }
+.row.peer .message-meta { align-self: flex-start; }
+.input { position: relative; display: block; width: 100%; height: 100%; border: 0; outline: 0; resize: none; font: inherit; font-size: 14px; line-height: 1.5; background: transparent; color: var(--text-1); padding: 5px 0 0; user-select: text; }
+.input::placeholder { color: var(--text-3); }
+.face-row { display: flex; align-items: center; gap: 4px; margin: -2px 0 7px; }
+.face-row button { width: 32px; height: 32px; border: 0; border-radius: var(--radius-control); background: transparent; cursor: pointer; font-size: 19px; }
+.face-row button:hover { background: var(--surface-hover); }
+.contextual { margin: 0 0 7px; }
+.contextual[role='status'] { margin: 0; }
+.invite-state p { margin: 0 0 10px; color: var(--text-1); }
+.invite-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.invite-button { min-width: 88px; }
+.notice { margin-right: auto; color: var(--danger); font-size: var(--font-xs); }
+button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .send { transition: none; }
+  .send:active:not(:disabled) { transform: none; }
+}
+</style>

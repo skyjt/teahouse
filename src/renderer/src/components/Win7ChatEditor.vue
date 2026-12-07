@@ -286,7 +286,6 @@ onMounted(() => renderValue(props.modelValue))
 <style scoped>
 .win7-chat-editor {
   display: block;
-  box-sizing: border-box;
   width: 100%;
   height: 100%;
   overflow-y: auto;

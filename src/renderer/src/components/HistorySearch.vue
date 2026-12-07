@@ -360,7 +360,6 @@ function clearQuery(): void {
   display: flex;
   align-items: center;
   gap: 6px;
-  box-sizing: border-box;
   padding: 32px 12px 0;
   height: 84px;
   flex-shrink: 0;

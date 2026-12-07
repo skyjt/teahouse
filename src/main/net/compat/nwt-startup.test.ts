@@ -1,0 +1,114 @@
+import { createSocket, type Socket as UdpSocket } from 'node:dgram'
+import { createServer, type Server } from 'node:net'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { NwtSession } from './nwt'
+
+const cleanup: Array<() => Promise<void>> = []
+afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn() })
+
+function closeUdp(socket: UdpSocket): Promise<void> {
+  return new Promise(resolve => socket.close(() => resolve()))
+}
+
+function closeTcp(server: Server): Promise<void> {
+  return new Promise(resolve => server.close(() => resolve()))
+}
+
+async function bindUdp(port = 0): Promise<UdpSocket> {
+  const socket = createSocket('udp4')
+  await new Promise<void>((resolve, reject) => {
+    socket.once('error', reject)
+    socket.bind(port, '127.0.0.1', () => resolve())
+  })
+  cleanup.push(() => new Promise<void>(resolve => {
+    try { socket.close(() => resolve()) } catch { resolve() }
+  }))
+  return socket
+}
+
+async function listenTcp(port: number): Promise<Server> {
+  const server = createServer(socket => socket.destroy())
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, '127.0.0.1', () => resolve())
+  })
+  cleanup.push(() => new Promise<void>(resolve => {
+    if (!server.listening) { resolve(); return }
+    server.close(() => resolve())
+  }))
+  return server
+}
+
+function sessionFor(port: number): NwtSession {
+  const session = new NwtSession({
+    identity: () => ({ nick: '启动测试', host: 'startup-test' }),
+    changed: vi.fn(),
+    bindAddress: '127.0.0.1',
+    port,
+    nativePort: 0,
+    interfaces: () => []
+  })
+  cleanup.push(() => session.setEnabled(false))
+  return session
+}
+
+describe('legacy compatibility atomic startup', () => {
+  it('fails closed on a UDP collision without leaking the primary socket, then retries cleanly', async () => {
+    const blocker = await bindUdp()
+    const port = blocker.address().port
+    const session = sessionFor(port)
+    await session.setEnabled(true)
+    expect(session.snapshot()).toMatchObject({ running: false, error: 'port-busy' })
+    expect(session.enableIssue()).toBe('udp-2425-busy')
+
+    await closeUdp(blocker)
+    const probe = await bindUdp(port)
+    await closeUdp(probe)
+
+    await session.setEnabled(true)
+    expect(session.snapshot()).toMatchObject({ running: true, error: '' })
+    expect(session.enableIssue()).toBeUndefined()
+    await session.setEnabled(false)
+    expect(session.snapshot().running).toBe(false)
+    await session.setEnabled(true)
+    expect(session.snapshot().running).toBe(true)
+  })
+
+  it('fails closed on a TCP collision after UDP acquisition and releases every acquired handle', async () => {
+    const reservation = await bindUdp()
+    const port = reservation.address().port
+    await closeUdp(reservation)
+    const blocker = await listenTcp(port)
+    const session = sessionFor(port)
+
+    await session.setEnabled(true)
+    expect(session.snapshot()).toMatchObject({ running: false, error: 'port-busy' })
+    expect(session.enableIssue()).toBe('tcp-2425-busy')
+
+    const probe = await bindUdp(port)
+    await closeUdp(probe)
+    await closeTcp(blocker)
+    await session.setEnabled(true)
+    expect(session.snapshot()).toMatchObject({ running: true, error: '' })
+    expect(session.enableIssue()).toBeUndefined()
+  })
+
+  it('detaches the startup error listener and cleans up after a post-bind socket failure', async () => {
+    const reservation = await bindUdp()
+    const port = reservation.address().port
+    await closeUdp(reservation)
+    const session = sessionFor(port)
+    await session.setEnabled(true)
+    expect(session.snapshot().running).toBe(true)
+
+    const socket = (session as unknown as { socket: UdpSocket }).socket
+    socket.emit('error', Object.assign(new Error('network failure'), { code: 'ENETDOWN' }))
+    await vi.waitFor(() => expect(session.snapshot().running).toBe(false))
+    expect(session.snapshot().error).toBe('network')
+    expect(session.enableIssue()).toBe('compat-start-failed')
+
+    await session.setEnabled(true)
+    expect(session.snapshot()).toMatchObject({ running: true, error: '' })
+    expect(session.enableIssue()).toBeUndefined()
+  })
+})

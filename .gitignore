@@ -35,3 +35,6 @@ docs/*
 !docs/en/**
 AGENTS.md
 CLAUDE.md
+
+/build/nwt-runtime/
+/native/nwt/__pycache__/

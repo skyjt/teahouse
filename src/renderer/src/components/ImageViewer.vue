@@ -712,7 +712,7 @@ onBeforeUnmount(() => {
   gap: 4px;
   padding: 5px 7px;
   border: 1px solid var(--media-edge);
-  border-radius: 8px;
+  border-radius: var(--radius-panel);
   background: var(--media-toolbar);
   box-shadow: var(--media-shadow);
 
@@ -740,7 +740,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: rgba(230, 237, 246, 0.86);
+  color: var(--media-muted);
   background: transparent;
   cursor: pointer;
   transition:
@@ -748,14 +748,17 @@ onBeforeUnmount(() => {
     color var(--motion-feedback) ease,
     border-color var(--motion-feedback) ease;
 }
-.tool:hover:not(:disabled),
-.tool.active {
-  color: #ffffff;
-  border-color: rgba(93, 143, 208, 0.36);
-  background: rgba(93, 143, 208, 0.2);
+.tool:hover:not(:disabled) {
+  color: var(--media-ink);
+  background: var(--media-tool-hover);
+}
+.tool.active, .tool.active:hover:not(:disabled) {
+  color: var(--media-tool-selected-ink);
+  background: var(--media-tool-selected);
+  box-shadow: inset 0 0 0 1px var(--media-tool-edge);
 }
 .tool:active:not(:disabled) {
-  background: rgba(93, 143, 208, 0.32);
+  background: var(--media-tool-selected);
 }
 .tool:disabled {
   color: rgba(230, 237, 246, 0.28);

@@ -211,7 +211,6 @@ onBeforeUnmount(() => {
   background: var(--bg-list);
   resize: vertical;
   outline: none;
-  box-sizing: border-box;
   font-family: inherit;
 }
 .textarea:focus {

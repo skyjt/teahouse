@@ -708,7 +708,7 @@ function drawMosaic(
 }
 .dim {
   position: absolute;
-  background: rgba(0, 0, 0, 0.45);
+  background: #00000073;
   pointer-events: none;
 }
 .dim-full,
@@ -718,8 +718,7 @@ function drawMosaic(
   right: 0;
 }
 .dim-full {
-  top: 0;
-  bottom: 0;
+  inset: 0;
 }
 .dim-top {
   top: 0;
@@ -736,7 +735,7 @@ function drawMosaic(
 .sel {
   position: absolute;
   border: 2px solid var(--primary);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.4);
+  box-shadow: 0 0 0 1px #fff6;
   pointer-events: none;
   overflow: hidden;
 }
@@ -751,7 +750,7 @@ function drawMosaic(
   background:
     linear-gradient(45deg, rgba(var(--primary-rgb), 0.35) 25%, transparent 25%) 0 0 / 12px 12px,
     linear-gradient(45deg, transparent 75%, rgba(var(--primary-rgb), 0.35) 75%) 0 0 / 12px 12px,
-    rgba(255, 255, 255, 0.2);
+    #fff3;
 }
 .ann.arrow {
   height: 3px;
@@ -763,9 +762,9 @@ function drawMosaic(
   position: absolute;
   right: -1px;
   top: -5px;
+  border: 6px solid transparent;
+  border-right: 0;
   border-left: 12px solid var(--primary);
-  border-top: 6px solid transparent;
-  border-bottom: 6px solid transparent;
 }
 .ann.text {
   color: var(--primary);
@@ -773,7 +772,7 @@ function drawMosaic(
   font-weight: 700;
   line-height: 1.2;
   white-space: pre;
-  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 2px #ffffffd9;
 }
 .text-editor {
   position: absolute;
@@ -821,7 +820,7 @@ function drawMosaic(
   height: var(--control-square);
   border: none;
   border-radius: var(--radius-control);
-  background: rgba(255, 255, 255, 0.14);
+  background: transparent;
   color: var(--media-ink);
   padding: 0;
   cursor: pointer;
@@ -849,9 +848,9 @@ function drawMosaic(
 .btn::before {
   content: '';
   bottom: calc(100% + 3px);
-  border-left: 4px solid transparent;
-  border-right: 4px solid transparent;
-  border-top: 5px solid rgba(15, 18, 17, 0.96);
+  border: solid transparent;
+  border-width: 5px 4px 0;
+  border-top-color: #0f1211f5;
 }
 .btn::after {
   content: attr(data-tooltip);
@@ -859,8 +858,8 @@ function drawMosaic(
   padding: 5px 7px;
   border-radius: 4px;
   color: #fff;
-  background: rgba(15, 18, 17, 0.96);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+  background: #0f1211f5;
+  box-shadow: 0 3px 10px #00000047;
   font: 12px/1 sans-serif;
   white-space: nowrap;
 }
@@ -885,7 +884,7 @@ function drawMosaic(
   top: calc(100% + 3px);
   bottom: auto;
   border-top: 0;
-  border-bottom: 5px solid rgba(15, 18, 17, 0.96);
+  border-bottom: 5px solid #0f1211f5;
   transform: translate(-50%, -4px);
 }
 .bar.tooltip-below .btn::after {
@@ -893,14 +892,12 @@ function drawMosaic(
   bottom: auto;
   transform: translate(-50%, -4px);
 }
-.bar.tooltip-below .btn:hover::before,
-.bar.tooltip-below .btn:hover::after,
-.bar.tooltip-below .btn:focus-visible::before,
-.bar.tooltip-below .btn:focus-visible::after {
+.bar.tooltip-below .btn:is(:hover, :focus-visible)::before,
+.bar.tooltip-below .btn:is(:hover, :focus-visible)::after {
   transform: translate(-50%, 0);
 }
 .btn:hover {
-  background: rgba(255, 255, 255, 0.23);
+  background: var(--media-tool-hover);
 }
 .btn:focus-visible {
   outline: 2px solid var(--media-focus);
@@ -915,26 +912,26 @@ function drawMosaic(
   filter: brightness(0.9);
 }
 .btn.tool.on {
-  /* 主色 85% 作选中底，tokens 里没有等价档位（--primary-weak 仅 12%），保留字面量 */
-  background: rgba(var(--primary-rgb), 0.85);
-  color: #fff;
+  background: var(--media-tool-selected);
+  color: var(--media-tool-selected-ink);
+  box-shadow: inset 0 0 0 1px var(--media-tool-edge);
 }
 .btn.cancel-btn:hover {
-  background: rgba(213, 76, 76, 0.42);
+  background: #d54c4c6b;
 }
 .toolbar-divider {
   width: 1px;
   height: 18px;
   margin: 0 2px;
-  background: rgba(255, 255, 255, 0.2);
+  background: #fff3;
 }
 .hint {
   position: absolute;
   top: 24px;
   left: 50%;
   transform: translateX(-50%);
-  color: rgba(255, 255, 255, 0.85);
-  background: rgba(0, 0, 0, 0.5);
+  color: #ffffffd9;
+  background: #00000080;
   font-size: 13px;
   padding: 6px 14px;
   border-radius: var(--radius-panel);

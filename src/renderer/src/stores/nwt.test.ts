@@ -1,0 +1,56 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { isNwtGroup, type NwtView } from '../../../shared/nwt'
+import { useNwtStore } from './nwt'
+
+beforeEach(() => setActivePinia(createPinia()))
+afterEach(() => vi.unstubAllGlobals())
+
+it('shows the detected client in contacts, search and recents with independent unread counts', async () => {
+  const ip = '192.0.2.11'
+  const view: NwtView = { running: true, error: '', targets: ['192.0.2.12'], peers: [
+    { ip, client: 'nwt', name: '内勤 A', group: '办公室', seen: 1, online: true }
+  ], messages: [{ id: 'first', ip, at: 2, state: 'received', text: '你好' }] }
+  vi.stubGlobal('window', { pantry: { getNwt: async () => structuredClone(view) } })
+  const store = useNwtStore()
+  await store.reload()
+  expect(store.contacts.map(p => !isNwtGroup(p) && p.client)).toEqual(['nwt', 'ipmsg'])
+  expect(store.match('NWT').map(p => !isNwtGroup(p) && p.ip)).toEqual([ip])
+  expect(store.match('办公室')).toHaveLength(1)
+  expect(store.match('.12')[0]).toMatchObject({ client: 'ipmsg' })
+  store.open(ip)
+  expect(store.activeKey).toBe(ip)
+  expect(store.totalUnread).toBe(1)
+  store.markRead(ip)
+  view.messages.push({ id: 'second', ip, at: 3, state: 'received', text: '文件', file: { name: '截图.png', size: 72, state: 'offered' } })
+  await store.reload()
+  expect(store.recent[0]).toMatchObject({ peer: { ip, client: 'nwt' }, last: { id: 'second' }, unread: 1 })
+  store.open('203.0.113.1')
+  expect(store.activeKey).toBe(ip)
+})
+
+it('keeps native group invitations and direct messages from the same IP in separate conversations', async () => {
+  const uid = 'a'.repeat(32), gid = 'b'.repeat(32), ip = '192.0.2.11'
+  const groupKey = 'group:' + gid, peerKey = 'nwt:' + uid
+  const view: NwtView = { mode: 'native', running: true, error: '', targets: [ip],
+    peers: [{ uid, ip, client: 'nwt', name: '原厂 A', group: '', online: true, seen: 1, supportsFile: true }],
+    groups: [{ kind: 'group', id: gid, name: '原厂讨论组', owner: uid, state: 'invited', members: [], online: true, seen: 2 }],
+    messages: [] }
+  const readNwt = vi.fn()
+  vi.stubGlobal('window', { pantry: { getNwt: async () => structuredClone(view), readNwt } })
+  const store = useNwtStore()
+  await store.reload()
+  expect(store.recent[0].id).toBe('compat:' + groupKey)
+  view.groups![0].state = 'joined'
+  view.messages.push({ id: 'direct', ip, at: 3, text: '私聊', conversation: peerKey, state: 'received' },
+    { id: 'group', ip, at: 4, text: '群聊', conversation: groupKey, state: 'received' })
+  await store.reload()
+  store.open(groupKey)
+  store.markRead(groupKey)
+  expect(store.totalUnread).toBe(1)
+  expect(store.recent.find(c => c.id === 'compat:' + peerKey)?.last?.text).toBe('私聊')
+  view.peers[0].ip = '192.0.2.18'
+  await store.reload()
+  expect(store.byKey.get(peerKey)?.name).toBe('原厂 A')
+  expect(store.activeKey).toBe(groupKey)
+})

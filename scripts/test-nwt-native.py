@@ -1,0 +1,699 @@
+"""Native interoperability regression tests. The transport test uses two loopback addresses."""
+
+import base64
+import errno
+import hashlib
+import io
+import json
+import os
+import queue
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import uuid
+import zlib
+from collections import OrderedDict
+from unittest.mock import Mock, patch
+from pathlib import Path
+from xml.etree import ElementTree
+
+RUNTIME = Path(os.environ.get("NWT_TEST_RUNTIME", Path(__file__).resolve().parents[1] / "build/nwt-runtime"))
+sys.path.insert(0, str(RUNTIME))
+from endpoint import Endpoint
+from groups import Groups
+from images import MAX_IMAGE, ConnectFailure, ImageFailure, Images, download
+from files import Files, packet, frame, serve_stream
+from wire import STOCK_FACES, doc, fields, parse_doc, profile, read_content, text_doc
+from wire_codec import decode_payload, encode_payload
+
+# PNG exported by classic 3.4.3055 after pasting a 7x5 Windows CF_DIB/CF_DIBV5 test pattern.
+CLIPBOARD_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAcAAAAFCAIAAAAG+GGPAAAACXBIWXMAAA7EAAAOxAGVKw4b"
+    "AAAATUlEQVQImQ3IQQrAQAgDwFRjNhZhwf8/tp3jAGa6ZLXP2Ne9fgFlilK1NDpXXjXASP7P"
+    "Zg11eZYG4skIRXZwom5o4+CXeIRo5IAXtdAHk9ACd6BcbrIAAAAASUVORK5CYII="
+)
+
+def fixture_png(width=1024, height=110):
+    def chunk(kind, data):
+        return struct.pack("!I", len(data)) + kind + data + struct.pack("!I", zlib.crc32(kind + data))
+
+    rows = b"".join(b"\0" + os.urandom(width * 3) for _ in range(height))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack("!IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+class Client:
+    def __init__(self, address, other, discovery, enet, folder):
+        self.uid = uuid.uuid4().hex
+        self.process = subprocess.Popen(
+            [sys.executable, "-I", "-B", "-u", str(RUNTIME / "endpoint.py")],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.events = queue.Queue()
+        self.history = []
+        self.sequence = 0
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
+        self.write(
+            dict(
+                uid=self.uid,
+                nick="茶话间 " + address,
+                stateFile=str(folder / self.uid),
+                bind=address,
+                interfaces=[dict(address=address, netmask="255.0.0.0")],
+                targets=[other],
+                discoveryPort=discovery,
+                enetPort=enet,
+            )
+        )
+        self.take("ready")
+
+    def read(self):
+        for line in self.process.stdout:
+            self.events.put(json.loads(line))
+        self.events.put({"event": "closed"})
+
+    def write(self, data):
+        self.process.stdin.write(json.dumps(data) + "\n")
+        self.process.stdin.flush()
+
+    def take(self, event, **fields):
+        until = time.monotonic() + 10
+        while True:
+            for i, e in enumerate(self.history):
+                if e["event"] == event and all(e.get(k) == v for k, v in fields.items()):
+                    return self.history.pop(i)
+            try:
+                e = self.events.get(timeout=max(0, until - time.monotonic()))
+            except queue.Empty:
+                raise AssertionError(("missing event", event, fields, self.history))
+            if e["event"] == "closed":
+                raise AssertionError(("endpoint exited", self.process.poll(), self.history))
+            self.history.append(e)
+
+    def request(self, operation, **fields):
+        self.sequence += 1
+        self.write(dict(req=self.sequence, op=operation, **fields))
+        return self.take("reply", req=self.sequence)["result"]
+
+    def image_bytes(self, uid, digest):
+        ready = self.take("image", uid=uid, key=digest)
+        if "size" not in ready:
+            raise AssertionError(ready)
+        data = bytearray()
+        while len(data) < ready["size"]:
+            chunk = self.take("imageChunk", uid=uid, key=digest, offset=len(data))
+            data.extend(base64.b64decode(chunk["data"], validate=True))
+        return data
+
+    def close(self):
+        if self.process.poll() is None:
+            self.write({"op": "stop"})
+        try:
+            self.process.wait(3)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        self.process.stdin.close()
+        self.reader.join(1)
+        self.process.stdout.close()
+
+
+class NativeTest(unittest.TestCase):
+    def test_classic_wire_vectors(self):
+        for cmd, value, hex_packet in (
+            (1004, "<A/>", "0000000c000003ec3c412f3e"),
+            (1018, "hello Teahouse!", "00000017000003faa8195fcb9439faac61686f75736521"),
+            (3011, "群聊 test <&>", "0000001700000bc3f7712b7c3b3faaa6657374203c263e"),
+        ):
+            packet = bytes.fromhex(hex_packet)
+            self.assertEqual(encode_payload(cmd, value), packet)
+            self.assertEqual(decode_payload(packet), (cmd, value.encode()))
+        self.assertIsNone(decode_payload(packet[:-1]))
+
+    def test_contacts_text_nudges_and_user_selected_files(self):
+        with tempfile.TemporaryDirectory() as d, socket.socket(type=socket.SOCK_DGRAM) as s:
+            folder = Path(d)
+            # Reserve distinct random ports, then release them for both ENet hosts.
+            s.bind(("127.0.0.1", 0))
+            discovery = s.getsockname()[1]
+            with socket.socket(type=socket.SOCK_DGRAM) as t:
+                t.bind(("127.0.0.1", 0))
+                enet = t.getsockname()[1]
+            s.close()
+            a = Client("127.0.0.1", "127.0.0.2", discovery, enet, folder)
+            self.addCleanup(a.close)
+            b = Client("127.0.0.2", "127.0.0.1", discovery, enet, folder)
+            self.addCleanup(b.close)
+            self.assertTrue(a.take("peer", uid=b.uid)["file"])
+            self.assertTrue(b.take("peer", uid=a.uid)["file"])
+            self.assertEqual(a.request("groupCreate", name="中英 <&> Group", invitees=[b.uid]), "ok")
+            incoming = b.take("group", state="invited", name="中英 <&> Group")
+            gid = incoming["id"]
+            self.assertEqual(b.request("groupAnswer", gid=gid, accept=True), "ok")
+            self.assertEqual(len(b.take("group", id=gid, state="joined")["members"]), 2)
+            for sender, receiver in ((a, b), (b, a)):
+                msg = "群回信 Group reply 👍"
+                self.assertEqual(
+                    sender.request("text", target="group:" + gid, num="524", text=msg), "ok"
+                )
+                self.assertEqual(receiver.take("message", uid=sender.uid, gid=gid)["text"], msg)
+            for sender, receiver in ((a, b), (b, a)):
+                target = "nwt:" + receiver.uid
+                message = "中文 English 🍵 <&> literal &nbsp;\n换行"
+                self.assertEqual(
+                    sender.request("text", target=target, num="9000000000000123", text=message), "ok"
+                )
+                self.assertEqual(receiver.take("message", uid=sender.uid)["text"], message)
+                sender.take("ack", uid=receiver.uid, num="9000000000000123")
+                self.assertEqual(sender.request("nudge", target=target), "ok")
+                receiver.take("nudge", uid=sender.uid)
+            for name, data in [("中文图片.png", os.urandom(171711)), ("empty.bin", b"")]:
+                src = folder / name
+                src.write_bytes(data)
+                self.assertEqual(a.request("offer", target="nwt:" + b.uid, path=str(src)), "ok")
+                out = a.take("file", direction="out")
+                inc = b.take("file", direction="in")
+                self.assertEqual(inc["name"], name)
+                dest = folder / ("received-" + name)
+                self.assertEqual(b.request("save", key=inc["key"], path=str(dest)), "ok")
+                b.take("fileState", key=inc["key"], state="saved")
+                a.take("fileState", key=out["key"], state="served")
+                self.assertEqual(
+                    hashlib.sha256(dest.read_bytes()).digest(), hashlib.sha256(data).digest()
+                )
+            for op, expected in (("decline", "declined"), ("cancel", "cancelled")):
+                self.assertEqual(b.request("offer", target="nwt:" + a.uid, path=str(src)), "ok")
+                out = b.take("file", direction="out")
+                inc = a.take("file", direction="in")
+                actor, key = (a, inc["key"]) if op == "decline" else (b, out["key"])
+                self.assertEqual(actor.request(op, key=key), "ok")
+                a.take("fileState", key=inc["key"], state=expected)
+                b.take("fileState", key=out["key"], state=expected)
+            self.assertEqual(
+                a.request("text", target="group:" + uuid.uuid4().hex, num="1", text="test"), "disabled"
+            )
+
+            c = Client("127.0.0.3", "127.0.0.1", discovery, enet, folder)
+            self.addCleanup(c.close)
+            a.take("peer", uid=c.uid)
+            self.assertEqual(a.request("groupCreate", name="三人群", invitees=[b.uid, c.uid]), "ok")
+            for client in (b, c):
+                gid = client.take("group", state="invited", name="三人群")["id"]
+                self.assertEqual(client.request("groupAnswer", gid=gid, accept=True), "ok")
+            self.assertEqual(len(a.take("group", id=gid, pendingInvitations=0)["members"]), 3)
+            picture = folder / "原生图片 Native.png"
+            for target, recipients, expected_gid in (
+                ("nwt:" + b.uid, [b], None),
+                ("group:" + gid, [b, c], gid),
+            ):
+                image = fixture_png(1920, 1500) if expected_gid is None else fixture_png()
+                picture.write_bytes(image)
+                digest = hashlib.md5(image).hexdigest()
+                self.assertEqual(
+                    a.request("sendImage", target=target, path=str(picture), key=digest, num="130"), "ok"
+                )
+                for receiver in recipients:
+                    m = receiver.take("message", gid=expected_gid, num="130", uid=a.uid)
+                    self.assertEqual(m["parts"], [{"kind": "image", "key": digest}])
+                    self.assertEqual(receiver.request("loadImage", uid=a.uid, key=digest), "ok")
+                    self.assertEqual(receiver.image_bytes(a.uid, digest), image)
+            self.assertEqual(
+                a.request(
+                    "sendImage", target="nwt:" + b.uid, path=str(picture), key="f" * 32, num="140"
+                ),
+                "file-unavailable",
+            )
+            c.close()
+            a.take("offline", uid=c.uid)
+            result = a.request("text", target="group:" + gid, num="538", text="发给在线成员")
+            self.assertEqual(result, "partial-group")
+            self.assertEqual(b.take("message", gid=gid, uid=a.uid)["text"], "发给在线成员")
+            b.close()
+            a.take("offline", uid=b.uid)
+            self.assertEqual(
+                a.request("text", target="group:" + gid, num="539", text="离线"), "members-offline"
+            )
+
+    def test_saved_file_reports_completion_to_the_classic_sender(self):
+        signal = Mock()
+        files = Files("127.0.0.1", Mock(), signal)
+        self.addCleanup(files.close)
+        for size in (0, 92800):
+            with self.subTest(size=size):
+                task = files.create("a" * 32, "127.0.0.1", 1, 11341, "原厂.txt", size, "in")
+                files.tasks[task["key"]] = task
+                files.events.put((task, "saved"))
+                files.tick()
+                signal.assert_called_once()
+                uid, command, body = signal.call_args.args
+                self.assertEqual((uid, command), (task["uid"], 1012))
+                root = ElementTree.fromstring(body)
+                self.assertEqual(root.tag, "X_PROGRESS_RECV_FILE")
+                self.assertEqual({item.tag: item.text for item in root}, {
+                    "TASK_ID": "1", "TOTAL_SIZE": str(size), "RECVD_SIZE": str(size), "SPEED": "已完成",
+                })
+                signal.reset_mock()
+
+    def test_receipt_and_mixed_content(self):
+        message = "中文 and English <&> 🍵😀😍👍🍎\n"
+        for gid in (None, uuid.uuid4().hex):
+            cmd = 3011 if gid else 1004
+            encoded = encode_payload(cmd, text_doc(message, "123", gid))
+            root = parse_doc(*decode_payload(encoded))
+            self.assertEqual(read_content(root), ("text", [{"kind": "text", "text": message}]))
+        seen = parse_doc(1004, text_doc(message, "123", receipt=True).encode())
+        self.assertEqual(read_content(seen), ("receipt", []))
+        digest = "7b" * 16
+        items = [
+            {"txt": {"v": message, "t": "normal"}},
+            {"img": {"t": "feihu", "v": "1251"}},
+            {"img": {"t": "feihu", "v": "25387|" + digest}},
+            {"txt": {"v": "middle", "t": "normal"}},
+            {"img": {"t": "feihu", "v": "file:///tmp/photo.png"}},
+            {"unknown": {}},
+            {"img": {"t": "feihu", "v": "25388|" + digest}},
+            {"txt": {"v": " 尾\n", "t": "normal"}},
+        ]
+        parts = [
+            {"kind": "text", "text": message + "😀"},
+            {"kind": "image", "fileId": 25387, "key": digest},
+            {"kind": "text", "text": "middle"},
+            {"kind": "unavailable", "image": True},
+            {"kind": "unavailable", "image": False},
+            {"kind": "image", "fileId": 25388, "key": digest},
+            {"kind": "text", "text": " 尾\n"},
+        ]
+        for cmd, tag in ((1004, "X_SEND_MSG"), (3011, "X_QGROUP_SEND_MSG")):
+            rich = json.dumps({"app": "shiyeline", "type": "1", "dt": items})
+            body = fields(MSG_ID="19", QGROUP_ID="b" * 32, MSG=rich)
+            root = parse_doc(cmd, doc(tag, body).encode())
+            self.assertEqual(read_content(root), ("requested", parts))
+            endpoint = Endpoint.__new__(Endpoint)
+            endpoint.seen, endpoint.receipts, endpoint.feedback_at = OrderedDict(), OrderedDict(), {}
+            endpoint.groups, endpoint.images = Mock(), Mock()
+            endpoint.send_slot, endpoint.send_to = Mock(return_value=True), Mock(return_value=True)
+            sender = dict(uid="a" * 32, ip="127.0.0.2", filePort=9900, name="Sender")
+            wire = encode_payload(cmd, doc(tag, body))
+            with patch("endpoint.emit") as emit:
+                if cmd == 3011:
+                    endpoint.groups.permits.return_value = False
+                    endpoint.on_data(0, sender, wire)
+                    emit.assert_not_called()
+                    endpoint.images.offer.assert_not_called()
+                    endpoint.groups.permits.return_value = True
+                for _ in range(2):
+                    endpoint.on_data(0, sender, wire)
+                self.assertEqual(emit.call_count, 1)
+                self.assertEqual(len(emit.call_args[1]["parts"]), len(parts))
+                self.assertEqual(endpoint.images.offer.call_count, 2)
+                self.assertEqual(endpoint.send_slot.call_count, 2 if cmd == 1004 else 0)
+                self.assertEqual(len(endpoint.receipts), 1 if cmd == 1004 else 0)
+                endpoint.send_to.reset_mock()
+                for _ in range(2):
+                    endpoint.command(dict(op="read", uid=sender["uid"], nums=["19"]))
+                self.assertEqual(endpoint.send_to.call_count, 1 if cmd == 1004 else 0)
+        long = json.dumps(
+            {
+                "app": "shiyeline",
+                "type": "0",
+                "dt": [
+                    {"txt": {"t": "normal", "v": "a" * 4200}},
+                    {"img": {"t": "feihu", "v": "8|" + digest}},
+                ],
+            }
+        )
+        root = parse_doc(1004, doc("X_SEND_MSG", fields(MSG=long)).encode())
+        self.assertEqual(
+            read_content(root)[1],
+            [
+                {"kind": "text", "text": "a" * 4096},
+                {"kind": "unavailable"},
+                {"kind": "image", "fileId": 8, "key": digest},
+            ],
+        )
+        self.assertIsNone(parse_doc(1004, b"<!DOCTYPE x><X_SEND_MSG/>"))
+
+    def test_original_picker_in_private_and_group_chat(self):
+        self.assertEqual({key for key in STOCK_FACES if key.isdigit()}, {str(i) for i in range(1251, 1335)})
+        self.assertEqual(len(STOCK_FACES), 84 * 2 + 15)
+        self.assertEqual((STOCK_FACES["101.gif"], STOCK_FACES["2001.gif"], STOCK_FACES["2017.gif"]),
+                         ("😀", "😤[小作]", "🎉[儿童节]"))
+        self.assertEqual([STOCK_FACES[k] for k in ("1252", "1289", "1294", "1334")],
+                         ["🤭", "[抠鼻子]", "🤝", "💩"])
+        entries = [{"img": {"t": "feihu", "v": key}} for key in STOCK_FACES]
+        rich = json.dumps(dict(app="shiyeline", type="0", dt=entries))
+        expected = "".join(STOCK_FACES.values())
+        sender = dict(uid="a" * 32, ip="127.0.0.2", name="Sender")
+        for cmd, tag in ((1004, "X_SEND_MSG"), (3011, "X_QGROUP_SEND_MSG")):
+            endpoint = Endpoint.__new__(Endpoint)
+            endpoint.seen, endpoint.receipts = OrderedDict(), OrderedDict()
+            endpoint.groups, endpoint.images = Mock(), Mock()
+            endpoint.send_slot, endpoint.feedback = Mock(), Mock()
+            body = doc(tag, fields(MSG_ID="99", QGROUP_ID="b" * 32, MSG=rich))
+            with patch("endpoint.emit") as emit:
+                endpoint.on_data(0, sender, encode_payload(cmd, body))
+                self.assertEqual(emit.call_args.kwargs["text"], expected)
+                self.assertIsNone(emit.call_args.kwargs["parts"])
+            endpoint.images.offer.assert_not_called()
+            endpoint.feedback.assert_not_called()
+
+    def test_images_use_only_the_sender_offer_and_validate_the_transfer(self):
+        uid, digest = "a" * 32, "9" * 32
+        finished = Mock()
+        images = Images("127.0.0.1", finished)
+        self.addCleanup(images.close)
+        with patch("images.download") as pull:
+            images.load(uid, digest, "127.0.0.2")
+            images.offer(uid, "127.0.0.2", 9013, {"key": digest, "fileId": 81})
+            images.load(uid, digest, "127.0.0.3")
+            pull.assert_not_called()
+            self.assertEqual(finished.call_count, 2)
+
+        # Limit, file ID and digest mismatch all leave the individual image unavailable.
+        for fid, size, reason in ((82, 4, "protocol"), (81, MAX_IMAGE + 1, "size"), (81, 4, "checksum")):
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                listener.listen(1)
+
+                def respond():
+                    peer, _ = listener.accept()
+                    with peer:
+                        frame(peer, 1, 500)
+                        peer.sendall(packet(2, 108, fid, size, 0))
+                        if size == 4 and fid == 81:
+                            frame(peer, 3, 108)
+                            part = packet(4, 104, 81, 4, 0)
+                            struct.pack_into("!I", part, 76, 4)
+                            part[100:] = b"oops"
+                            peer.sendall(part)
+
+                worker = threading.Thread(target=respond, daemon=True)
+                worker.start()
+                with self.assertRaisesRegex(ImageFailure, reason):
+                    download("127.0.0.1", "127.0.0.1", listener.getsockname()[1], 81, digest)
+                worker.join(2)
+                self.assertFalse(worker.is_alive())
+
+    def test_reverse_images_match_the_offer_and_serialize_one_senders_callbacks(self):
+        callbacks, results = [], []
+        address, uid = "127.0.0.1", "b" * 32
+        data = {81: CLIPBOARD_PNG, 82: fixture_png(31, 17)}
+        digests = {fid: hashlib.md5(blob).hexdigest() for fid, blob in data.items()}
+        def signal(user, ip, token):
+            self.assertEqual((user, ip), (uid, address))
+            callbacks.append(token)
+            return True
+        images = Images(address, lambda *result: results.append(result), signal)
+        self.addCleanup(images.close)
+        def wait_for(condition):
+            until = time.monotonic() + 5
+            while not condition() and time.monotonic() < until:
+                images.tick()
+                time.sleep(0.005)
+            self.assertTrue(condition(), (callbacks, results))
+        def connect():
+            sock = socket.create_connection((address, images.port), timeout=2)
+            images.tick()
+            return sock
+        # Exercise callback sequencing independently of the OS's timeout for a dropped SYN.
+        # The packaged UI test makes its own real direct connection to an unavailable port.
+        with patch("images.download", side_effect=ConnectFailure("refused")):
+            port = 9013
+            for fid, digest in digests.items():
+                images.offer(uid, address, port, {"fileId": fid, "key": digest})
+                images.load(uid, digest, address)
+                images.load(uid, digest, address)
+            wait_for(lambda: len(callbacks) == 1)
+            with connect() as interrupted:
+                frame(interrupted, 1, 500)
+            wait_for(lambda: len(callbacks) == 2)
+            with connect() as stale:
+                frame(stale, 1, 500)
+                stale.sendall(packet(100, 560, callbacks[0]))
+                self.assertEqual(stale.recv(1), b"")
+            self.assertEqual(results, [])
+            for index in range(2):
+                wait_for(lambda: len(callbacks) == index + 2)
+                with connect() as peer:
+                    fid = struct.unpack_from("!Q", frame(peer, 1, 500), 40)[0]
+                    peer.sendall(packet(100, 560, callbacks[index + 1]))
+                    serve_stream(peer, io.BytesIO(data[fid]), fid, len(data[fid]), 0)
+                wait_for(lambda: len(results) == index + 1)
+                self.assertEqual(results[index], (uid, digests[fid], data[fid]))
+        self.assertEqual(len(set(callbacks)), 3)
+
+    def test_image_connection_failure_reasons(self):
+        for code, expected in ((errno.ECONNREFUSED, "refused"), (errno.EHOSTUNREACH, "unreachable"),
+                               (errno.ENETUNREACH, "unreachable"), (errno.EACCES, "permission"),
+                               (errno.ETIMEDOUT, "timeout")):
+            with self.subTest(code=code), patch("images.socket.create_connection", side_effect=OSError(code, "connect")), patch("images.time.sleep"):
+                with self.assertRaisesRegex(ImageFailure, "^" + expected + "$"):
+                    download("127.0.0.1", "127.0.0.1", 9013, 81, "a" * 32)
+
+    def test_clipboard_picture_retries_an_interrupted_first_connection(self):
+        data = CLIPBOARD_PNG
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(2)
+            listener.settimeout(5)
+
+            def respond():
+                for attempt in range(2):
+                    conn, _ = listener.accept()
+                    with conn:
+                        frame(conn, 1, 500)
+                        if attempt:
+                            serve_stream(conn, io.BytesIO(data), 27, len(data), 0)
+
+            worker = threading.Thread(target=respond, daemon=True)
+            worker.start()
+            self.assertEqual(download("127.0.0.1", "127.0.0.1", listener.getsockname()[1],
+                                      27, "fba9f6bbf91bda6bba9b839ea3e1ee29"), data)
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
+
+    def test_owner_restores_only_accepted_members(self):
+        own, yes, no, other = (uuid.uuid4().hex for _ in range(4))
+        calls = []
+
+        def send(user, cmd, body):
+            calls.append((user, cmd, body))
+            return True
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "groups.json"
+            groups = Groups(own, path, lambda *args, **kwargs: None, send)
+            self.assertEqual(groups.create("项目小组", [yes, no], "群主"), "ok")
+            gid = next(iter(groups.items))
+            accept = parse_doc(
+                3001, doc("X_QGROUP_INVITE_RSP", fields(QGROUP_ID=gid, ACTION=1)).encode()
+            )
+            refuse = parse_doc(
+                3001, doc("X_QGROUP_INVITE_RSP", fields(QGROUP_ID=gid, ACTION=2)).encode()
+            )
+            groups.receive(3001, accept, other, "未知联系人")
+            groups.receive(3001, refuse, no, "拒绝者")
+            self.assertFalse(groups.permits(gid, other))
+            self.assertFalse(groups.permits(gid, no))
+            groups.receive(3001, accept, yes, "同事")
+            self.assertTrue(groups.permits(gid, yes))
+            self.assertIn((yes, 3003), [c[:2] for c in calls])
+            self.assertNotIn((no, 3003), [c[:2] for c in calls])
+            version = groups.items[gid]["version"]
+            groups.receive(3001, accept, yes, "同事")
+            self.assertEqual(groups.items[gid]["version"], version)
+            groups = Groups(own, path, lambda *args, **kwargs: None, send)
+            self.assertTrue(groups.permits(gid, yes))
+            self.assertEqual(groups.items[gid]["pending"], [])
+            groups.receive(
+                3009, parse_doc(3009, doc("X_QGROUP_EXIT", fields(QGROUP_ID=gid)).encode()), yes
+            )
+            self.assertFalse(groups.permits(gid, yes))
+            self.assertGreater(groups.items[gid]["version"], version)
+
+    def test_group_invitation_owner_roster_and_restart(self):
+        own, owner, other, gid = (uuid.uuid4().hex for _ in range(4))
+        calls = []
+
+        def signal(who, cmd, body):
+            calls.append((who, cmd, body))
+            return True
+
+        info = (
+            "<INFO>"
+            + fields(
+                QGROUP_ID=gid,
+                QGROUP_MASTER=owner,
+                QGROUP_NAME="讨论组",
+                QGROUP_USER_VER=2,
+                QGROUP_INFO_VER=1,
+            )
+            + "</INFO>"
+        )
+        roster = '<USER><ID name="Owner">' + owner + '</ID><ID name="Teahouse">' + own + "</ID></USER>"
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "group.json"
+
+            def load():
+                return Groups(own, state, lambda *a, **kw: None, signal)
+
+            g = load()
+            invite = parse_doc(3000, doc("X_QGROUP_INVITE", info).encode())
+            members = parse_doc(3003, doc("X_QGROUP_PUSH_USER", info + roster).encode())
+            g.receive(3003, members, other)
+            self.assertNotIn(gid, g.items)
+            g.receive(3000, invite, owner)
+            self.assertEqual(g.items[gid]["state"], "invited")
+            self.assertFalse(g.permits(gid, owner))
+            self.assertEqual(g.respond(gid, True, "Tea"), "ok")
+            self.assertIn((owner, 3001), [c[:2] for c in calls])
+            self.assertEqual(g.items[gid]["state"], "waiting")
+            g.receive(3003, members, owner)
+            self.assertTrue(g.permits(gid, owner))
+            self.assertFalse(g.permits(gid, other))
+            query = parse_doc(3006, doc("X_QGROUP_REQ_USER", fields(QGROUP_ID=gid)).encode())
+            g.receive(3006, query, other)
+            self.assertIn("<RET>10</RET>", calls[-1][2])
+            self.assertNotIn("<USER>", calls[-1][2])
+            g.receive(3006, query, owner)
+            self.assertIn("<RET>20</RET>", calls[-1][2])
+            g = load()
+            self.assertFalse(g.permits(gid, owner))
+            previous = len(calls)
+            g.receive(
+                3004, parse_doc(3004, doc("X_QGROUP_REQ_INFO", fields(QGROUP_ID=gid)).encode()), owner
+            )
+            self.assertEqual(len(calls), previous)
+            g.synchronize(owner)
+            self.assertEqual(calls[-1][:2], (owner, 3006))
+            g.receive(
+                3007,
+                parse_doc(
+                    3007,
+                    doc("X_QGROUP_REQ_USER_RSP", fields(RET=20, QGROUP_ID=gid) + info + roster).encode(),
+                ),
+                owner,
+            )
+            self.assertTrue(g.permits(gid, owner))
+            g.receive(
+                3008, parse_doc(3008, doc("X_QGROUP_DISMISS", fields(QGROUP_ID=gid)).encode()), other
+            )
+            self.assertTrue(g.permits(gid, owner))
+            g.receive(
+                3008, parse_doc(3008, doc("X_QGROUP_DISMISS", fields(QGROUP_ID=gid)).encode()), owner
+            )
+            self.assertFalse(g.permits(gid, owner))
+            g = Groups(own, None, lambda *a, **kw: None, signal)
+            g.receive(3003, members, owner)
+            self.assertEqual(g.respond(gid, True, "Tea"), "ok")
+            newer = info.replace("QGROUP_USER_VER>2<", "QGROUP_USER_VER>3<")
+            gone = doc(
+                "X_QGROUP_REQ_USER_RSP",
+                fields(RET=12, QGROUP_ID=gid) + newer + "<USER><ID>" + owner + "</ID></USER>",
+            )
+            g.receive(3007, parse_doc(3007, gone.encode()), owner)
+            self.assertEqual(g.items[gid]["state"], "left")
+            g.receive(3003, members, owner)
+            self.assertEqual(g.items[gid]["state"], "left")
+            reinvite = doc(
+                "X_QGROUP_PUSH_USER", newer.replace("QGROUP_USER_VER>3<", "QGROUP_USER_VER>4<") + roster
+            )
+            new_members = parse_doc(3003, reinvite.encode())
+            g.receive(3003, new_members, other)
+            self.assertEqual(g.items[gid]["state"], "left")
+            g.receive(3003, new_members, owner)
+            self.assertEqual(g.items[gid]["state"], "invited")
+            self.assertFalse(g.permits(gid, owner))
+            self.assertEqual(g.respond(gid, True, "Tea"), "ok")
+            self.assertTrue(g.permits(gid, owner))
+            g = Groups(own, None, lambda *a, **kw: None, signal)
+            g.receive(3003, members, owner)
+            self.assertFalse(g.permits(gid, owner))
+            self.assertEqual(g.respond(gid, False, "Tea"), "ok")
+            self.assertEqual(calls[-1][:2], (owner, 3009))
+            self.assertFalse(g.permits(gid, owner))
+
+
+def send_desktop_fixtures(folder):
+    class ClipboardPeer(Endpoint):
+        def on_data(self, slot, peer, payload):
+            if len(payload) >= 8 and struct.unpack_from("!I", payload, 4)[0] in (1000, 1019):
+                decoded = decode_payload(payload)
+                if decoded:
+                    cmd, xml = decoded
+                    root = ElementTree.fromstring(xml)
+                    if cmd == 1000:
+                        peer["reversePort"] = socket.ntohs(int(root.findtext("NET/FILE_TRAN_TCP_REVERSE_PORT", "0")))
+                    elif peer.get("uid") and peer["ip"] == "127.0.0.1" and (folder / "enable-image-callback").is_file():
+                        with socket.create_connection((peer["ip"], peer["reversePort"]), timeout=8) as stream:
+                            fid = struct.unpack_from("!Q", frame(stream, 1, 500), 40)[0]
+                            picture = self.files.pictures[fid]
+                            assert picture["peers"].get(peer["uid"]) == peer["ip"]
+                            stream.sendall(packet(100, 560, int(root.findtext("TASK_ID"))))
+                            data = picture["data"]
+                            serve_stream(stream, io.BytesIO(data), fid, len(data), 0)
+                            print("Sent clipboard image on a verified callback", file=sys.stderr, flush=True)
+            super().on_data(slot, peer, payload)
+
+    # Distinct ports on the same loopback address keep the wildcard desktop socket's reply
+    # address consistent on both macOS and Linux.
+    sender = ClipboardPeer(dict(uid="bc" * 16, nick="Clipboard QA", bind="127.0.0.1",
+                           discoveryPort=39011, enetPort=39012, interfaces=[], targets=["127.0.0.1"]))
+    # Release an ephemeral port without listening. A bound BSD socket may silently drop SYNs.
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        unavailable_port = reservation.getsockname()[1]
+    until = time.monotonic() + 125
+    sent = False
+    try:
+        sender.beacon("127.0.0.1", port=9011)
+        while time.monotonic() < until:
+            sender.tick()
+            peer = next((s for s in sender.slots.values() if s.get("uid")), None)
+            if peer and not sent:
+                uid = peer["uid"]
+                print("Desktop peer completed the native handshake", file=sys.stderr, flush=True)
+                for num, data in enumerate((CLIPBOARD_PNG, fixture_png(1920, 1500)), 1):
+                    if num == 2:
+                        sender.send_to(uid, 1000, profile(sender.nick, sender.corp, unavailable_port))
+                    path = folder / ("clipboard-%d.png" % num)
+                    path.write_bytes(data)
+                    digest = hashlib.md5(data).hexdigest()
+                    fid = sender.files.picture(str(path), digest, MAX_IMAGE)
+                    sender.files.pictures[fid]["peers"] = {uid: peer["ip"]}
+                    parts = [{"img": {"t": "feihu", "v": "%d|%s" % (fid, digest)}}]
+                    if num == 1:
+                        parts = [{"txt": {"t": "normal", "v": "截图前 before"}},
+                                 {"img": {"t": "feihu", "v": "1252"}},
+                                 {"img": {"t": "feihu", "v": "2001.gif"}}] + parts + [
+                            {"txt": {"t": "normal", "v": "截图后 after"}}]
+                    rich = dict(app="shiyeline", type="0", ver="6.0", dt=parts)
+                    message = doc("X_SEND_MSG", fields(MSG_ID=num, MSG=json.dumps(rich, ensure_ascii=False)))
+                    if not sender.send_to(uid, 1004, message):
+                        raise RuntimeError("Could not send clipboard fixture")
+                sent = True
+                print("Desktop peer sent both clipboard fixtures", file=sys.stderr, flush=True)
+            if sent and not peer:
+                return
+            time.sleep(0.01)
+    finally:
+        sender.close()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--desktop-peer":
+        send_desktop_fixtures(Path(sys.argv[2]))
+    else:
+        unittest.main(verbosity=2)

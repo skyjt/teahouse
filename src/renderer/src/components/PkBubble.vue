@@ -142,7 +142,6 @@ onUnmounted(finishReveal)
 /* 横向卡（决议 #145）：开奖窗左 + 信息列中 + 参与按钮右，高度由 42px 开奖窗决定，从原 ~170px 垂直堆叠瘦身到 ~60px */
 .pk-bubble {
   --pk-edge: rgba(var(--primary-rgb), 0.22);
-  box-sizing: border-box;
   width: 132px;
   padding: 8px 9px;
   border-radius: 8px;

@@ -29,6 +29,7 @@ describe('checkVersionConsistency', () => {
       'debian10-uos20-x64': ['linux-amd64.deb', 'linux-x86_64.AppImage'],
       'debian10-uos20-arm64': ['linux-arm64.deb', 'linux-arm64.AppImage'],
       'mac-arm64': ['mac-arm64.zip', 'mac-arm64.dmg'],
+      'mac-x64': ['mac-x64.zip', 'mac-x64.dmg'],
       'win7-ia32': ['win-ia32-portable.exe', 'win-ia32-setup.exe'],
       'win7-x64': ['win-x64-portable.exe', 'win-x64-setup.exe']
     }

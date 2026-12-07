@@ -1,0 +1,161 @@
+// Exercise the installed renderer, IPC, bundled Python, ENet and TCP on loopback.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { setTimeout as pause } from 'node:timers/promises'
+
+const [executable, runtime] = process.argv.slice(2).map(p => resolve(p))
+const profile = await mkdtemp(join(tmpdir(), 'nwt-clipboard-'))
+let app, peer, socket, sequence = 0
+
+async function until(check, message) {
+  for (let i = 0; i < 200; i++) {
+    if (app?.exitCode != null || peer?.exitCode != null) throw Error('Clipboard test process exited early')
+    const result = await check()
+    if (result) return result
+    await pause(250)
+  }
+  throw Error(message)
+}
+
+async function evaluate(expression) {
+  const id = ++sequence
+  const response = new Promise((resolve, reject) => {
+    function receive(event) {
+      const reply = JSON.parse(event.data)
+      if (reply.id !== id) return
+      socket.removeEventListener('message', receive)
+      // Electron can replace its startup document while the first readiness poll is pending.
+      if (reply.error?.code === -32000 && /context was destroyed|cannot find context/i.test(reply.error.message)) resolve(undefined)
+      else if (reply.error || reply.result.exceptionDetails) reject(Error(JSON.stringify(reply.error || reply.result.exceptionDetails)))
+      else resolve(reply.result.result.value)
+    }
+    socket.addEventListener('message', receive)
+  })
+  socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }))
+  return response
+}
+
+const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, 135000)
+try {
+  await writeFile(join(profile, 'config.json'), JSON.stringify({ nick: 'Mac QA', setupDone: true,
+    language: 'zh-CN', notifications: false, nwtMode: 'native', nwtEnabled: true, nwtTargets: ['127.0.0.1'] }))
+  app = spawn(executable, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], {
+    env: { ...process.env, PANTRY_USER_DATA: profile }, stdio: ['ignore', 'ignore', 'inherit']
+  })
+  const page = await until(async () => {
+    try {
+      const port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]
+      const pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
+      return pages.find(p => p.type === 'page' && p.url.includes('index.html'))
+    } catch { return null }
+  }, 'The packaged desktop did not open')
+  socket = new WebSocket(page.webSocketDebuggerUrl)
+  await once(socket, 'open')
+  await until(() => evaluate("window.pantry?.getNwt().then(v => v.mode === 'native' && v.running)"), 'Native protocol did not start')
+  console.log('Packaged native receiver is ready')
+  peer = spawn(join(runtime, 'python/bin/python3.11'), ['-I', '-B', 'scripts/test-nwt-native.py', '--desktop-peer', profile], {
+    env: { ...process.env, NWT_TEST_RUNTIME: runtime }, stdio: ['ignore', 'ignore', 'inherit']
+  })
+  await until(() => evaluate(`(async () => {
+    const received = (await window.pantry.getNwt()).messages.filter(m => m.parts?.some(p => p.kind === 'image'))
+    const images = received.flatMap(m => m.parts.filter(p => p.kind === 'image'))
+    if (!images.some(p => p.state === 'ready') || !images.some(p => p.state === 'failed' && ['refused', 'connect', 'unreachable', 'timeout'].includes(p.reason))) return false
+    const row = [...document.querySelectorAll('button.nwt-row')].find(b => b.innerText.includes('Clipboard QA'))
+    if (row) row.click()
+    return Boolean(row)
+  })()`), 'The chat did not distinguish the first image from the refused transfer')
+  await writeFile(join(profile, 'enable-image-callback'), '')
+  await until(() => evaluate(`(() => {
+    const retry = [...document.querySelectorAll('.nwt-chat article button')].find(b => b.innerText.includes('重新接收图片'))
+    if (retry && !retry.disabled) { retry.click(); return true }
+  })()`), 'Could not retry the failed image in chat')
+  const bubbles = await until(() => evaluate(`(() => {
+    const rows = [...document.querySelectorAll('.nwt-chat article')]
+    const rendered = rows.map(row => {
+      const img = row.querySelector('.inline-image img')
+      return img ? [img.naturalWidth, img.naturalHeight] : row.querySelector('p')?.textContent
+    })
+    const faces = [...(rows[0]?.querySelectorAll('.compat-emoji img') ?? [])]
+    return faces.length === 2 && faces.every(face => face.naturalWidth > 0) && rendered.length === 4 && rendered.filter(x => Array.isArray(x) && x[0] > 0).length === 2 && rendered
+  })()`), 'Clipboard images did not decode in the packaged chat')
+  assert.deepEqual(bubbles, ['截图前 before🤭😤[小作]', [7, 5], '截图后 after', [1920, 1500]])
+  const pasteFixture = 'iVBORw0KGgoAAAANSUhEUgAAAAcAAAAFCAIAAAAG+GGPAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAATUlEQVQImQ3IQQrAQAgDwFRjNhZhwf8/tp3jAGa6ZLXP2Ne9fgFlilK1NDpXXjXASP7PZg11eZYG4skIRXZwom5o4+CXeIRo5IAXtdAHk9ACd6BcbrIAAAAASUVORK5CYII='
+  const pasteDigest = 'fba9f6bbf91bda6bba9b839ea3e1ee29'
+  const pastePng = async expression => evaluate(`(() => {
+    const bytes = Uint8Array.from(atob('${pasteFixture}'), c => c.charCodeAt(0))
+    const data = new DataTransfer()
+    data.items.add(new File([bytes], 'clipboard.png', { type: 'image/png' }))
+    const input = document.querySelector('.nwt-chat textarea.input')
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    ${expression}
+  })()`)
+  const outgoingImages = `window.pantry.getNwt().then(v => v.messages.filter(m => m.state !== 'received' && m.parts?.some(p => p.kind === 'image')))`
+  const initialOutgoing = (await evaluate(outgoingImages)).length
+  const mixedPasteUntouched = await evaluate(`(() => {
+    const bytes = Uint8Array.from(atob('${pasteFixture}'), c => c.charCodeAt(0))
+    const data = new DataTransfer()
+    data.setData('text/plain', '保留正文')
+    data.items.add(new File([bytes], 'web.png', { type: 'image/png' }))
+    const input = document.querySelector('.nwt-chat textarea.input')
+    return input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })()`)
+  assert.equal(mixedPasteUntouched, true)
+  assert.equal(await evaluate(`document.querySelectorAll('.nwt-chat .attachments .attachment-card').length`), 0)
+  assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
+  await pastePng('')
+  assert.equal(await until(() => evaluate(`document.querySelectorAll('.nwt-chat .attachments .attachment-card').length`), 'Pasted image did not become a draft'), 1)
+  assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
+  await evaluate(`document.querySelector('.nwt-chat .remove-attachment').click()`)
+  assert.equal(await until(() => evaluate(`document.querySelectorAll('.nwt-chat .attachments .attachment-card').length === 0`), 'Draft remove did not clear'), true)
+  assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
+  await pastePng(`input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229, bubbles: true, cancelable: true }))`)
+  assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
+  await evaluate(`(() => { const send = document.querySelector('.nwt-chat .send'); send.click(); send.click() })()`)
+  const outgoing = await until(async () => {
+    const drafts = await evaluate(`document.querySelectorAll('.nwt-chat .attachments .attachment-card').length`)
+    const messages = await evaluate(outgoingImages)
+    return drafts === 0 && messages.length === initialOutgoing + 1 ? messages : false
+  }, 'Confirmed paste draft did not send exactly once')
+  assert.equal(outgoing.at(-1).parts.filter(p => p.kind === 'image' && p.key.endsWith('/' + pasteDigest)).length, 1)
+  await evaluate(`(() => {
+    const input = document.querySelector('.nwt-chat textarea.input')
+    input.value = 'ab'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.setSelectionRange(1, 1)
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))
+  })()`)
+  assert.equal(await until(() => evaluate(`document.querySelector('.nwt-chat textarea.input').value === 'a\\nb' ? 'a\\nb' : false`), 'Meta+Enter did not insert exactly one newline'), 'a\nb')
+  assert.equal((await evaluate(outgoingImages)).length, initialOutgoing + 1)
+  await evaluate(`(() => {
+    const input = document.querySelector('.nwt-chat textarea.input')
+    input.value = ''
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  console.log('Packaged desktop displayed the Windows clipboard sample and a PNG larger than 8 MiB over the reverse connection after clicking Retry with the direct port still closed.')
+  console.log('Packaged desktop kept a pasted PNG as a confirmed draft, canceled it, and sent exactly one inline image after explicit confirmation.')
+} catch (error) {
+  if (socket?.readyState === WebSocket.OPEN) {
+    console.error('Clipboard test window', await evaluate(`(async () => {
+      const v = await window.pantry?.getNwt()
+      return { mode: v?.mode, running: v?.running, error: v?.error, targets: v?.targets,
+        peers: v?.peers.map(p => [p.name, p.online]), parts: v?.messages.map(m => m.parts),
+        contacts: [...document.querySelectorAll('button.nwt-row')].map(b => b.innerText) }
+    })()`))
+  }
+  throw error
+} finally {
+  clearTimeout(watchdog)
+  socket?.close()
+  await Promise.all([peer, app].filter(p => p && p.exitCode === null && p.signalCode === null).map(async p => {
+    const stopped = once(p, 'exit')
+    p.kill()
+    const force = setTimeout(() => p.kill('SIGKILL'), 4000)
+    try { await stopped } finally { clearTimeout(force) }
+  }))
+  await rm(profile, { recursive: true, force: true })
+}

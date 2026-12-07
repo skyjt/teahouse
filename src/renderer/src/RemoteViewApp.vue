@@ -292,31 +292,32 @@ window.addEventListener('beforeunload', cleanup, { once: true })
 
 <style scoped>
 .remote { height: 100vh; display: flex; flex-direction: column; background: var(--bg-window); color: var(--text-1); font-size: var(--font-md); }
-.toolbar { flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.toolbar { flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--material-bar); }
 .screen-icon { flex-shrink: 0; display: grid; place-items: center; width: 32px; height: 32px; color: var(--primary); background: var(--primary-weak); border-radius: var(--radius-control); }
 .identity { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .identity span { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-xs); }
-button, select { min-height: 32px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--bg-window); color: var(--text-1); font: inherit; padding: 5px 10px; cursor: pointer; }
+button, select { min-height: 32px; border: 1px solid var(--control-edge); border-radius: var(--radius-control); background: var(--bg-window); color: var(--text-1); font: inherit; padding: 5px 10px; cursor: pointer; }
 @media (hover: hover) {
   button:enabled:hover { background: var(--surface-hover); }
 }
 button:focus-visible, select:focus-visible, .viewport:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { color: var(--on-primary); background: var(--primary); border-color: var(--primary); font-weight: 600; }
+button.primary:enabled:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
 button.stop { flex-shrink: 0; color: var(--danger); border-color: var(--danger); }
-button[aria-pressed='true'] { background: var(--primary-weak); border-color: var(--primary); }
+button[aria-pressed='true'] { background: var(--surface-selected); border-color: var(--primary-border); }
 .consent { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .selection-body { flex: 1; min-height: 0; padding: 20px; overflow: auto; overscroll-behavior: contain; }
 h1 { margin: 0 0 4px; font-size: var(--font-lg); line-height: 1.5; overflow-wrap: anywhere; }
 p { margin: 0; color: var(--text-2); line-height: 1.6; }
-.actions { flex-shrink: 0; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); }
+.actions { flex-shrink: 0; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--material-bar); }
 .sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; margin-top: 16px; }
 .sources label { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 2px solid var(--line); border-radius: var(--radius-control); cursor: pointer; }
 .sources label.selected, .sources label:focus-within { border-color: var(--primary); background: var(--primary-weak); }
 .sources input { position: absolute; top: 12px; left: 12px; accent-color: var(--primary); }
 .sources img { width: 100%; aspect-ratio: 8 / 5; object-fit: contain; background: var(--bg-chat); }
 .sources span { overflow-wrap: anywhere; font-size: var(--font-sm); }
-.controls { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: var(--font-sm); }
+.controls { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--material-bar); font-size: var(--font-sm); }
 .controls label { display: flex; align-items: center; gap: 8px; }
 .controls select { width: 180px; }
 .target { color: var(--text-2); font-size: var(--font-xs); }
@@ -336,7 +337,7 @@ p { margin: 0; color: var(--text-2); line-height: 1.6; }
 .fit .picture :deep(canvas) { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; cursor: default; }
 .waiting { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; pointer-events: none; color: var(--text-2); }
 footer { font-variant-numeric: tabular-nums; flex-shrink: 0; padding: 6px 16px; color: var(--text-2); font-size: var(--font-xs); border-top: 1px solid var(--line); }
-.sharing { border: 1px solid var(--line); box-sizing: border-box; }
+.sharing { border: 1px solid var(--line); }
 .sharing .toolbar { -webkit-app-region: drag; }
 .sharing button { -webkit-app-region: no-drag; }
 .compact .toolbar { flex: 1; min-height: 0; padding: 6px 8px; gap: 8px; border: 0; }
