@@ -117,7 +117,9 @@ export interface NwtView {
   messages: NwtMessage[]
 }
 
-export type NwtResult = NwtEnableIssue | 'ok' | 'invalid-target' | 'too-many' | 'disabled' | 'native-only' | 'invalid-text' | 'encoding' | 'network' | 'file-port-busy' | 'image-unavailable' | 'file-unavailable' | 'offer-limit' | 'members-offline' | 'partial-group' | 'group-unavailable' | 'group-limit' | 'rate-limited'
+export interface NwtClipboardFile { path: string; name: string; size: number; directory: boolean }
+
+export type NwtResult = NwtEnableIssue | 'ok' | 'invalid-target' | 'too-many' | 'disabled' | 'native-only' | 'invalid-text' | 'encoding' | 'network' | 'file-port-busy' | 'image-unavailable' | 'file-unavailable' | 'directory-unsupported' | 'offer-limit' | 'members-offline' | 'partial-group' | 'group-unavailable' | 'group-limit' | 'rate-limited'
 
 /** Capabilities of the classic client’s IP Messenger transport, independently of its native protocol. */
 export const nwtCapabilities = {

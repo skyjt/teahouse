@@ -7,7 +7,7 @@ export interface PendingAttachment {
   size: number
   path: string
   image: boolean
-  file: Blob
+  file: Blob | null
   preview: string
 }
 
@@ -20,12 +20,13 @@ export function usePendingAttachments(urls = URL) {
   let generation = 0
   const token = (): number => generation
   const isCurrent = (value: number): boolean => value === generation
-  function add(file: Blob, name: string, path = ''): void {
+  function add(file: Blob | null, name: string, path = '', size = file?.size ?? 0): void {
+    if (!file && !path) return
     if (path && items.value.some(item => item.path === path)) return
     const image = IMAGE_FILE_EXTENSIONS.some(ext => name.toLowerCase().endsWith(ext))
     items.value = [...items.value, {
-      id: ++nextId, name, size: file.size, path, file, image,
-      preview: image ? urls.createObjectURL(file) : ''
+      id: ++nextId, name, size, path, file, image,
+      preview: image && file ? urls.createObjectURL(file) : ''
     }]
   }
   function remove(id: number): void {

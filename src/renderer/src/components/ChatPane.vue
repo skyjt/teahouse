@@ -457,7 +457,7 @@ function saveConversationDraft(): void {
     mentionIds: [...mentionIds.value],
     replyToId: replyToId.value,
     // 预览 URL 随组件释放，恢复时重新创建；Blob 保持在内存中。
-    attachments: pendingAttachments.value.map(({ file, name, path }) => ({ file, name, path }))
+    attachments: pendingAttachments.value.map(({ file, name, path, size }) => ({ file, name, path, size }))
   }
 }
 watch(() => chatStore.activeConvId, (convId) => {
@@ -469,7 +469,7 @@ watch(() => chatStore.activeConvId, (convId) => {
   draft.value = saved?.text ?? ''
   mentionIds.value = [...(saved?.mentionIds ?? [])]
   replyToId.value = saved?.replyToId ?? null
-  for (const item of saved?.attachments ?? []) attachments.add(item.file, item.name, item.path)
+  for (const item of saved?.attachments ?? []) attachments.add(item.file, item.name, item.path, item.size)
   if (convId) delete chatStore.drafts[convId]
 }, { immediate: true, flush: 'sync' })
 onBeforeUnmount(saveConversationDraft)
@@ -785,6 +785,7 @@ async function submitAttachment(item: PendingAttachment, valid: () => boolean): 
     if (!valid() || !canSendMedia.value || paths.length !== 1) return false
     return item.image ? chatStore.sendImagePath(paths[0]) : chatStore.sendFilePaths(paths)
   }
+  if (!item.file) return false
   const bytes = await item.file.arrayBuffer()
   if (!valid() || !canSendMedia.value) return false
   return chatStore.sendImageBytes(item.name, bytes)

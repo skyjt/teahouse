@@ -1,6 +1,6 @@
 // Exercise the installed renderer, IPC, bundled Python, ENet and TCP on loopback.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -21,22 +21,57 @@ async function until(check, message) {
   throw Error(message)
 }
 
-async function evaluate(expression) {
+async function command(method, params) {
   const id = ++sequence
   const response = new Promise((resolve, reject) => {
     function receive(event) {
       const reply = JSON.parse(event.data)
       if (reply.id !== id) return
       socket.removeEventListener('message', receive)
-      // Electron can replace its startup document while the first readiness poll is pending.
       if (reply.error?.code === -32000 && /context was destroyed|cannot find context/i.test(reply.error.message)) resolve(undefined)
-      else if (reply.error || reply.result.exceptionDetails) reject(Error(JSON.stringify(reply.error || reply.result.exceptionDetails)))
-      else resolve(reply.result.result.value)
+      else if (reply.error) reject(Error(JSON.stringify(reply.error)))
+      else resolve(reply.result)
     }
     socket.addEventListener('message', receive)
   })
-  socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }))
+  socket.send(JSON.stringify({ id, method, params }))
   return response
+}
+async function evaluate(expression) {
+  const reply = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+  if (reply?.exceptionDetails) throw Error(JSON.stringify(reply.exceptionDetails))
+  return reply?.result.value
+}
+
+async function pasteLocalSelection(paths) {
+  if (process.platform === 'darwin') {
+    // Finder puts NSURL file objects on NSPasteboard. Exercise that system clipboard through a real editor paste.
+    execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `
+      ObjC.import('AppKit')
+      function run(paths) {
+        const urls = $.NSMutableArray.alloc.init
+        for (const path of paths) urls.addObject($.NSURL.fileURLWithPath(path))
+        const board = $.NSPasteboard.generalPasteboard
+        board.clearContents
+        if (!board.writeObjects(urls)) throw Error('Could not copy the test files')
+      }`, ...paths])
+    await evaluate("document.querySelector('.nwt-chat textarea.input').focus()")
+    await command('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'v', code: 'KeyV', modifiers: 4, windowsVirtualKeyCode: 86, commands: ['Paste'] })
+    await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV', modifiers: 4, windowsVirtualKeyCode: 86 })
+    return
+  }
+  // Chromium supplies genuine disk-backed File objects without requiring a platform clipboard tool.
+  await evaluate(`(() => {const p=document.createElement('input');p.type='file';p.multiple=true;p.id='qa-local-files';p.hidden=true;document.body.append(p)})()`)
+  const {root} = await command('DOM.getDocument', {})
+  const {nodeId} = await command('DOM.querySelector', {nodeId:root.nodeId, selector:'#qa-local-files'})
+  await command('DOM.setFileInputFiles', {nodeId, files:paths})
+  await evaluate(`(() => {
+    const p=document.querySelector('#qa-local-files'), data=new DataTransfer()
+    for (const f of p.files) data.items.add(f)
+    data.setData('text/plain','file manager selection')
+    document.querySelector('.nwt-chat textarea.input').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+    p.remove()
+  })()`)
 }
 
 const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, 135000)
@@ -136,6 +171,31 @@ try {
     input.value = ''
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })()`)
+  const names = ['剪贴板 Agenda.pdf', 'Clipboard notes.txt']
+  const paths = names.map(name => join(profile, name))
+  const contents = [Buffer.from('%PDF-1.4\nClipboard QA\n%%EOF'), Buffer.from('中英文 hello\n')]
+  await Promise.all(paths.map((path, i) => writeFile(path, contents[i])))
+  const outgoingFiles = "(async () => (await window.pantry.getNwt()).messages.filter(m => m.file && m.state !== 'received'))()"
+  const target = 'nwt:' + 'bc'.repeat(16)
+  assert.equal(await evaluate('window.pantry.offerNwtFile('+JSON.stringify(target)+',undefined,'+JSON.stringify(paths[0])+')'), 'file-unavailable')
+  await pasteLocalSelection(paths)
+  const cards = "Array.from(document.querySelectorAll('.nwt-chat .attachment-name'), x => x.textContent)"
+  await until(async () => (await evaluate(cards)).length === 2, 'Files copied together did not produce two pending attachments')
+  assert.deepEqual(await evaluate(cards), names)
+  assert.equal(await evaluate("document.querySelector('.nwt-chat textarea.input').value"), '')
+  assert.equal((await evaluate(outgoingFiles)).length, 0)
+  await evaluate("document.querySelector('.nwt-chat .remove-attachment').click()")
+  assert.deepEqual(await evaluate(cards), names.slice(1))
+  await evaluate("document.querySelector('.nwt-chat .cancel-attachments').click()")
+  await pasteLocalSelection(paths)
+  await until(async () => (await evaluate(cards)).length === 2, 'Repaste did not restore both files')
+  await evaluate("document.querySelector('.nwt-chat .send').click(); document.querySelector('.nwt-chat .send').click()")
+  await until(async () => (await evaluate(outgoingFiles)).filter(m=>m.file.state==='served').length===2, 'Both files must receive completed-transfer receipts')
+  const sentFiles = await evaluate(outgoingFiles)
+  assert.deepEqual(sentFiles.map(m=>m.file.name), names)
+  assert.deepEqual(await evaluate(cards), [])
+  for (const [i,name] of names.entries()) assert.deepEqual(await readFile(join(profile, 'received-'+name)), contents[i])
+  console.log('Copied two local files, checked the pending list, removed and canceled attachments, then verified both delivered files by content.')
   console.log('Packaged desktop displayed the Windows clipboard sample and a PNG larger than 8 MiB over the reverse connection after clicking Retry with the direct port still closed.')
   console.log('Packaged desktop kept a pasted PNG as a confirmed draft, canceled it, and sent exactly one inline image after explicit confirmation.')
 } catch (error) {

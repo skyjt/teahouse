@@ -25,6 +25,7 @@ import { NwtSession } from './net/compat/nwt'
 import { NativeSession } from './net/compat/native-session'
 import { checkNwtAvailability as inspectNwtAvailability } from './net/compat/availability'
 import type { NwtControlState, NwtEnableIssue, NwtMode, NwtResult } from '../shared/nwt'
+import { readGnomeCopiedFiles } from './net/compat/clipboard-files'
 import { atomicWriteJson } from './util/atomic-write'
 import { isIPv4 } from 'node:net'
 import {
@@ -1964,17 +1965,35 @@ if (!gotLock) {
     }
   })
 
-  ipcMain.handle(IpcChannels.nwtOfferFile, async (event, ip: unknown, kind: unknown): Promise<NwtResult> => {
+  const gnomeClipboardFormat = 'x-special/gnome-copied-files'
+  function hasGnomeFileSelection(sender: Electron.WebContents): boolean {
+    return process.platform === 'linux' && !!mainWindow?.isFocused() && sender === mainWindow.webContents &&
+      !isQuitting && clipboard.has(gnomeClipboardFormat)
+  }
+  // The format check must happen during the paste event, before the browser inserts a fallback pathname.
+  ipcMain.on(IpcChannels.nwtHasClipboardFiles, event => { event.returnValue = hasGnomeFileSelection(event.sender) })
+  ipcMain.handle(IpcChannels.nwtClipboardFiles, event => hasGnomeFileSelection(event.sender)
+    ? readGnomeCopiedFiles(clipboard.readBuffer(gnomeClipboardFormat)) : [])
+  ipcMain.handle(IpcChannels.nwtOfferFile, async (event, ip: unknown, kind: unknown, grantedPath: unknown): Promise<NwtResult> => {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
     const session = nwt
     if (session instanceof NativeSession && !(kind === 'image' ? session.canSendImage(ip) : session.canOffer(ip))) return 'file-unavailable'
     if (session instanceof NwtSession && session.isNativeOnly(ip)) return 'native-only'
     if (kind !== undefined && kind !== 'image') return 'file-unavailable'
-    const selected = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'],
-      ...(kind === 'image' ? { filters: [{ name: tr('图片'), extensions: IMAGE_PICKER_EXTENSIONS }] } : {}) })
-    if (selected.canceled || !selected.filePaths.length) return 'ok'
-    const [path] = kind === 'image' ? filterImagePickerPaths(selected.filePaths) : selected.filePaths
-    if (!path || session !== nwt) return 'file-unavailable'
+    let path: string | undefined
+    if (grantedPath === undefined) {
+      const selected = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'],
+        ...(kind === 'image' ? { filters: [{ name: tr('图片'), extensions: IMAGE_PICKER_EXTENSIONS }] } : {}) })
+      if (selected.canceled || !selected.filePaths.length) return 'ok'
+      path = (kind === 'image' ? filterImagePickerPaths(selected.filePaths) : selected.filePaths)[0]
+    } else {
+      if (typeof grantedPath !== 'string' || !rendererPathGrants.consume(event.sender.id, [grantedPath])) return 'file-unavailable'
+      const info = await stat(grantedPath).catch(() => null)
+      if (info?.isDirectory()) return 'directory-unsupported'
+      if (!info?.isFile()) return 'file-unavailable'
+      path = grantedPath
+    }
+    if (!path || session !== nwt || isQuitting) return 'file-unavailable'
     return session instanceof NativeSession && kind === 'image' ? session.offerImage(ip, path) : session.offerFile(ip, path)
   })
   ipcMain.handle(IpcChannels.nwtSendImageBytes, (event, target: unknown, bytes: unknown): Promise<NwtResult> | NwtResult => {

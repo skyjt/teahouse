@@ -685,6 +685,11 @@ def send_desktop_fixtures(folder):
                         raise RuntimeError("Could not send clipboard fixture")
                 sent = True
                 print("Desktop peer sent both clipboard fixtures", file=sys.stderr, flush=True)
+            # Accept only the two local test fixtures written by the packaged desktop check.
+            for key, item in list(sender.files.tasks.items()):
+                if (item["direction"] == "in" and item["state"] == "offered"
+                        and item["name"] in ("剪贴板 Agenda.pdf", "Clipboard notes.txt")):
+                    sender.files.action(key, "save", str(folder / ("received-" + item["name"])))
             if sent and not peer:
                 return
             time.sleep(0.01)
