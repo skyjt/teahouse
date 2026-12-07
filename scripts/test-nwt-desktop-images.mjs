@@ -159,7 +159,15 @@ async function pasteLocalSelection(paths) {
   })()`)
 }
 
-const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, process.platform === 'darwin' ? 200000 : 135000)
+async function launchDesktop() {
+  app = spawn(executable, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], {
+    env: { ...process.env, PANTRY_USER_DATA: profile }, stdio: ['ignore', 'ignore', 'inherit']
+  })
+  socket = await connectWindow('index.html')
+}
+
+const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, process.platform === 'darwin' ? 230000 : 165000)
 try {
   const nodeId = randomUUID(), self = nodeId.replaceAll('-', '')
   await writeFile(join(profile, 'identity.json'), JSON.stringify({ nodeId, createdAt: Date.now() }))
@@ -169,11 +177,7 @@ try {
   }] }))
   await writeFile(join(profile, 'config.json'), JSON.stringify({ nick: 'Mac QA', setupDone: true,
     language: 'zh-CN', notifications: false, nwtMode: 'native', nwtEnabled: true, nwtTargets: ['127.0.0.1'] }))
-  app = spawn(executable, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
-    ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], {
-    env: { ...process.env, PANTRY_USER_DATA: profile }, stdio: ['ignore', 'ignore', 'inherit']
-  })
-  socket = await connectWindow('index.html')
+  await launchDesktop()
   await until(() => evaluate("window.pantry?.getNwt().then(v => v.mode === 'native' && v.running)"), 'Native protocol did not start')
   console.log('Packaged native receiver is ready')
   peer = spawn(join(runtime, process.platform === 'win32' ? 'python/python.exe' : 'python/bin/python3.11'), ['-I', '-B', 'scripts/test-nwt-native.py', '--desktop-peer', profile], {
@@ -373,6 +377,34 @@ try {
   console.log('Copied two local files, checked the pending list, removed and canceled attachments, then verified both delivered files by content.')
   console.log('Packaged desktop displayed the Windows clipboard sample and a PNG larger than 8 MiB over the reverse connection after clicking Retry with the direct port still closed.')
   console.log('Packaged desktop kept a pasted PNG as a confirmed draft, canceled it, and sent exactly one inline image after explicit confirmation.')
+  const historyKey = 'nwt:' + 'bc'.repeat(16)
+  const previousImages = await evaluate(`(async () => (await window.pantry.getNwt()).messages.flatMap(m => (m.parts ?? []).filter(p => p.kind === 'image' && p.state === 'ready').map(p => p.viewerId)))()`)
+  assert.ok(previousImages.length >= 2)
+  await evaluate("window.pantry.saveAppSettings({language:'zh-CN',closeToTray:false})")
+  await evaluate("window.pantry.setNwtEnabled(false)")
+  const stopped = once(app, 'exit')
+  socket.close()
+  app.kill('SIGKILL')
+  await stopped
+  console.log('Relaunching from the same profile after forced termination.')
+  await rm(join(profile, 'DevToolsActivePort'), {force:true})
+  await launchDesktop()
+  await until(() => evaluate("document.querySelector('.rail-btn') !== null"), 'Relaunched desktop did not open')
+  await until(() => evaluate(`(() => {
+    const row = [...document.querySelectorAll('.conv-list .nwt-row')].find(b => b.querySelector('strong')?.textContent === 'Clipboard QA')
+    if (row) row.click()
+    return !!row
+  })()`), 'Offline contact and recent conversation disappeared after a full restart')
+  await until(() => evaluate("document.querySelectorAll('.nwt-chat article .file-card').length === 2 && document.querySelectorAll('.nwt-chat .inline-image img').length >= 2"), 'Stored images or file records were lost after restart')
+  const groupHistory = await evaluate("window.pantry.getNwtHistory('native','group:'+'de'.repeat(16),null)")
+  assert.ok(groupHistory.messages.some(m => m.text.includes('群记录 group history')))
+  const restored = await evaluate(`window.pantry.getNwtHistory('native',${JSON.stringify(historyKey)},null)`)
+  assert.ok(!restored.messages.some(m => m.text.includes('群记录 group history')))
+  assert.deepEqual(restored.messages.flatMap(m => (m.parts ?? []).filter(p => p.kind === 'image' && p.state === 'ready').map(p => p.viewerId)), previousImages)
+  await until(() => evaluate("[...document.querySelectorAll('.nwt-chat .inline-image img')].some(i => i.naturalWidth === 1920)"), 'An archived picture depended on the disconnected sender')
+  assert.equal(await evaluate("document.querySelector('.nwt-chat textarea').disabled"), true)
+  assert.equal(await evaluate("[...document.querySelectorAll('.conv-list .nwt-row')].some(b => b.querySelector('strong')?.textContent==='私聊入口验收')"), true)
+  console.log('Full restart with networking off restored contacts, group, file cards, stable image references and the original picture bytes.')
 } catch (error) {
   if (socket?.readyState === WebSocket.OPEN) {
     console.error('Clipboard test window', await evaluate(`(async () => {

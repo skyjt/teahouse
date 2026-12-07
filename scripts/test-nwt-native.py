@@ -837,6 +837,8 @@ def send_desktop_fixtures(folder):
                     message = doc("X_SEND_MSG", fields(MSG_ID=num, MSG=json.dumps(rich, ensure_ascii=False)))
                     if not sender.send_to(uid, 1004, message):
                         raise RuntimeError("Could not send clipboard fixture")
+                if not sender.send_to(uid, 3011, text_doc("群记录 group history 🙂", "118", gid="de" * 16)):
+                    raise RuntimeError("Could not send group history fixture")
                 sent = True
                 print("Desktop peer sent both clipboard fixtures", file=sys.stderr, flush=True)
             # Accept only the two local test fixtures written by the packaged desktop check.

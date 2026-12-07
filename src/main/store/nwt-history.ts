@@ -1,0 +1,324 @@
+import type { Statement } from 'better-sqlite3'
+import type { AppDatabase } from './db'
+import {
+  isNwtGroup,
+  nwtKey,
+  nwtMessageKey,
+  type NwtContact,
+  type NwtHistoryEntry,
+  type NwtHistoryPage,
+  type NwtMessage,
+  type NwtMode
+} from '../../shared/nwt'
+
+type Row = { seq: number; payload: string }
+type Media = { bytes: Buffer; mime: string }
+const openFileStates = new Set(['offered', 'waiting', 'saving', 'declining', 'failed'])
+const isTransient = (m: NwtMessage) =>
+  m.state === 'pending' ||
+  openFileStates.has(m.file?.state ?? '') ||
+  m.parts?.some((p) => p.kind === 'image' && p.state === 'loading')
+const parse = (row: Row): NwtMessage => JSON.parse(row.payload)
+const digestOf = (key: string) => key.slice(33)
+const validKey = /^[0-9a-f]{32}\/[0-9a-f]{32}$/
+
+/** The protocol sessions keep a short working set. History and read cursors belong to the user profile. */
+export class NwtHistory {
+  revision = 0
+  failed = false
+  private baseRevision = 0
+  private revisions = new Map<string, number>()
+  private entries?: NwtHistoryEntry[]
+  private profiles = new Map<string, string>()
+  private statements = new Map<string, Statement<unknown[]>>()
+
+  constructor(
+    private db: AppDatabase,
+    readonly mode: NwtMode
+  ) {}
+
+  recoverInterrupted(): void {
+    this.io(undefined, () =>
+      this.db.transaction(() => {
+        for (const row of this.sql('SELECT seq,payload FROM nwt_messages WHERE mode=? AND transient=1').all(
+          this.mode
+        ) as Row[]) {
+          const m = parse(row)
+          if (m.state === 'pending') m.state = 'unconfirmed'
+          if (m.file && openFileStates.has(m.file.state)) m.file.state = 'expired'
+          for (const p of m.parts ?? []) {
+            if (p.kind !== 'image' || p.state !== 'loading') continue
+            if (this.hasMedia(p.key)) p.state = 'ready'
+            else {
+              p.state = 'failed'
+              p.reason = 'transfer'
+            }
+          }
+          this.update(m)
+        }
+      })()
+    )
+  }
+
+  private sql(query: string) {
+    let statement = this.statements.get(query)
+    if (!statement) {
+      statement = this.db.prepare<unknown[]>(query)
+      this.statements.set(query, statement)
+    }
+    return statement
+  }
+
+  private io<T>(fallback: T, run: () => T): T {
+    try {
+      return run()
+    } catch (err) {
+      if (!this.failed) console.error('[store] 内网通聊天记录读写失败', (err as NodeJS.ErrnoException).code)
+      this.failed = true
+      return fallback
+    }
+  }
+
+  invalidate(): void {
+    this.profiles.clear()
+    this.revisions.clear()
+    this.entries = undefined
+    this.baseRevision = ++this.revision
+  }
+
+  private changed(key: string): void {
+    this.entries = undefined
+    this.revisions.set(key, ++this.revision)
+  }
+
+  contact(contact: NwtContact, opened = false): void {
+    const key = nwtKey(contact)
+    // Persist confirmed identity and capabilities. Presence must always be re-established.
+    const profile: NwtContact = { ...contact, online: false, seen: 0 }
+    if (isNwtGroup(profile)) {
+      delete profile.offlineMembers
+    } else {
+      delete profile.profilePending
+      delete profile.nativeOnly
+    }
+    const signature = JSON.stringify(profile)
+    if (!opened && this.profiles.get(key) === signature) return
+    const json = JSON.stringify({ ...profile, seen: contact.seen })
+    this.io(undefined, () => {
+      const time = opened ? Date.now() : 0
+      const result = this.sql(
+        `INSERT INTO nwt_contacts(mode,key,profile,opened) VALUES(?,?,?,?)
+        ON CONFLICT(mode,key) DO UPDATE SET profile=excluded.profile, opened=max(nwt_contacts.opened,excluded.opened)
+        WHERE profile<>excluded.profile OR opened<excluded.opened`
+      ).run(this.mode, key, json, time)
+      this.profiles.set(key, signature)
+      if (result.changes) this.entries = undefined
+    })
+  }
+
+  findContact(key: string): NwtContact | undefined {
+    return this.io(undefined, () => {
+      const row = this.sql('SELECT profile FROM nwt_contacts WHERE mode=? AND key=?').get(this.mode, key) as
+        | { profile: string }
+        | undefined
+      return row && JSON.parse(row.profile)
+    })
+  }
+
+  add(m: NwtMessage): void {
+    this.io(undefined, () =>
+      this.db.transaction(() => {
+        const result = this.sql(
+          `INSERT INTO nwt_messages(mode,conversation,id,received,transient,payload) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(mode,id) DO NOTHING`
+        ).run(
+          this.mode,
+          nwtMessageKey(m),
+          m.id,
+          Number(m.state === 'received'),
+          Number(!!isTransient(m)),
+          JSON.stringify(m)
+        )
+        if (!result.changes) return
+        for (const [i, p] of (m.parts ?? []).entries()) {
+          if (p.kind === 'image' && p.viewerId)
+            this.sql('INSERT INTO nwt_images(viewer_id,seq,position,key) VALUES(?,?,?,?)').run(
+              p.viewerId,
+              result.lastInsertRowid,
+              i,
+              p.key
+            )
+        }
+        this.changed(nwtMessageKey(m))
+      })()
+    )
+  }
+
+  update(m: NwtMessage): void {
+    this.io(undefined, () => {
+      this.sql('UPDATE nwt_messages SET transient=?,payload=? WHERE mode=? AND id=?').run(
+        Number(!!isTransient(m)),
+        JSON.stringify(m),
+        this.mode,
+        m.id
+      )
+      this.changed(nwtMessageKey(m))
+    })
+  }
+
+  get(id: string): NwtMessage | undefined {
+    return this.io(undefined, () => {
+      const row = this.sql('SELECT payload FROM nwt_messages WHERE mode=? AND id=?').get(this.mode, id) as
+        | Row
+        | undefined
+      return row && parse(row)
+    })
+  }
+
+  remove(id: string): void {
+    this.io(undefined, () => {
+      const m = this.get(id)
+      this.sql('DELETE FROM nwt_messages WHERE mode=? AND id=?').run(this.mode, id)
+      if (m) this.changed(nwtMessageKey(m))
+    })
+  }
+
+  markRead(key: string, id: string): void {
+    this.io(undefined, () => {
+      const row = this.sql(
+        'SELECT seq FROM nwt_messages WHERE mode=? AND conversation=? AND id=? AND received=1'
+      ).get(this.mode, key, id) as { seq: number } | undefined
+      if (
+        row &&
+        this.sql('UPDATE nwt_contacts SET read_seq=? WHERE mode=? AND key=? AND read_seq<?').run(
+          row.seq,
+          this.mode,
+          key,
+          row.seq
+        ).changes
+      )
+        this.entries = undefined
+    })
+  }
+
+  list(): NwtHistoryEntry[] {
+    if (this.entries) return this.entries
+    return this.io([], () => {
+      const rows = this.sql(
+        `SELECT c.key,c.profile,c.opened,
+        (SELECT payload FROM nwt_messages WHERE mode=c.mode AND conversation=c.key ORDER BY seq DESC LIMIT 1) AS last,
+        (SELECT id FROM nwt_messages WHERE mode=c.mode AND conversation=c.key AND received=1 ORDER BY seq DESC LIMIT 1) AS incoming,
+        (SELECT count(*) FROM nwt_messages WHERE mode=c.mode AND conversation=c.key AND received=1 AND seq>c.read_seq) AS unread
+        FROM nwt_contacts c WHERE mode=?`
+      ).all(this.mode) as {
+        key: string
+        profile: string
+        opened: number
+        last: string | null
+        incoming: string | null
+        unread: number
+      }[]
+      return (this.entries = rows.map((r) => ({
+        revision: this.revisions.get(r.key) ?? this.baseRevision,
+        contact: JSON.parse(r.profile),
+        opened: r.opened,
+        unread: r.unread,
+        ...(r.last ? { last: JSON.parse(r.last) } : {}),
+        ...(r.incoming ? { lastReceivedId: r.incoming } : {})
+      })))
+    })
+  }
+
+  page(key: string, before: number | null): NwtHistoryPage {
+    return this.io({ messages: [], before: null }, () => {
+      const rows = this.sql(
+        'SELECT seq,payload FROM nwt_messages WHERE mode=? AND conversation=? AND seq<? ORDER BY seq DESC LIMIT 61'
+      ).all(this.mode, key, before ?? Number.MAX_SAFE_INTEGER) as Row[]
+      const more = rows.length === 61
+      if (more) rows.pop()
+      return { before: more ? rows[rows.length - 1].seq : null, messages: rows.reverse().map(parse) }
+    })
+  }
+
+  hasMedia(key: string): boolean {
+    return (
+      validKey.test(key) &&
+      this.io(false, () => !!this.sql('SELECT 1 FROM nwt_media WHERE digest=?').get(digestOf(key)))
+    )
+  }
+
+  storeMedia(digest: string, bytes: Buffer, mime: string, avatar = false): boolean {
+    return this.io(false, () => {
+      if (this.sql('SELECT 1 FROM nwt_media WHERE digest=? AND (?=0 OR avatar=1)').get(digest, Number(avatar))) return true
+      this.sql(
+        `INSERT INTO nwt_media(digest,mime,bytes,avatar) VALUES(?,?,?,?)
+        ON CONFLICT(digest) DO UPDATE SET avatar=1 WHERE excluded.avatar=1 AND nwt_media.avatar=0`
+      ).run(digest, mime, bytes, Number(avatar))
+      return true
+    })
+  }
+
+  media(digest: string, avatarOnly = false): Media | undefined {
+    return this.io(
+      undefined,
+      () =>
+        this.sql('SELECT mime,bytes FROM nwt_media WHERE digest=?' + (avatarOnly ? ' AND avatar=1' : '')).get(
+          digest
+        ) as Media | undefined
+    )
+  }
+
+  image(key: string): Media | undefined {
+    if (!validKey.test(key)) return
+    return this.io(
+      undefined,
+      () =>
+        this.sql(
+          `SELECT b.mime,b.bytes FROM nwt_images i JOIN nwt_messages m ON m.seq=i.seq
+      JOIN nwt_media b ON b.digest=substr(i.key,34) WHERE i.key=? AND m.mode=? LIMIT 1`
+        ).get(key, this.mode) as Media | undefined
+    )
+  }
+
+  imageMessages(key: string): NwtMessage[] {
+    return this.io([], () =>
+      (
+        this.sql(
+          `SELECT DISTINCT m.seq,m.payload FROM nwt_images i JOIN nwt_messages m ON m.seq=i.seq
+      WHERE i.key=? AND m.mode=?`
+        ).all(key, this.mode) as Row[]
+      ).map(parse)
+    )
+  }
+
+  viewer(viewerId: string): (Media & { conversation: string }) | undefined {
+    return this.io(
+      undefined,
+      () =>
+        this.sql(
+          `SELECT b.bytes,b.mime,m.conversation FROM nwt_images i JOIN nwt_messages m ON m.seq=i.seq
+      JOIN nwt_media b ON b.digest=substr(i.key,34) WHERE i.viewer_id=? AND m.mode=?`
+        ).get(viewerId, this.mode) as (Media & { conversation: string }) | undefined
+    )
+  }
+
+  neighbors(viewerId: string, conversation: string) {
+    return this.io({ previous: null, next: null } as { previous: string | null; next: string | null }, () => {
+      const current = this.sql('SELECT seq,position FROM nwt_images WHERE viewer_id=?').get(viewerId) as
+        | { seq: number; position: number }
+        | undefined
+      const adjacent = (next: boolean) => {
+        if (!current) return null
+        const op = next ? '>' : '<',
+          order = next ? 'ASC' : 'DESC'
+        const row = this.sql(
+          `SELECT i.viewer_id FROM nwt_messages m JOIN nwt_images i ON i.seq=m.seq
+          JOIN nwt_media b ON b.digest=substr(i.key,34) WHERE m.mode=? AND m.conversation=? AND (m.seq,i.position) ${op} (?,?)
+          ORDER BY m.seq ${order},i.position ${order} LIMIT 1`
+        ).get(this.mode, conversation, current.seq, current.position) as { viewer_id: string } | undefined
+        return row?.viewer_id ?? null
+      }
+      return { previous: adjacent(false), next: adjacent(true) }
+    })
+  }
+}

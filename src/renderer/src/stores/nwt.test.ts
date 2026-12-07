@@ -105,3 +105,31 @@ it('opens a roster-only member by UID, then reuses the same chat after discovery
   store.openMember(first)
   expect(store.activeKey).toBe('nwt:' + first)
 })
+
+it('restores offline chats, contacts without messages and read counts without waiting for discovery', async () => {
+  const uid = 'ab'.repeat(16), key = 'nwt:' + uid, ip = '192.0.2.22'
+  const contact = { uid, ip, name: '财务同事', client: 'nwt' as const, group: '', online:false, seen:1920 }
+  const last = { id:'saved', ip, conversation:key, at:3000, text:'历史记录', state:'received' as const }
+  const view: NwtView = {mode:'native', running:false, targets:[], peers:[], messages:[], error:'',
+    history:[{contact, revision:1, opened:2000, unread:3, last, lastReceivedId:last.id},
+      {contact:{...contact, uid:'cd'.repeat(16), name:'未聊过的成员'}, revision:0, opened:0, unread:0},
+      {contact:{...contact, uid:'ef'.repeat(16), name:'打开过的会话'}, revision:0, opened:1500, unread:0}]}
+  const readNwt = vi.fn(), openNwtChat = vi.fn()
+  vi.stubGlobal('window',{pantry:{getNwt:async () => structuredClone(view),readNwt,openNwtChat}})
+  const store = useNwtStore()
+  await store.reload()
+  expect(store.directoryPeers).toHaveLength(3)
+  expect(store.recent).toHaveLength(2)
+  expect(store.totalUnread).toBe(3)
+  store.open(key); store.markRead(key)
+  expect(store.totalUnread).toBe(0)
+  expect(readNwt).toHaveBeenCalledWith(key,'saved')
+  view.peers = [{...contact, ip:'192.0.2.53', name:'192.0.2.53', profilePending:true}]
+  await store.reload()
+  expect(store.byKey.get(key)).toMatchObject({name:'财务同事',ip:'192.0.2.53',online:false})
+  view.peers = [{...contact, ip:'192.0.2.53', name:'新昵称', online:true}]
+  await store.reload()
+  expect(store.activeKey).toBe(key)
+  expect(store.recent.filter(c => c.id==='compat:'+key)).toHaveLength(1)
+  expect(store.byKey.get(key)?.name).toBe('新昵称')
+})

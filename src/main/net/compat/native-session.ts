@@ -1,10 +1,11 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash, randomInt, randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, readFileSync, statSync } from 'node:fs'
 import { mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
+import type { NwtHistory } from '../../store/nwt-history'
 import { NwtAvatars } from './avatars'
 import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
 import { NWT_MAX_INLINE_IMAGE_BYTES, canRetryNwtImage, isNwtViewerId, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView, type NwtEnableIssue } from '../../../shared/nwt'
@@ -13,6 +14,7 @@ import { activeLanInterfaces, type LanInterface } from './lan'
 import { validNwtTarget } from './nwt'
 
 interface Options {
+  history?: () => NwtHistory | undefined
   root: string
   python?: string
   groupFile: string
@@ -54,6 +56,27 @@ export class NativeSession {
   private outgoingNudges = new Map<string, number[]>()
 
   constructor(private readonly opts: Options) {}
+
+  /** Older releases saved group rosters even when their message history was memory-only. */
+  restoreGroupContacts(): void {
+    const history = this.opts.history?.()
+    if (!history) return
+    try {
+      const file = statSync(this.opts.groupFile)
+      if (!file.isFile() || file.size > 2 * 1024 * 1024) return
+      const saved = JSON.parse(readFileSync(this.opts.groupFile, 'utf8'))
+      if (saved?.self !== this.opts.identity().uid || !Array.isArray(saved.groups)) return
+      for (const g of saved.groups.slice(0, 128)) {
+        if (!g || !id(g.id) || !id(g.owner) || history.findContact('group:' + g.id) ||
+          typeof g.name !== 'string' || !['joined','waiting','invited','left'].includes(g.state) ||
+          !g.members || typeof g.members !== 'object' || Array.isArray(g.members)) continue
+        const members = Object.entries<unknown>(g.members)
+        if (members.length > 256 || members.some(([uid, name]) => !id(uid) || typeof name !== 'string')) continue
+        history.contact({ kind: 'group', id: g.id, name: g.name, owner: g.owner, state: g.state,
+          online: false, seen: file.mtimeMs, members: members.map(([uid,name]) => ({id: uid, name: name as string})) })
+      }
+    } catch { /* Missing or unreadable legacy rosters do not affect the chat database. */ }
+  }
 
   enableIssue(): NwtEnableIssue | undefined {
     if (this.running || !this.error) return undefined
@@ -129,8 +152,10 @@ export class NativeSession {
           this.avatars.offline(uid)
         }
         for (const m of this.messages) {
+          const interrupted = m.state === 'pending' || !!m.file && ['offered', 'waiting', 'saving', 'failed'].includes(m.file.state)
           if (m.state === 'pending') m.state = 'unconfirmed'
           if (m.file && ['offered', 'waiting', 'saving', 'failed'].includes(m.file.state)) m.file.state = 'expired'
+          if (interrupted) this.opts.history?.()?.update(m)
         }
         for (const key of this.loadingImages) this.imageState(key, 'failed', 'transfer')
         this.loadingImages.clear()
@@ -180,6 +205,13 @@ export class NativeSession {
     for (const part of m.parts ?? []) {
       if (part.kind === 'image') part.viewerId = 'nwt-img-' + randomUUID()
     }
+    const history = this.opts.history?.()
+    if (history) {
+      const key = m.conversation ?? ''
+      const contact = key.startsWith('group:') ? this.groups.get(key.slice(6)) : this.peers.get(key.slice(4))
+      if (contact) history.contact(contact)
+      history.add(m)
+    }
     this.messages.push(m)
     if (this.messages.length > 256) {
       const old = this.messages.findIndex(x => !this.acks.has(x.id) && !['waiting', 'saving', 'offered'].includes(x.file?.state ?? ''))
@@ -188,7 +220,8 @@ export class NativeSession {
   }
 
   readImage(key: unknown): NwtInlineImage | null {
-    const image = typeof key === 'string' && this.images.get(key)
+    if (typeof key !== 'string') return null
+    const image = this.images.get(key) ?? this.opts.history?.()?.image(key)
     if (!image) return null
     return { mime: image.mime, bytes: Uint8Array.from(image.bytes).buffer }
   }
@@ -202,10 +235,12 @@ export class NativeSession {
         if (image) return { ...image, conversation: message.conversation }
       }
     }
-    return null
+    return this.opts.history?.()?.viewer(viewerId) ?? null
   }
 
   viewerNeighbors(viewerId: string, conversation: string) {
+    const history = this.opts.history?.()
+    if (history && !history.failed) return history.neighbors(viewerId, conversation)
     const ids: string[] = []
     for (const m of this.messages) {
       if (m.conversation !== conversation) continue
@@ -217,14 +252,22 @@ export class NativeSession {
     return { previous: ids[i - 1] ?? null, next: i < 0 ? null : ids[i + 1] ?? null }
   }
 
-  readAvatar(uid: string, digest: string) {
-    return this.avatars.read(this.peers.get(uid), digest, () => this.write('loadAvatar', { uid, key: digest }))
+  async readAvatar(uid: string, digest: string) {
+    const history = this.opts.history?.()
+    const peer = this.peers.get(uid)
+    const profile = peer?.profilePending || !peer ? history?.findContact(identityKey(uid)) : peer
+    if (!profile || !('avatarDigest' in profile) || profile.avatarDigest !== digest) return null
+    const cached = history?.media(digest, true)
+    if (cached) return { data: cached.bytes, mimeType: cached.mime }
+    const photo = await this.avatars.read(peer, digest, () => this.write('loadAvatar', { uid, key: digest }))
+    if (photo) history?.storeMedia(digest, photo.data, photo.mimeType, true)
+    return photo
   }
 
   retryImage(key: unknown): NwtResult {
     if (typeof key !== 'string' || key.length !== 65) return 'disabled'
     const [uid, digest] = key.split('/')
-    const offered = this.messages.some(m => m.parts?.some(p => p.kind === 'image' && p.key === key && canRetryNwtImage(p)))
+    const offered = [...this.messages, ...(this.opts.history?.()?.imageMessages(key) ?? [])].some(m => m.parts?.some(p => p.kind === 'image' && p.key === key && canRetryNwtImage(p)))
     if (!offered || !this.peers.get(uid)?.online || this.loadingImages.has(key)) return 'disabled'
     if (!this.write('loadImage', { uid, key: digest })) return 'network'
     this.loadingImages.add(key)
@@ -234,7 +277,12 @@ export class NativeSession {
   }
 
   private imageState(key: string, state: 'loading' | 'ready' | 'failed', reason?: NwtImageFailure, port?: number): void {
+    const history = this.opts.history?.()
+    const affected = new Map((history?.imageMessages(key) ?? []).map(m => [m.id, m]))
     for (const m of this.messages) {
+      if (m.parts?.some(p => p.kind === 'image' && p.key === key)) affected.set(m.id, m)
+    }
+    for (const m of affected.values()) {
       for (const part of m.parts ?? []) {
         if (part.kind !== 'image' || part.key !== key) continue
         part.state = state
@@ -243,6 +291,7 @@ export class NativeSession {
         if (port) part.port = port
         else delete part.port
       }
+      history?.update(m)
     }
   }
 
@@ -279,11 +328,13 @@ export class NativeSession {
     if (createHash('md5').update(bytes).digest('hex') !== digest) this.imageState(key, 'failed', 'checksum')
     else if (!meta) this.imageState(key, 'failed', 'format')
     else if (!isInlineImageMetadata(meta)) this.imageState(key, 'failed', 'dimensions')
-    else { this.cacheImage(key, bytes, 'image/' + meta.format); return }
+    else { this.cacheImage(key, bytes, 'image/' + meta.format); this.imageState(key, 'ready'); return }
     this.write('imageUnsupported', { uid, key: digest })
   }
 
   private cacheImage(key: string, bytes: Buffer, mime: string): void {
+    const history = this.opts.history?.()
+    history?.storeMedia(key.slice(33), bytes, mime)
     if (!this.images.has(key)) {
       this.images.set(key, { bytes, mime })
       this.imageBytes += bytes.length
@@ -291,10 +342,9 @@ export class NativeSession {
         const [oldKey, image] = this.images.entries().next().value!
         this.imageBytes -= image.bytes.length
         this.images.delete(oldKey)
-        this.imageState(oldKey, 'failed', 'expired')
+        if (!history?.hasMedia(oldKey)) this.imageState(oldKey, 'failed', 'expired')
       }
     }
-    this.imageState(key, 'ready')
   }
 
   private contentParts(uid: string, raw: unknown): NwtContentPart[] | undefined {
@@ -303,7 +353,7 @@ export class NativeSession {
       if (part?.kind === 'text' && typeof part.text === 'string') return { kind: 'text', text: part.text }
       if (part?.kind === 'image' && id(part.key)) {
         const key = uid + '/' + part.key
-        if (this.images.has(key)) return { kind: 'image', key, state: 'ready' }
+        if (this.images.has(key) || this.opts.history?.()?.hasMedia(key)) return { kind: 'image', key, state: 'ready' }
         if (!this.loadingImages.has(key)) {
           if (!this.write('loadImage', { uid, key: part.key })) return { kind: 'image', key, state: 'failed' }
           this.loadingImages.add(key)
@@ -322,14 +372,17 @@ export class NativeSession {
     if (e.event === 'groupStorageError') { this.groupStorageError = true; return }
     if (e.event === 'group' && id(e.id) && id(e.owner) && typeof e.name === 'string' && Array.isArray(e.members)
         && ['invited','waiting','joined','left'].includes(String(e.state))) {
-      this.groups.set(e.id, { kind: 'group', id: e.id, owner: e.owner, name: e.name, online: false, seen: Date.now(),
+      const group: NwtGroup = { kind: 'group', id: e.id, owner: e.owner, name: e.name, online: false, seen: Date.now(),
         ...(typeof e.pendingInvitations === 'number' ? { pendingInvitations: e.pendingInvitations } : {}),
-        state: e.state as NwtGroup['state'], members: e.members.filter(m => m && id(m.id) && typeof m.name === 'string') })
+        state: e.state as NwtGroup['state'], members: e.members.filter(m => m && id(m.id) && typeof m.name === 'string') }
+      this.groups.set(e.id, group)
+      this.opts.history?.()?.contact(group)
       return
     }
     if (e.event === 'fileState' && fileStates.has(e.state as FileState)) {
-      const m = this.messages.find(x => x.id === e.key)
-      if (m?.file) m.file.state = e.state as FileState
+      const history = this.opts.history?.()
+      const m = this.messages.find(x => x.id === e.key) ?? (typeof e.key === 'string' && history?.get(e.key))
+      if (m && m.file) { m.file.state = e.state as FileState; history?.update(m) }
       return
     }
     if (!id(e.uid)) return
@@ -343,7 +396,8 @@ export class NativeSession {
           this.avatars.forget(inactive[0])
           this.peers.delete(inactive[0])
         }
-        p = { uid, ip: e.ip, name: e.ip, client: 'nwt', group: '', online: false, seen: at }
+        const known = this.opts.history?.()?.findContact(identityKey(uid))
+        p = known && 'uid' in known ? { ...known, online: false } : { uid, ip: e.ip, name: e.ip, client: 'nwt', group: '', online: false, seen: at }
         this.peers.set(uid, p)
       }
       if (e.event === 'peer' && typeof e.name === 'string') {
@@ -357,23 +411,26 @@ export class NativeSession {
         p.profilePending = true
       }
       p.seen = at
+      if (e.event === 'peer') this.opts.history?.()?.contact(p)
       return
     }
     if (!p) return
     if (e.event === 'offline') { p.online = false; p.profilePending = false; this.avatars.offline(uid); return }
     if (e.event === 'image' && id(e.key)) { this.imageResult(uid, e.key, e); return }
     if (e.event === 'ack' && typeof e.num === 'string') {
-      const key = conversation + '/' + e.num, m = this.messages.find(x => x.id === key)
-      if (m && (m.state === 'pending' || m.state === 'unconfirmed')) m.state = 'acknowledged'
+      const key = conversation + '/' + e.num, m = this.messages.find(x => x.id === key) ?? this.opts.history?.()?.get(key)
+      if (m && (m.state === 'pending' || m.state === 'unconfirmed')) { m.state = 'acknowledged'; this.opts.history?.()?.update(m) }
       clearTimeout(this.acks.get(key)); this.acks.delete(key)
     } else if (e.event === 'message' && typeof e.num === 'string' && typeof e.text === 'string') {
-      this.add({ id: 'in/' + (e.gid || '') + '/' + uid + '/' + e.num + '/' + e.stamp, wireNumber: e.num, ip: p.ip, at, sender: p.name, senderUid: uid, state: 'received', text: e.text,
+      const messageId = 'in/' + (e.gid || '') + '/' + uid + '/' + e.num + '/' + e.stamp
+      if (this.opts.history?.()?.get(messageId)) return
+      this.add({ id: messageId, wireNumber: e.num, ip: p.ip, at, sender: p.name, senderUid: uid, state: 'received', text: e.text,
         conversation: id(e.gid) ? 'group:' + e.gid : conversation, parts: this.contentParts(uid, e.parts), ...(e.notice === 'native-media' ? { notice: e.notice } : {}) })
     } else if (e.event === 'nudge' && consumeNudgeLimit(this.incomingNudges, uid, at).ok) {
       this.add({ id: 'shake/' + (++this.counter), ip: p.ip, conversation, at, text: '', notice: 'nudge', state: 'received' })
       this.opts.onNudge()
     } else if (e.event === 'file' && typeof e.key === 'string' && typeof e.name === 'string' && typeof e.size === 'number'
-        && !this.messages.some(x => x.id === e.key) && (e.state === 'offered' || e.state === 'waiting')) {
+        && !this.messages.some(x => x.id === e.key) && !this.opts.history?.()?.get(e.key) && (e.state === 'offered' || e.state === 'waiting')) {
       this.add({ id: e.key, ip: p.ip, at, conversation, text: '', state: e.direction === 'in' ? 'received' : 'sent',
         file: { name: e.name, size: e.size, state: e.state } })
     }
@@ -516,11 +573,21 @@ export class NativeSession {
     const result = image ? await this.request('sendImage', { target, path: image.path, key: image.key, num })
       : await this.request('text', { target, text, num })
     if (result === 'partial-group') m.state = 'partial'
-    else if (result !== 'ok') this.messages = this.messages.filter(x => x !== m)
+    else if (result !== 'ok') {
+      // Once handed to the endpoint, a lost reply or shutdown cannot prove that delivery failed.
+      if (m.state === 'acknowledged' || result === 'network' || result === 'disabled') {
+        if (m.state === 'pending') m.state = 'unconfirmed'
+        this.opts.history?.()?.update(m)
+      } else {
+        this.messages = this.messages.filter(x => x !== m)
+        this.opts.history?.()?.remove(m.id)
+      }
+    }
     else if (group) m.state = 'sent'
     else if (m.state === 'pending') this.acks.set(key, setTimeout(() => {
-      m.state = 'unconfirmed'; this.acks.delete(key); this.opts.changed()
+      m.state = 'unconfirmed'; this.opts.history?.()?.update(m); this.acks.delete(key); this.opts.changed()
     }, 8000))
+    if (group && (result === 'ok' || result === 'partial-group')) this.opts.history?.()?.update(m)
     this.opts.changed()
     return result
   }
