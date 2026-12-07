@@ -266,6 +266,17 @@ jobs:
       - name: 构建 Win7 x64 产物
         run: npx --no-install electron-builder --win --x64 --publish never
 
+      - name: 安装用于成品界面测试的 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 使用 Windows 文件剪贴板在成品聊天窗口发送文件
+        shell: pwsh
+        run: |
+          $desktop = Get-Item release/win*-unpacked/Teahouse.exe
+          node scripts/test-nwt-desktop-images.mjs $desktop.FullName (Join-Path $desktop.DirectoryName 'resources/nwt')
+
       - name: 生成 SHA-256 清单
         shell: pwsh
         run: |
@@ -354,6 +365,17 @@ jobs:
 
       - name: 构建 Win7 ia32 产物
         run: npx --no-install electron-builder --win --ia32 --publish never
+
+      - name: 安装用于成品界面测试的 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 使用 Windows 文件剪贴板在成品聊天窗口发送文件
+        shell: pwsh
+        run: |
+          $desktop = Get-Item release/win*-unpacked/Teahouse.exe
+          node scripts/test-nwt-desktop-images.mjs $desktop.FullName (Join-Path $desktop.DirectoryName 'resources/nwt')
 
       - name: 校验打包后的 ia32 native 模块
         shell: pwsh

@@ -81,6 +81,26 @@ async function pasteLocalSelection(paths) {
     await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV', modifiers: 4, windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 9 })
     return
   }
+  if (process.platform === 'win32') {
+    // Explorer copies a CF_HDROP selection. Leave the clipboard populated after PowerShell exits.
+    const writer = `
+      $ErrorActionPreference = 'Stop'
+      Add-Type -AssemblyName System.Windows.Forms
+      $paths = [string[]](ConvertFrom-Json $env:TEAHOUSE_QA_COPY_FILES)
+      $files = New-Object System.Collections.Specialized.StringCollection
+      $files.AddRange($paths)
+      [System.Windows.Forms.Clipboard]::SetFileDropList($files)
+      if ([System.Windows.Forms.Clipboard]::GetFileDropList().Count -ne $paths.Count) { throw 'Incomplete Explorer clipboard' }
+    `
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', Buffer.from(writer, 'utf16le').toString('base64')], {
+      env: { ...process.env, TEAHOUSE_QA_COPY_FILES: JSON.stringify(paths) }, timeout: 20000
+    })
+    await command('Page.bringToFront', {})
+    await evaluate("document.querySelector('.nwt-chat textarea.input').focus()")
+    await command('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'v', code: 'KeyV', modifiers: 2, windowsVirtualKeyCode: 86, commands: ['Paste'] })
+    await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV', modifiers: 2, windowsVirtualKeyCode: 86 })
+    return
+  }
   // Chromium supplies genuine disk-backed File objects without requiring a platform clipboard tool.
   await evaluate(`(() => {const p=document.createElement('input');p.type='file';p.multiple=true;p.id='qa-local-files';p.hidden=true;document.body.append(p)})()`)
   const {root} = await command('DOM.getDocument', {})
@@ -114,7 +134,7 @@ try {
   await once(socket, 'open')
   await until(() => evaluate("window.pantry?.getNwt().then(v => v.mode === 'native' && v.running)"), 'Native protocol did not start')
   console.log('Packaged native receiver is ready')
-  peer = spawn(join(runtime, 'python/bin/python3.11'), ['-I', '-B', 'scripts/test-nwt-native.py', '--desktop-peer', profile], {
+  peer = spawn(join(runtime, process.platform === 'win32' ? 'python/python.exe' : 'python/bin/python3.11'), ['-I', '-B', 'scripts/test-nwt-native.py', '--desktop-peer', profile], {
     env: { ...process.env, NWT_TEST_RUNTIME: runtime }, stdio: ['ignore', 'ignore', 'inherit']
   })
   await until(() => evaluate(`(async () => {
