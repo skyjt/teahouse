@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useNwtHistory } from '../utils/use-nwt-history'
+import ChatTextActions from './ChatTextActions.vue'
 import NwtMark from './NwtMark.vue'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
@@ -41,6 +42,7 @@ import FileTypeIcon from './FileTypeIcon.vue'
 
 const NwtGroupMembers = defineAsyncComponent(() => import('./NwtGroupMembers.vue'))
 const showRoster = ref(false)
+const textActions = ref<InstanceType<typeof ChatTextActions> | null>(null)
 const props = defineProps<{ peer: NwtContact; view: NwtView; sendKey?: 'enter' | 'ctrlEnter' }>()
 const api = window.pantry
 const emit = defineEmits<{ read: [ip: string]; chat: [uid: string, source?: {id: string; name: string}] }>()
@@ -439,7 +441,8 @@ function onKey(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <section class="chat nwt-chat" :aria-label="tr('兼容会话')">
+  <section class="chat nwt-chat" :aria-label="tr('兼容会话')"
+    @mouseup="textActions?.onMouseUp($event)" @keyup="textActions?.onKeyUp($event)" @contextmenu="textActions?.onContextMenu($event)">
     <header class="head">
       <GroupAvatar v-if="group" class="head-avatar" :icon-size="24" />
       <AvatarMark v-else class="head-avatar" :name="peer.name" :avatar="-1" :compat-ready="direct?.chatConnected" :compat-photo="nwtAvatarUrl(peer)" :presence="direct?.profilePending || direct?.presencePending ? undefined : peer.online ? 'online' : 'offline'" />
@@ -484,7 +487,7 @@ function onKey(event: KeyboardEvent): void {
             </p>
             <details v-else-if="m.notice && m.text" class="bubble notice-details"><summary>{{ tr(nwtNoticeText[m.notice]) }}</summary><p>{{ m.text }}</p></details>
             <p v-else-if="m.notice" class="bubble image-notice">{{ tr(nwtNoticeText[m.notice]) }}</p>
-            <p v-else-if="m.text" class="bubble"><template v-for="(part, i) in splitNwtEmojiText(m.text)" :key="i"><CompatEmoji v-if="part.emoji" v-bind="emojiProps(part.text)" /><template v-else>{{ part.text }}</template></template></p>
+            <p v-else-if="m.text" class="bubble" data-copy-message><template v-for="(part, i) in splitNwtEmojiText(m.text)" :key="i"><CompatEmoji v-if="part.emoji" v-bind="emojiProps(part.text)" /><template v-else>{{ part.text }}</template></template></p>
             <div v-if="m.file" class="file-card">
               <FileTypeIcon :name="m.file.name" :size="32" />
               <div class="file-info">
@@ -569,6 +572,7 @@ function onKey(event: KeyboardEvent): void {
         </div>
       </template>
     </footer>
+    <ChatTextActions ref="textActions" />
   </section>
 </template>
 

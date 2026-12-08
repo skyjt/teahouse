@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ChatTextActions from './ChatTextActions.vue'
+import { chatTextSurface, selectedChatText } from '../utils/chat-selection'
 import PresenceDot from './PresenceDot.vue'
 import { tr } from '../utils/i18n'
 import { captureShortcutHint } from '../utils/shortcut-label'
@@ -158,7 +160,8 @@ const pkScope = ref<HTMLElement | null>(null)
 const pkTrigger = ref<HTMLButtonElement | null>(null)
 const peerProfileScope = ref<HTMLElement | null>(null)
 const inputScrollTop = ref(0)
-const msgMenu = ref<{ x: number; y: number; msg: MessageView } | null>(null)
+const textActions = ref<InstanceType<typeof ChatTextActions> | null>(null)
+const msgMenu = ref<{ x: number; y: number; msg: MessageView; selectedText: string } | null>(null)
 const forwardMsg = ref<MessageView | null>(null)
 const replyToId = ref<string | null>(null)
 const replyToMeta = ref({id: '', senderName: '', text: ''})
@@ -1217,15 +1220,17 @@ function openMessageMenu(event: MouseEvent, msg: MessageView): void {
     MSG_MENU_WIDTH,
     itemCount * MSG_MENU_ITEM_HEIGHT + MSG_MENU_PADDING
   )
-  msgMenu.value = { ...pos, msg }
+  textActions.value?.close()
+  const surface = chatTextSurface(event.target)
+  msgMenu.value = { ...pos, msg, selectedText: surface ? selectedChatText(surface) : '' }
 }
 
 async function copySelectedMessage(): Promise<void> {
-  const msg = msgMenu.value?.msg
+  const menu = msgMenu.value
   msgMenu.value = null
-  if (!msg || !canCopyMessage(msg)) return
+  if (!menu || !canCopyMessage(menu.msg)) return
   try {
-    await navigator.clipboard.writeText(msg.text)
+    await navigator.clipboard.writeText(menu.selectedText || menu.msg.text)
   } catch {
     // 浏览器剪贴板不可用时静默失败；不影响撤回等核心流程。
   }
@@ -1494,6 +1499,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 <template>
   <div
     class="chat"
+    @mouseup="textActions?.onMouseUp($event)" @keyup="textActions?.onKeyUp($event)" @contextmenu="textActions?.onContextMenu($event)"
     @click="msgMenu = null"
     @dragover="onDragOver"
     @dragleave="onDragLeave"
@@ -1936,7 +1942,6 @@ async function onDrop(event: DragEvent): Promise<void> {
           ref="inputEl"
           v-model="draft"
           class="input"
-          :class="{ 'mirror-active': draftUsesEmojiMirror }"
           :disabled="!canSend"
           :placeholder="inputPlaceholder"
           :title="tr('可粘贴截图或文件')"
@@ -1959,6 +1964,7 @@ async function onDrop(event: DragEvent): Promise<void> {
         <button class="send" :disabled="sendDisabled" @click="send">{{ attachmentsSending ? tr('正在发送…') : pendingAttachments.length ? tr('发送（{0}）', { 0: pendingAttachments.length }) : tr('发送') }}</button>
       </div>
     </footer>
+    <ChatTextActions ref="textActions" :key="chatStore.activeConvId ?? ''" />
   </div>
 </template>
 
@@ -2627,16 +2633,10 @@ async function onDrop(event: DragEvent): Promise<void> {
   padding: 5px 0 0;
   user-select: text;
 }
-.input.mirror-active {
-  color: transparent;
-  caret-color: var(--text-1);
-}
-.input.mirror-active::selection {
-  color: transparent;
-  background: rgba(var(--primary-rgb), 0.18);
-}
 .input-mirror {
+  /* Text and its selection are painted by the textarea. Only the emoji artwork overlays it. */
   position: absolute;
+  z-index: 1;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
@@ -2655,6 +2655,7 @@ async function onDrop(event: DragEvent): Promise<void> {
   word-break: break-word;
   overflow-wrap: anywhere;
 }
+.input-mirror-content > span:not(.mirror-emoji) { visibility: hidden; }
 .input-mirror-content {
   min-height: 100%;
   will-change: transform;

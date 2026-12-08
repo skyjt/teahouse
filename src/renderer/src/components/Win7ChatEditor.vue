@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
+import { editorEmoji, editorPlainText } from '../utils/chat-selection'
 import { splitEmojiText } from '../utils/compat-emoji'
 import { emojiToTwemojiCode, twemojiUrl } from '../utils/twemoji-assets'
 
@@ -21,13 +22,9 @@ const emit = defineEmits<{
 const root = ref<HTMLDivElement | null>(null)
 let composing = false
 
-function emojiOf(node: Node): string {
-  return node instanceof HTMLImageElement ? (node.dataset['editorEmoji'] ?? '') : ''
-}
-
 function logicalLength(node: Node): number {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent?.length ?? 0
-  const emoji = emojiOf(node)
+  const emoji = editorEmoji(node)
   if (emoji) return emoji.length
   if (node instanceof HTMLBRElement) return 1
   let total = 0
@@ -35,22 +32,12 @@ function logicalLength(node: Node): number {
   return total
 }
 
-function textOf(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? '').replace(/\u00a0/g, ' ')
-  const emoji = emojiOf(node)
-  if (emoji) return emoji
-  if (node instanceof HTMLBRElement) return '\n'
-  let text = ''
-  for (const child of Array.from(node.childNodes)) text += textOf(child)
-  return text
-}
-
 function editorText(): string {
   const el = root.value
   if (!el) return props.modelValue
   // Chromium 会在清空 contenteditable 后留下占位 <br>；它不属于真实草稿。
   if (!el.textContent && !el.querySelector('img[data-editor-emoji]')) return ''
-  return textOf(el)
+  return editorPlainText(el)
 }
 
 function offsetInside(node: Node, target: Node, targetOffset: number): number | null {
@@ -65,7 +52,7 @@ function offsetInside(node: Node, target: Node, targetOffset: number): number | 
     }
     return total
   }
-  if (emojiOf(node) || node instanceof HTMLBRElement) return null
+  if (editorEmoji(node) || node instanceof HTMLBRElement) return null
   let consumed = 0
   for (const child of Array.from(node.childNodes)) {
     const nested = offsetInside(child, target, targetOffset)
@@ -108,7 +95,7 @@ function pointAt(node: Node, targetOffset: number): DomPoint {
   for (let index = 0; index < children.length; index += 1) {
     const child = children[index]
     const length = logicalLength(child)
-    const emoji = emojiOf(child)
+    const emoji = editorEmoji(child)
     if (emoji || child instanceof HTMLBRElement) {
       if (remaining === 0) return { node, offset: index }
       if (remaining <= length) return { node, offset: index + 1 }

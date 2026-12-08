@@ -6,13 +6,13 @@
 
 <p>Message a colleague, paste a screenshot or send a folder across your LAN.<br />Windows, Linux and Mac users can work together without an account or a server.</p>
 
-<p><strong><a href="#download-teahouse">Download 0.72.2</a></strong> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
+<p><strong><a href="#download-teahouse">Download 0.72.3</a></strong> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
 
 </div>
 
 ## Download Teahouse
 
-Choose a **0.72.2** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
+Choose a **0.72.3** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
 
 | Your computer | Installer |
 | --- | --- |
@@ -64,6 +64,10 @@ Enable **Neiwangtong compatibility** during setup or under **Settings → Networ
 To send files in a private chat, copy one or more files in your file manager and press `Ctrl+V` (`⌘V` on Mac) in the message box. Review the attachment names and press Send.
 
 If a colleague pastes a Windows screenshot into Neiwangtong and adds “look at the top right,” Teahouse displays the picture and caption in the same order. Click the picture to zoom, rotate, browse, recognize text or save a copy in the image viewer. An orange Neiwangtong mark appears beside contact names. The smile button searches emoji in both kinds of chat. Neiwangtong conversations offer 84 Originals, 15 Bus Kid emoticons and your saved stickers in private and group chats.
+
+To copy part of a message or draft, select the passage and click **Copy**.
+
+Right-click a Neiwangtong private or group chat in Recent chats to pin, mute, or remove it from the list. Removing a chat keeps the contact and its history. A new message or reopening it from Contacts brings it back.
 
 Saved Neiwangtong names, photos and chats appear at startup. Open a contact to send immediately while the directory checks availability in the background. Private and group conversations, pictures and file records remain available offline after a restart or upgrade. Version 0.72.0 and earlier kept messages in memory. Save important content from an open older version before quitting. Interoperability has been tested with **Neiwangtong Classic 3.4.3055** for Windows. [Compatibility details and test notes](docs/en/nwt-compat-design.md)
 
@@ -117,9 +121,9 @@ To build from source, read the [contributing guide](CONTRIBUTING.en.md). For net
 
 Teahouse has used GPL-3.0-only since 0.37.0. MIT rights already granted for 0.36.8 and earlier remain valid. Third-party UI components, artwork and OCR resources retain their respective licenses. [Project license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.en.md)
 
-[win64]: https://github.com/skyjt/teahouse/releases/download/v0.72.2/Teahouse-0.72.2-win-x64-setup.exe
-[win32]: https://github.com/skyjt/teahouse/releases/download/v0.72.2/Teahouse-0.72.2-win-ia32-setup.exe
-[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.72.2/Teahouse-0.72.2-linux-amd64.deb
-[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.72.2/Teahouse-0.72.2-linux-arm64.deb
-[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.72.2/Teahouse-0.72.2-mac-arm64.dmg
-[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.72.2/Teahouse-0.72.2-mac-x64.dmg
+[win64]: https://github.com/skyjt/teahouse/releases/download/v0.72.3/Teahouse-0.72.3-win-x64-setup.exe
+[win32]: https://github.com/skyjt/teahouse/releases/download/v0.72.3/Teahouse-0.72.3-win-ia32-setup.exe
+[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.72.3/Teahouse-0.72.3-linux-amd64.deb
+[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.72.3/Teahouse-0.72.3-linux-arm64.deb
+[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.72.3/Teahouse-0.72.3-mac-arm64.dmg
+[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.72.3/Teahouse-0.72.3-mac-x64.dmg

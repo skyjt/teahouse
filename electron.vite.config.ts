@@ -23,6 +23,7 @@ export default defineConfig({
         if (id.includes('/components/GroupAvatar.vue') || id.includes('/components/GroupMemberIdentity.vue')) return 'group-avatar'
         if (id.endsWith('/src/renderer/src/stores/nwt.ts')) return 'nwt-contacts'
         if (id.endsWith('/src/shared/nwt.ts')) return 'nwt-views'
+        if (id.includes('/components/ChatTextActions.vue') || id.endsWith('/utils/chat-selection.ts')) return 'chat-text-actions'
         if (id.includes('/components/ChatImageActions.vue')) return 'chat-image-actions'
         if (id.includes('/components/EmojiPicker.vue')) return 'emoji-picker'
         if (id.endsWith('/src/renderer/src/stores/stickers.ts')) return 'sticker-library'

@@ -20,6 +20,9 @@ interface ContactDump {
   mode: NwtMode
   contact: NwtContact
   opened: number
+  pinned?: boolean
+  muted?: boolean
+  hidden?: boolean
   readId?: string
 }
 interface MessageDump {
@@ -56,18 +59,22 @@ export function exportNwtHistory(db: AppDatabase, scope?: DataExportOptions): Du
     'SELECT seq,mode,conversation,payload FROM nwt_messages ' +
     (filter.length ? 'WHERE ' + filter.join(' AND ') : '') +
     ' ORDER BY seq'
-  const all = db.prepare('SELECT mode,key,profile,opened,read_seq FROM nwt_contacts').all() as {
+  const all = db.prepare('SELECT mode,key,profile,opened,read_seq,pinned,muted,hidden FROM nwt_contacts').all() as {
     mode: NwtMode
     key: string
     profile: string
     opened: number
     read_seq: number
+    pinned: number
+    muted: number
+    hidden: number
   }[]
   const contacts = new Map(
     all.map((c) => [
       qualified(c.mode, c.key),
       {
-        dump: { mode: c.mode, contact: JSON.parse(c.profile), opened: c.opened } as ContactDump,
+        dump: { mode: c.mode, contact: JSON.parse(c.profile), opened: c.opened,
+          ...(c.pinned ? { pinned: true } : {}), ...(c.muted ? { muted: true } : {}), ...(c.hidden ? { hidden: true } : {}) } as ContactDump,
         read: c.read_seq,
         included:
           !filter.length ||
@@ -201,7 +208,13 @@ export function importNwtBackup(db: AppDatabase, entries: Map<string, Buffer>) {
     if (!modeIsValid(c.mode) || !validContact(c.contact, c.mode)) throw Error('bad-backup:nwt-contact')
     const key = nwtKey(c.contact)
     keys.add(qualified(c.mode, key))
-    if (!existing.get(c.mode, key)) histories[c.mode].contact(c.contact)
+    if (!existing.get(c.mode, key)) {
+      const history = histories[c.mode]
+      history.contact(c.contact)
+      for (const setting of ['pinned', 'muted', 'hidden'] as const) {
+        if (c[setting] === true) history.setChatSetting(key, setting, true)
+      }
+    }
     if (Number.isSafeInteger(c.opened) && c.opened > 0) open.run(c.opened, c.mode, key)
   }
   for (const m of dump.messages) {
@@ -247,7 +260,7 @@ export function importNwtBackup(db: AppDatabase, entries: Map<string, Buffer>) {
           p.reason = 'transfer'
         }
       }
-    history.add(message)
+    history.add(message, false)
     result.imported++
   }
   for (const c of dump.contacts)

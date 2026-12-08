@@ -15,20 +15,24 @@ async function buildFixture(directory) {
   writeFileSync(entry, `
 import { createApp, h, ref, nextTick } from 'vue'
 import CompatEmoji from ${JSON.stringify(path.join(source, 'components/CompatEmoji.vue'))}
+import ChatTextActions from ${JSON.stringify(path.join(source, 'components/ChatTextActions.vue'))}
 import Win7ChatEditor from ${JSON.stringify(path.join(source, 'components/Win7ChatEditor.vue'))}
 import { splitEmojiText } from ${JSON.stringify(path.join(source, 'utils/compat-emoji.ts'))}
-import { copyEmojiSelection } from ${JSON.stringify(path.join(source, 'utils/clipboard.ts'))}
+import { copyEmojiSelection } from ${JSON.stringify(path.join(source, 'utils/emoji-selection.ts'))}
 import { installLinuxNumpad } from ${JSON.stringify(path.join(source, 'utils/linux-numpad.ts'))}
 const samples = ['😀', '甲😀乙', '甲😀😄❤️乙', '甲😀乙\\n丙❤️丁', '😀'.repeat(10)]
 const draft = ref('')
 const editor = ref(null)
-createApp({ setup: () => () => h('main', [
-  ...samples.map((text, index) => h('div', { id: 'sample' + index, class: 'sample' },
+const actions = ref(null)
+createApp({ setup: () => () => h('main', {class:'chat msgs', onMouseup:e => actions.value.onMouseUp(e),
+  onContextmenu:e => actions.value.onContextMenu(e), onKeyup:e => actions.value.onKeyUp(e)}, [
+  ...samples.map((text, index) => h('div', { id: 'sample' + index, class: 'sample bubble' },
     splitEmojiText(text).map(part => part.emoji ? h(CompatEmoji, { emoji: part.text }) : part.text))),
-  h('textarea', { id: 'plain' }),
+  h('textarea', { id: 'plain', class:'input' }),
   h('input', { id: 'field', type: 'text' }),
   h(Win7ChatEditor, { ref: editor, modelValue: draft.value, disabled: false, placeholder: '',
-    'onUpdate:modelValue': value => { draft.value = value } })
+    'onUpdate:modelValue': value => { draft.value = value } }),
+  h(ChatTextActions, {ref:actions})
 ]) }).mount('#app')
 document.addEventListener('copy', copyEmojiSelection)
 installLinuxNumpad()
@@ -173,6 +177,8 @@ async function runElectron(directory) {
   try {
     assert.equal(process.versions.electron, '22.3.27', '保持目标运行时基线')
     await window.loadFile(path.join(directory, 'dist/index.html'))
+    window.show()
+    window.focus()
     const samples = await evaluate('inputTest.samples')
     for (const [index, expected] of samples.entries()) {
       assert.equal(await evaluate(`inputTest.select(${index})`), expected, '原生选区保留完整 emoji')
@@ -185,6 +191,7 @@ async function runElectron(directory) {
 
     const text = '甲😀😄❤️乙\n下一行'
     await evaluate(`navigator.clipboard.writeText(${JSON.stringify(text)})`)
+    await settle()
     assert.equal(clipboard.readText(), text, '右键复制使用的原生 writeText 保留 Unicode')
     await evaluate("document.getElementById('plain').focus(); document.getElementById('plain').value = ''")
     await paste()
@@ -213,6 +220,22 @@ async function runElectron(directory) {
     await evaluate("inputTest.select(0); const plain = document.getElementById('plain'); plain.value = '独立选区'; plain.focus(); plain.setSelectionRange(0, 2)")
     await copy()
     assert.equal(clipboard.readText(), '独立', '页面表情旧选区不覆盖 textarea 的复制')
+    async function copyFromMenu(target, expected, event = 'mouseup') {
+      clipboard.writeText('previous clipboard')
+      await evaluate(`document.querySelector(${JSON.stringify(target)}).dispatchEvent(new MouseEvent('${event}', {bubbles:true, cancelable:true, button:${event === 'contextmenu' ? 2 : 0}, clientX:60, clientY:100}))`)
+      await settle()
+      assert.equal(await evaluate("document.querySelector('.chat-copy-popup button')?.innerText"), '复制')
+      await evaluate("document.querySelector('.chat-copy-popup button').click()")
+      await settle()
+      plainClipboard(expected)
+    }
+    await evaluate("inputTest.select(2, 1)")
+    await copyFromMenu('#sample2', '😄')
+    await evaluate("const f=document.querySelector('#plain'); f.value='甲中文 Hello!';f.focus();f.setSelectionRange(1,9)")
+    await copyFromMenu('#plain', '中文 Hello', 'contextmenu')
+    await evaluate(`inputTest.setEditor(${JSON.stringify(text)}, 3, 7)`)
+    await copyFromMenu('.win7-chat-editor', '😄❤️')
+    assert.equal(await evaluate('inputTest.editorValue()'), text, '复制保留输入草稿')
     const numpadChecks = await evaluate('inputTest.numpad()')
     console.log(`输入自测通过：Electron ${process.versions.electron}，emoji 原生复制/粘贴/剪切/撤销，${numpadChecks} 项小键盘检查。`)
   } finally {

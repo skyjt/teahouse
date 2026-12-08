@@ -152,3 +152,60 @@ it('merges presence changes into the cached directory without requesting unchang
   expect(s.directoryPeers.map(p => [p.uid, p.online])).toEqual([[second.uid, true], [first.uid, false]])
   expect(s.recent[0].peer.name).toBe('缓存姓名')
 })
+
+it('keeps removed chats in the directory and restores a pinned, muted chat on a new message', async () => {
+  const key = 'nwt:' + 'a'.repeat(32)
+  const contact = { uid: key.slice(4), ip: '192.0.2.30', name: '同事', group: '', client: 'nwt' as const, online: false, seen: 1 }
+  const entry = { contact, opened: 1, revision: 0, unread: 1, hidden: false, pinned: true, muted: true }
+  const getNwt = async (): Promise<NwtView> => ({ mode: 'native', running: false, error: '', targets: [], peers: [], messages: [], history: [{...entry}] })
+  const setNwtChatSetting = vi.fn(async () => { entry.hidden = true; return true })
+  vi.stubGlobal('window', { pantry: { getNwt, setNwtChatSetting, openNwtChat: vi.fn() } })
+  const store = useNwtStore()
+  await store.reload()
+  store.open(key)
+  expect(store.recent[0]).toMatchObject({ pinned: true, muted: true })
+  expect(await store.setChatSetting(key, 'hidden', true)).toBe(true)
+  expect(setNwtChatSetting).toHaveBeenCalledWith('native', key, 'hidden', true)
+  expect(store.activeKey).toBe('')
+  expect(store.recent).toEqual([])
+  expect(store.byKey.get(key)?.name).toBe('同事')
+  entry.hidden = false
+  await store.reload()
+  expect(store.recent[0]).toMatchObject({ pinned: true, muted: true })
+})
+
+it('coalesces background presence and message changes into one refresh on restore', async () => {
+  const page = Object.assign(new EventTarget(), { hidden: false })
+  vi.stubGlobal('document', page)
+  const ip = '192.0.2.9'
+  const response: NwtView = { running: true, error: '', targets: [ip], peers: [], messages: [] }
+  const getNwt = vi.fn(async () => structuredClone(response))
+  let changed: () => void = () => {}
+  const unsubscribe = vi.fn()
+  vi.stubGlobal('window', { pantry: { getNwt, onNwtChanged: (listener: () => void) => { changed = listener; return unsubscribe } } })
+  const store = useNwtStore()
+  store.start()
+  store.start()
+  await Promise.resolve()
+  expect(getNwt).toHaveBeenCalledTimes(1)
+  page.hidden = true
+  page.dispatchEvent(new Event('visibilitychange'))
+  response.messages.push({ id: 'incoming', ip, at: 2, state: 'received', text: '收到' })
+  for (let i = 0; i < 25; i++) changed()
+  expect(getNwt).toHaveBeenCalledTimes(1)
+  page.hidden = false
+  page.dispatchEvent(new Event('visibilitychange'))
+  page.dispatchEvent(new Event('visibilitychange'))
+  await Promise.resolve()
+  expect(getNwt).toHaveBeenCalledTimes(2)
+  expect(store.totalUnread).toBe(1)
+  changed()
+  expect(getNwt).toHaveBeenCalledTimes(3)
+  page.hidden = true
+  changed()
+  store.stop()
+  page.hidden = false
+  page.dispatchEvent(new Event('visibilitychange'))
+  expect(getNwt).toHaveBeenCalledTimes(3)
+  expect(unsubscribe).toHaveBeenCalledTimes(1)
+})

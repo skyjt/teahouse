@@ -983,6 +983,8 @@ const english: Record<string, string> = {
   "取消置顶": "Unpin",
   "取消免打扰": "Unmute",
   "免打扰": "Mute",
+  "从最近会话移除": "Remove from recent chats",
+  "会话设置未保存，请重试。": "Could not save the conversation setting. Please try again.",
   "移除会话": "Remove conversation",
   "移除聊天": "Remove chat",
   "移除后，与「{0}」的聊天记录将被删除。删除后 10 秒内可撤回。": "Chat history with “{0}” will be deleted. You can undo this within 10 seconds.",

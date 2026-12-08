@@ -1,6 +1,7 @@
 export const NWT_MAX_INLINE_IMAGE_BYTES = 32 * 1024 * 1024
 
 export type NwtMode = 'native' | 'ipmsg'
+export type NwtChatSetting = 'pinned' | 'muted' | 'hidden'
 export interface NwtPeer {
   ip: string
   client: 'nwt' | 'ipmsg' | 'unknown'
@@ -134,6 +135,9 @@ export interface NwtHistoryEntry {
   contact: NwtContact
   opened: number
   unread: number
+  pinned?: boolean
+  muted?: boolean
+  hidden?: boolean
   last?: NwtMessage
   lastReceivedId?: string
 }

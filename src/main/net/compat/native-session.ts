@@ -490,7 +490,7 @@ export class NativeSession {
         conversation: id(e.gid) ? 'group:' + e.gid : conversation, parts: this.contentParts(uid, e.parts), ...(e.notice === 'native-media' ? { notice: e.notice } : {}) })
     } else if (e.event === 'nudge' && consumeNudgeLimit(this.incomingNudges, uid, at).ok) {
       this.add({ id: 'shake/' + (++this.counter), ip: p.ip, conversation, at, text: '', notice: 'nudge', state: 'received' })
-      this.opts.onNudge()
+      if (!this.opts.history?.()?.isMuted(conversation)) this.opts.onNudge()
     } else if (e.event === 'file' && typeof e.key === 'string' && typeof e.name === 'string' && typeof e.size === 'number'
         && !this.messages.some(x => x.id === e.key) && !this.opts.history?.()?.get(e.key) && (e.state === 'offered' || e.state === 'waiting')) {
       this.add({ id: e.key, ip: p.ip, at, conversation, text: '', state: e.direction === 'in' ? 'received' : 'sent',
