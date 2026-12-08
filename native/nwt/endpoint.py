@@ -24,6 +24,7 @@ from files import Files
 from images import Images, MAX_IMAGE
 from groups import Groups
 from wire import (
+    PROBE_INSTANCE,
     TAGS,
     MAX_TEXT,
     doc,
@@ -411,6 +412,7 @@ class Endpoint:
                 self.forget(slot)
                 return
             s["card"] = card[1]
+            s["instance"] = payload[PROBE_INSTANCE].rstrip(b"\0")
             s["progress"] = time.monotonic()
             self.register(slot, s)
             return
@@ -459,11 +461,19 @@ class Endpoint:
             return
         uid, ip = s["uid"], s["ip"]
         if cmd == 1017:
-            if self.announced.get(ip, (None,))[0] == uid:
+            # X_QUIT is for the client. Either of its two ENet directions can carry it.
+            # A delayed quit from before a restart must leave the new instance connected.
+            instance = s.get("instance")
+            for other, peer in list(self.slots.items()):
+                if peer.get("uid") != uid or peer["ip"] != ip:
+                    continue
+                if instance and peer.get("instance") and peer["instance"] != instance:
+                    continue
+                self.net.drop(other)
+                self.forget(other)
+            if uid not in self.by_uid and self.announced.get(ip, (None,))[0] == uid:
                 self.announced.pop(ip)
                 self.retry_at.pop(ip, None)
-            self.net.drop(slot)
-            self.forget(slot)
         elif cmd == 1003:
             name = (root.findtext("INFO/NAME") or root.findtext("NAME") or "").strip()[:128]
             face = root.find("USER_FACE")
