@@ -1,7 +1,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import type { PendingAttachment } from '../utils/pending-attachments'
 import { defineStore } from 'pinia'
-import { nwtKey, nwtMessageKey, isNwtGroup, type NwtContact, type NwtPeer, type NwtMessage, type NwtView } from '../../../shared/nwt'
+import { nwtKey, nwtMessageKey, isNwtGroup, type NwtChatSetting, type NwtContact, type NwtPeer, type NwtMessage, type NwtView } from '../../../shared/nwt'
 
 /** One subscription supplies contact discovery, recent chats, search and the open conversation. */
 export const useNwtStore = defineStore('nwt', () => {
@@ -54,16 +54,18 @@ export const useNwtStore = defineStore('nwt', () => {
     return [...byKey.value.values()].flatMap(peer => {
       const key = nwtKey(peer)
       const entry = archives.get(key)
+      if (entry?.hidden) return []
       const latest = entry?.last ?? last.get(key)
       const openedAt = opened.value[key] || entry?.opened
       if (!openedAt && !latest && !isNwtGroup(peer)) return []
-      return [{ type: 'compat' as const, id: 'compat:' + key, peer, pinned: false,
+      return [{ type: 'compat' as const, id: 'compat:' + key, peer, pinned: !!entry?.pinned, muted: !!entry?.muted,
         lastTs: latest?.at ?? openedAt ?? peer.seen, last: latest, unread: entry && !view.value.historyStorageError ? (entry.lastReceivedId === lastRead.value[key] ? 0 : entry.unread) : unread.get(key) ?? 0 }]
     })
   })
   const totalUnread = computed(() => recent.value.reduce((n, conversation) => n + conversation.unread, 0))
   let generation = 0
   let unsubscribe: (() => void) | undefined
+  let refreshOnShow = false
   async function reload(): Promise<void> {
     const run = ++generation
     const previous = view.value
@@ -82,6 +84,15 @@ export const useNwtStore = defineStore('nwt', () => {
     view.value = next
     if (activeKey.value && !byKey.value.has(activeKey.value)) activeKey.value = ''
   }
+  async function setChatSetting(key: string, setting: NwtChatSetting, enabled: boolean): Promise<boolean> {
+    const mode = view.value.mode
+    if (!mode || !await window.pantry.setNwtChatSetting(mode, key, setting, enabled)) return false
+    if (mode === view.value.mode) {
+      if (setting === 'hidden' && enabled && activeKey.value === key) activeKey.value = ''
+      await reload()
+    }
+    return true
+  }
   function openCreatedGroup(id: string): void {
     const key = 'group:' + id
     opened.value[key] = Date.now()
@@ -89,12 +100,28 @@ export const useNwtStore = defineStore('nwt', () => {
     // The native create reply follows the group event. Supersede any pre-invite snapshot.
     void reload()
   }
-  function start(): void {
-    if (unsubscribe) return
-    unsubscribe = window.pantry.onNwtChanged(() => { void reload() })
+  function onVisibilityChange(): void {
+    if (document.hidden || !refreshOnShow) return
+    refreshOnShow = false
     void reload()
   }
-  function stop(): void { generation++; unsubscribe?.(); unsubscribe = undefined }
+  function start(): void {
+    if (unsubscribe) return
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    unsubscribe = window.pantry.onNwtChanged(() => {
+      // The main process keeps receiving and saving messages while the window is minimized.
+      if (document.hidden) refreshOnShow = true
+      else { refreshOnShow = false; void reload() }
+    })
+    void reload()
+  }
+  function stop(): void {
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+    refreshOnShow = false
+    generation++
+    unsubscribe?.()
+    unsubscribe = undefined
+  }
   function open(ip: string, fromGroup?: string, messageId?: string): void {
     if (!byKey.value.has(ip)) return
     if (view.value.history && view.value.mode) void window.pantry.openNwtChat(view.value.mode, ip, fromGroup, messageId)
@@ -137,5 +164,5 @@ export const useNwtStore = defineStore('nwt', () => {
     })
   }
   return { view, activeKey, contacts, byKey, directoryExpanded, directoryPeers, directoryGroups, onlinePeers,
-    recent, totalUnread, drafts, markRead, match, start, stop, open, openMember, openCreatedGroup, reload }
+    recent, totalUnread, drafts, markRead, setChatSetting, match, start, stop, open, openMember, openCreatedGroup, reload }
 })

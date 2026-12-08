@@ -228,6 +228,12 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   );
   CREATE INDEX nwt_image_occurrences ON nwt_images(key, seq);
   CREATE INDEX nwt_image_order ON nwt_images(seq, position);
+  `,
+  // v18：最近会话的本机偏好按协议及联系人/群分别保存，不随在线资料覆盖。
+  `
+  ALTER TABLE nwt_contacts ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE nwt_contacts ADD COLUMN muted INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE nwt_contacts ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
   `
 ]
 

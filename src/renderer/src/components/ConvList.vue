@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nwtKey, type NwtMessage } from '../../../shared/nwt'
+import { nwtKey, type NwtChatSetting, type NwtMessage } from '../../../shared/nwt'
 import { messageText } from '../utils/message-text'
 import { tr } from '../utils/i18n'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -34,7 +34,9 @@ const chatStore = useChatStore()
 const conversations = computed(() => [...chatStore.visibleConvs, ...nwt.recent].sort((a, b) =>
   Number(b.pinned) - Number(a.pinned) || b.lastTs - a.lastTs))
 const groupsStore = useGroupsStore()
-const menu = ref<{ x: number; y: number; conv: ConversationView } | null>(null)
+type RecentConversation = ConversationView | (typeof nwt.recent)[number]
+const menu = ref<{ x: number; y: number; conv: RecentConversation } | null>(null)
+const actionError = ref(false)
 const menuEl = ref<HTMLDivElement | null>(null)
 
 const nickOf = computed(() => peersStore.nameOf) // 备注优先（F-DISC-9）
@@ -43,7 +45,8 @@ function convName(conv: ConversationView): string {
   return conv.type === 'group' ? groupsStore.nameOf(conv.peerId) : nickOf.value(conv.peerId)
 }
 
-function openMenu(event: MouseEvent, conv: ConversationView): void {
+function openMenu(event: MouseEvent, conv: RecentConversation): void {
+  actionError.value = false
   menu.value = { x: event.clientX, y: event.clientY, conv }
 }
 
@@ -85,16 +88,23 @@ onUnmounted(() => {
   window.removeEventListener('resize', positionMenu)
 })
 
+async function changeCompat(conv: (typeof nwt.recent)[number], setting: NwtChatSetting, enabled: boolean): Promise<void> {
+  try { actionError.value = !await nwt.setChatSetting(nwtKey(conv.peer), setting, enabled) }
+  catch { actionError.value = true }
+}
+
 async function togglePin(): Promise<void> {
   const conv = menu.value?.conv
   menu.value = null
-  if (conv) await chatStore.pinConversation(conv.id, !conv.pinned)
+  if (conv?.type === 'compat') await changeCompat(conv, 'pinned', !conv.pinned)
+  else if (conv) await chatStore.pinConversation(conv.id, !conv.pinned)
 }
 
 async function toggleMute(): Promise<void> {
   const conv = menu.value?.conv
   menu.value = null
-  if (conv) await chatStore.muteConversation(conv.id, !conv.muted)
+  if (conv?.type === 'compat') await changeCompat(conv, 'muted', !conv.muted)
+  else if (conv) await chatStore.muteConversation(conv.id, !conv.muted)
 }
 
 const confirmConv = ref<ConversationView | null>(null)
@@ -113,7 +123,8 @@ const confirmName = computed(() => (confirmConv.value ? convName(confirmConv.val
 function askRemoveConv(): void {
   const conv = menu.value?.conv
   menu.value = null
-  if (conv) confirmConv.value = conv
+  if (conv?.type === 'compat') void changeCompat(conv, 'hidden', true)
+  else if (conv) confirmConv.value = conv
 }
 
 function confirmRemove(): void {
@@ -131,6 +142,7 @@ function confirmRemove(): void {
     <ul v-else class="conv-list" :aria-label="tr('最近会话')">
       <li v-for="conv in conversations" :key="conv.id">
         <NwtPeerRow v-if="conv.type === 'compat'" :peer="conv.peer" :active="nwt.activeKey === nwtKey(conv.peer)"
+          :pinned="conv.pinned" :muted="conv.muted" @contextmenu.prevent.stop="openMenu($event, conv)"
           :notice="conv.last?.notice" :summary="nwtSummary(conv.last)" :last-at="conv.last?.at" :unread="conv.unread" @open="ip => emit('compat', ip)" />
         <button v-else
           type="button"
@@ -188,8 +200,10 @@ function confirmRemove(): void {
     >
       <button @click="togglePin">{{ menu.conv.pinned ? tr('取消置顶') : tr('置顶') }}</button>
       <button @click="toggleMute">{{ menu.conv.muted ? tr('取消免打扰') : tr('免打扰') }}</button>
-      <button class="danger" @click="askRemoveConv">{{ tr('移除会话') }}</button>
+      <button :class="{ danger: menu.conv.type !== 'compat' }" @click="askRemoveConv">{{ menu.conv.type === 'compat' ? tr('从最近会话移除') : tr('移除会话') }}</button>
     </div>
+
+    <p v-if="actionError" role="alert" class="menu-error">{{ tr('会话设置未保存，请重试。') }}</p>
 
     <!-- 移除聊天二次确认（决议 #125）：确认后删除聊天记录，仍有 10 秒撤回窗口 -->
     <div v-if="confirmConv" class="confirm-mask" @click.self="confirmConv = null">
@@ -214,6 +228,7 @@ function confirmRemove(): void {
   position: relative;
   padding-bottom: 8px;
 }
+.menu-error { padding: 6px 12px; color: var(--danger); }
 .placeholder {
   color: var(--text-2);
   font-size: 13px;
@@ -346,7 +361,7 @@ function confirmRemove(): void {
   padding: 0 5px;
   flex-shrink: 0;
 }
-.badge.muted {
+.conv-list :deep(.badge.muted) {
   background: var(--surface-hover);
   color: var(--text-2);
 }

@@ -4,6 +4,7 @@ import {
   isNwtGroup,
   nwtKey,
   nwtMessageKey,
+  type NwtChatSetting,
   type NwtContact,
   type NwtHistoryEntry,
   type NwtHistoryPage,
@@ -110,8 +111,9 @@ export class NwtHistory {
       const time = opened ? Date.now() : 0
       const result = this.sql(
         `INSERT INTO nwt_contacts(mode,key,profile,opened) VALUES(?,?,?,?)
-        ON CONFLICT(mode,key) DO UPDATE SET profile=excluded.profile, opened=max(nwt_contacts.opened,excluded.opened)
-        WHERE profile<>excluded.profile OR opened<excluded.opened`
+        ON CONFLICT(mode,key) DO UPDATE SET profile=excluded.profile, opened=max(nwt_contacts.opened,excluded.opened),
+          hidden=CASE WHEN excluded.opened>0 THEN 0 ELSE nwt_contacts.hidden END
+        WHERE profile<>excluded.profile OR opened<excluded.opened OR (excluded.opened>0 AND hidden<>0)`
       ).run(this.mode, key, json, time)
       this.profiles.set(key, signature)
       if (result.changes) { this.entries = undefined; this.revision++ }
@@ -127,7 +129,20 @@ export class NwtHistory {
     })
   }
 
-  add(m: NwtMessage): void {
+  setChatSetting(key: string, setting: NwtChatSetting, enabled: boolean): boolean {
+    return this.io(false, () => {
+      const changed = this.sql(`UPDATE nwt_contacts SET ${setting}=? WHERE mode=? AND key=?`)
+        .run(Number(enabled), this.mode, key).changes
+      if (changed) { this.entries = undefined; this.revision++ }
+      return changed > 0
+    })
+  }
+
+  isMuted(key: string): boolean {
+    return this.io(false, () => !!this.sql('SELECT 1 FROM nwt_contacts WHERE mode=? AND key=? AND muted=1').get(this.mode, key))
+  }
+
+  add(m: NwtMessage, live = true): void {
     this.io(undefined, () =>
       this.db.transaction(() => {
         const result = this.sql(
@@ -142,6 +157,9 @@ export class NwtHistory {
           JSON.stringify(m)
         )
         if (!result.changes) return
+        if (live && m.state === 'received') {
+          this.sql('UPDATE nwt_contacts SET hidden=0 WHERE mode=? AND key=? AND hidden=1').run(this.mode, nwtMessageKey(m))
+        }
         for (const [i, p] of (m.parts ?? []).entries()) {
           if (p.kind === 'image' && p.viewerId)
             this.sql('INSERT INTO nwt_images(viewer_id,seq,position,key) VALUES(?,?,?,?)').run(
@@ -209,7 +227,7 @@ export class NwtHistory {
     if (this.entries) return this.entries
     return this.io([], () => {
       const rows = this.sql(
-        `SELECT c.key,c.profile,c.opened,
+        `SELECT c.key,c.profile,c.opened,c.pinned,c.muted,c.hidden,
         (SELECT payload FROM nwt_messages WHERE mode=c.mode AND conversation=c.key ORDER BY seq DESC LIMIT 1) AS last,
         (SELECT id FROM nwt_messages WHERE mode=c.mode AND conversation=c.key AND received=1 ORDER BY seq DESC LIMIT 1) AS incoming,
         (SELECT count(*) FROM nwt_messages WHERE mode=c.mode AND conversation=c.key AND received=1 AND seq>c.read_seq) AS unread
@@ -218,6 +236,9 @@ export class NwtHistory {
         key: string
         profile: string
         opened: number
+        pinned: number
+        muted: number
+        hidden: number
         last: string | null
         incoming: string | null
         unread: number
@@ -226,6 +247,9 @@ export class NwtHistory {
         revision: this.revisions.get(r.key) ?? this.baseRevision,
         contact: JSON.parse(r.profile),
         opened: r.opened,
+        ...(r.pinned ? { pinned: true } : {}),
+        ...(r.muted ? { muted: true } : {}),
+        ...(r.hidden ? { hidden: true } : {}),
         unread: r.unread,
         ...(r.last ? { last: JSON.parse(r.last) } : {}),
         ...(r.incoming ? { lastReceivedId: r.incoming } : {})

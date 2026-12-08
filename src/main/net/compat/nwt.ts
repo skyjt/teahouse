@@ -583,7 +583,7 @@ export class NwtSession {
       name: old?.name || packet.user || ip, group: old?.group || '', online: true, seen: now })
     if (packet.body || notice) this.append({ id: `in/${key}`, ip, text: protectedMessage ? '' : packet.body, at: now,
       state: 'received', ...(notice ? { notice } : {}) })
-    if (notice === 'nudge' && consumeNudgeLimit(this.incomingNudges, ip, now).ok) this.opts.onNudge?.()
+    if (notice === 'nudge' && consumeNudgeLimit(this.incomingNudges, ip, now).ok && !this.opts.history?.()?.isMuted(ip)) this.opts.onNudge?.()
     if (notice && !auto) this.feedback(ip, notice, now)
     for (const file of offer?.complete ? offer.files : []) {
       const id = `file/${key}/${file.id}`

@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import NwtMark from './NwtMark.vue'
+import PantryIcon from './PantryIcon.vue'
 import { isNwtGroup, nwtAvatarUrl, nwtKey, nwtNoticeText, type NwtNotice, type NwtContact } from '../../../shared/nwt'
 import GroupAvatar from './GroupAvatar.vue'
 import AvatarMark from './AvatarMark.vue'
 import { tr } from '../utils/i18n'
 import { listTime } from '../utils/time'
 
-defineProps<{ peer: NwtContact; active?: boolean; summary?: string; notice?: NwtNotice; unread?: number; lastAt?: number }>()
+defineProps<{ peer: NwtContact; active?: boolean; pinned?: boolean; muted?: boolean; summary?: string; notice?: NwtNotice; unread?: number; lastAt?: number }>()
 defineEmits<{ open: [ip: string] }>()
 </script>
 
 <template>
-  <button type="button" class="nwt-row" :class="{ active }" :aria-current="active ? 'true' : undefined"
+  <button type="button" class="nwt-row" :class="{ active, pinned }" :aria-current="active ? 'true' : undefined"
     @click="$emit('open', nwtKey(peer))">
     <GroupAvatar v-if="isNwtGroup(peer)" class="avatar" :icon-size="22" />
     <AvatarMark v-else class="avatar" :name="peer.name" :avatar="-1" :compat-ready="peer.chatConnected" :compat-photo="nwtAvatarUrl(peer)" :presence="peer.profilePending || peer.presencePending ? undefined : peer.online ? 'online' : 'offline'" />
@@ -20,11 +21,13 @@ defineEmits<{ open: [ip: string] }>()
         <strong :title="peer.name">{{ peer.name }}</strong>
         <NwtMark v-if="isNwtGroup(peer) || peer.client === 'nwt'" :group="isNwtGroup(peer)" />
         <small v-else class="source">{{ peer.client === 'unknown' ? tr('手动地址') : 'IP Messenger' }}</small>
+        <span v-if="pinned" class="flag" role="img" :aria-label="tr('置顶')" :title="tr('置顶')"><PantryIcon name="pin" :size="14" /></span>
+        <span v-if="muted" class="flag" role="img" :aria-label="tr('静音')" :title="tr('静音')"><PantryIcon name="bell-off" :size="14" /></span>
         <span v-if="lastAt" class="conv-time">{{ listTime(lastAt) }}</span>
       </span>
       <span class="line">
         <span class="sub">{{ notice ? tr(nwtNoticeText[notice]) : summary || (isNwtGroup(peer) ? (peer.state === 'invited' ? tr('群邀请') : tr('{0} 位成员', { 0: peer.members.length })) : peer.profilePending ? tr('等待资料') : peer.ip) }}</span>
-        <span v-if="unread" class="badge" role="img" :aria-label="tr('{0} 条未读消息', { 0: unread })">{{ unread > 99 ? '99+' : unread }}</span>
+        <span v-if="unread" class="badge" :class="{ muted }" role="img" :aria-label="tr('{0} 条未读消息', { 0: unread })">{{ unread > 99 ? '99+' : unread }}</span>
       </span>
     </span>
   </button>
@@ -47,6 +50,8 @@ defineEmits<{ open: [ip: string] }>()
   cursor: pointer;
   transition: background-color var(--motion-feedback) ease;
 }
+.nwt-row.pinned { background: var(--bg-pinned); }
+.flag { color: var(--text-2); flex: none; display: inline-flex; }
 .nwt-row:hover { background: var(--surface-hover); }
 .nwt-row:active { background: var(--surface-pressed); }
 .nwt-row.active,

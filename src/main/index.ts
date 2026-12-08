@@ -2062,6 +2062,13 @@ if (!gotLock) {
       return currentNwtHistory()?.page(key, before)
     }
   })
+  ipcMain.handle(IpcChannels.nwtChatSetting, (event, mode: unknown, key: unknown, setting: unknown, enabled: unknown) => {
+    if (!trustedMainNwtSender(event.sender) || isQuitting || mode !== currentNwtMode() || typeof key !== 'string' ||
+        key.length > 64 || typeof enabled !== 'boolean' || (setting !== 'pinned' && setting !== 'muted' && setting !== 'hidden')) return false
+    const saved = currentNwtHistory()?.setChatSetting(key, setting, enabled) ?? false
+    if (saved) nwtChanged()
+    return saved
+  })
   ipcMain.handle(IpcChannels.nwtOpenChat, (event, mode: unknown, key: unknown, fromGroup: unknown, messageId: unknown) => {
     const history = currentNwtHistory()
     if (!history || !trustedMainNwtSender(event.sender) || mode !== currentNwtMode() || typeof key !== 'string') return

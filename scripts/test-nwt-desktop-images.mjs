@@ -57,6 +57,74 @@ async function connectWindow(route) {
   return client
 }
 
+function recentRow(name) {
+  return `[...document.querySelectorAll('.conv-list .nwt-row')].find(row => row.querySelector('strong')?.textContent === ${JSON.stringify(name)})`
+}
+
+async function recentAction(name, label) {
+  await until(() => evaluate(`!!${recentRow(name)}`), 'Missing recent chat: ' + name)
+  await evaluate(`${recentRow(name)}.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, button:2, clientX:140, clientY:120}))`)
+  await until(() => evaluate(`(() => {
+    const button = [...document.querySelectorAll('.conv-menu button')].find(b => b.textContent === ${JSON.stringify(label)})
+    if (button) button.click()
+    return !!button
+  })()`), 'Missing recent conversation action: ' + label)
+}
+
+async function checkSelectedTextCopy() {
+  await command('Page.bringToFront', {})
+  const originalTheme = await evaluate("document.documentElement.dataset.theme")
+  for (const theme of ['dark', 'light']) {
+    await evaluate(`window.pantry.saveAppSettings({theme:${JSON.stringify(theme)}})`)
+    await until(() => evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)}`), 'Chat theme did not change')
+    const ratios = await evaluate(`(() => {
+      function luminance(rgb) {
+        const channels = rgb.match(/[0-9.]+/g).slice(0,3).map(n => Number(n) / 255)
+          .map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4)
+        return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722
+      }
+      const ratio = (a,b) => (Math.max(a,b) + .05) / (Math.min(a,b) + .05)
+      return [['.bubble','.bubble'], ['textarea.input','.input-area']].map(([target,background]) => {
+        const e = document.querySelector('.nwt-chat '+target)
+        const selection = getComputedStyle(e, '::selection')
+        const bg = luminance(selection.backgroundColor)
+        return [ratio(bg, luminance(selection.color)), ratio(bg, luminance(getComputedStyle(document.querySelector('.nwt-chat '+background)).backgroundColor))]
+      })
+    })()`)
+    assert.ok(ratios.every(([text, surface]) => text >= 4.5 && surface >= 3), theme + ' text selection contrast: ' + JSON.stringify(ratios))
+  }
+  if (originalTheme === 'dark') await evaluate("window.pantry.saveAppSettings({theme:'dark'})")
+  // Drive Chromium's real drag selection. The first incoming bubble mixes CJK, ASCII and emoji.
+  const coords = await evaluate(`(() => {
+    const bubble = [...document.querySelectorAll('.nwt-chat .bubble')].find(b => b.textContent.startsWith('截图前 before'))
+    bubble.scrollIntoView({ block: 'center' })
+    const node = [...bubble.childNodes].find(n => n.nodeType === Node.TEXT_NODE && n.textContent.startsWith('截图前 before'))
+    const point = offset => {
+      const r = document.createRange()
+      r.setStart(node, offset); r.collapse(true)
+      const b = r.getBoundingClientRect()
+      return [b.x + 0.1, b.y + b.height / 2]
+    }
+    return [point(1), point(5)]
+  })()`)
+  const [[x1, y1], [x2, y2]] = coords
+  await command('Input.dispatchMouseEvent', {type:'mousePressed', x:x1, y:y1, button:'left', buttons:1, clickCount:1})
+  await command('Input.dispatchMouseEvent', {type:'mouseMoved', x:x2, y:y2, button:'left', buttons:1})
+  await command('Input.dispatchMouseEvent', {type:'mouseReleased', x:x2, y:y2, button:'left', clickCount:1})
+  const expected = '图前 b'
+  assert.equal(await evaluate('window.getSelection().toString()'), expected)
+  await until(() => evaluate("document.querySelector('.chat-copy-popup button')?.innerText === '复制'"), 'Selecting part of the incoming text did not offer Copy')
+  await evaluate("document.querySelector('.chat-copy-popup button').click()")
+  await until(() => evaluate("!document.querySelector('.chat-copy-popup')"), 'Copy did not complete')
+  // Paste into an independent input. This exercises the OS clipboard without granting read access to the app.
+  await evaluate("const probe=document.createElement('textarea'); probe.id='qa-copied';document.body.append(probe);probe.focus()")
+  await command('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'v', code:'KeyV', modifiers:process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode:86, commands:['Paste']})
+  await command('Input.dispatchKeyEvent', {type:'keyUp', key:'v', code:'KeyV', modifiers:process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode:86})
+  assert.equal(await evaluate("document.querySelector('#qa-copied').value"), expected)
+  await evaluate("document.querySelector('#qa-copied').remove()")
+  console.log('Dragging across part of a Neiwangtong message offered Copy and pasted only the selected Chinese and English into an independent input.')
+}
+
 async function checkImageViewer() {
   await evaluate("document.querySelector('.nwt-chat .inline-image').click()")
   const viewer = await connectWindow('#/image-viewer?')
@@ -246,6 +314,7 @@ try {
     return faces.length === 2 && faces.every(face => face.naturalWidth > 0) && rendered.length === 4 && rendered.filter(x => Array.isArray(x) && x[0] > 0).length === 2 && rendered
   })()`), 'Clipboard images did not decode in the packaged chat')
   assert.deepEqual(bubbles, ['截图前 before🤭😤[小作]', [7, 5], '截图后 after', [1920, 1500]])
+  await checkSelectedTextCopy()
   await checkImageViewer()
   await evaluate("document.querySelector('.nwt-chat .emoji-scope > button').click()")
   await until(() => evaluate("document.querySelectorAll('.emoji-grid .emo').length === 99"), 'The full Classic palette did not open')
@@ -355,6 +424,33 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('.nwt-chat article .file-card').length"), 2)
   console.log('The packaged group roster opened the existing private chat with its file history and focused the composer.')
 
+  const dmName = 'Clipboard QA', groupName = '私聊入口验收'
+  const dm = recentRow(dmName), group = recentRow(groupName)
+  await recentAction(dmName, '置顶')
+  await until(() => evaluate(`${dm}?.classList.contains('pinned') && document.querySelector('.conv-list li button') === ${dm}`), 'Pin did not move this conversation to the top')
+  await recentAction(dmName, '取消置顶')
+  await until(() => evaluate(`!${dm}?.classList.contains('pinned')`), 'Unpin did not clear the indicator')
+  await recentAction(dmName, '免打扰')
+  await until(() => evaluate(`!!${dm}?.querySelector('[aria-label="静音"]')`), 'Mute did not update the conversation')
+  await recentAction(dmName, '取消免打扰')
+  await until(() => evaluate(`!${dm}?.querySelector('[aria-label="静音"]')`), 'Unmute did not clear the indicator')
+  await recentAction(dmName, '置顶')
+  await recentAction(dmName, '免打扰')
+  const historyKey = 'nwt:' + 'bc'.repeat(16)
+  const dmHistory = `window.pantry.getNwtHistory('native',${JSON.stringify(historyKey)},null)`
+  const beforeHide = (await evaluate(dmHistory)).messages
+  await recentAction(dmName, '从最近会话移除')
+  await until(() => evaluate(`!${dm} && !document.querySelector('.nwt-chat')`), 'Removed open conversation was still visible')
+  await evaluate('window.pantry.refreshNwt()')
+  assert.deepEqual((await evaluate(dmHistory)).messages, beforeHide)
+  assert.equal(await evaluate(`!!${dm}`), false)
+  await writeFile(join(profile, 'new-private-message'), '')
+  await until(() => evaluate(`${dm}?.textContent.includes('回到最近会话') && !!${dm}?.querySelector('.badge.muted')`), 'A fresh message did not restore the muted conversation and unread count')
+  assert.equal(await evaluate(`${dm}.classList.contains('pinned')`), true)
+  await evaluate(`${dm}.click()`)
+  await until(() => evaluate("document.querySelector('.nwt-chat')?.textContent.includes('回到最近会话')"), 'Restored conversation did not open')
+  await recentAction(groupName, '从最近会话移除')
+  await until(() => evaluate(`!${group}`), 'Removed group stayed in recent conversations')
   await evaluate(`(() => {
     const input = document.querySelector('.nwt-chat textarea.input')
     input.value = '明天再聊 See you tomorrow'
@@ -377,7 +473,6 @@ try {
   console.log('Copied two local files, checked the pending list, removed and canceled attachments, then verified both delivered files by content.')
   console.log('Packaged desktop displayed the Windows clipboard sample and a PNG larger than 8 MiB over the reverse connection after clicking Retry with the direct port still closed.')
   console.log('Packaged desktop kept a pasted PNG as a confirmed draft, canceled it, and sent exactly one inline image after explicit confirmation.')
-  const historyKey = 'nwt:' + 'bc'.repeat(16)
   const previousImages = await evaluate(`(async () => (await window.pantry.getNwt()).messages.flatMap(m => (m.parts ?? []).filter(p => p.kind === 'image' && p.state === 'ready').map(p => p.viewerId)))()`)
   assert.ok(previousImages.length >= 2)
   await evaluate("window.pantry.saveAppSettings({language:'zh-CN',closeToTray:false})")
@@ -403,13 +498,24 @@ try {
   assert.deepEqual(restored.messages.flatMap(m => (m.parts ?? []).filter(p => p.kind === 'image' && p.state === 'ready').map(p => p.viewerId)), previousImages)
   await until(() => evaluate("[...document.querySelectorAll('.nwt-chat .inline-image img')].some(i => i.naturalWidth === 1920)"), 'An archived picture depended on the disconnected sender')
   assert.equal(await evaluate("document.querySelector('.nwt-chat textarea').disabled"), true)
-  assert.equal(await evaluate("[...document.querySelectorAll('.conv-list .nwt-row')].some(b => b.querySelector('strong')?.textContent==='私聊入口验收')"), true)
+  assert.equal(await evaluate(`!!${group}`), false)
+  assert.equal(await evaluate(`${dm}?.classList.contains('pinned') && !!${dm}?.querySelector('[aria-label="静音"]')`), true)
   console.log('Full restart with networking off restored contacts, group, file cards, stable image references and the original picture bytes.')
   assert.equal(await evaluate("window.pantry.setNwtEnabled(true)"), 'ok')
   await until(() => evaluate("document.querySelector('.nwt-chat textarea')?.disabled === false"), 'A saved chat must be usable before the contact comes back online')
   assert.equal(await evaluate("window.pantry.getNwt().then(v => v.peers.find(p => p.name === 'Clipboard QA')?.online)"), false)
   await evaluate("window.pantry.refreshNwt()")
   assert.equal(await evaluate("document.querySelector('.nwt-chat h2')?.textContent"), 'Clipboard QA')
+  await evaluate("document.querySelector('.rail-btn[aria-label=通讯录]').click()")
+  await until(() => evaluate("!!document.querySelector('.directory-toggle')"), 'Directory did not reopen')
+  await evaluate("const toggle = document.querySelector('.directory-toggle'); if (toggle.getAttribute('aria-expanded') === 'false') toggle.click()")
+  await until(() => evaluate(`(() => {
+    const row = [...document.querySelectorAll('#compat-directory-members .nwt-row')].find(r => r.textContent.includes('私聊入口验收'))
+    if (row) row.click()
+    return !!row
+  })()`), 'Hidden recent group was missing from the directory')
+  await until(() => evaluate(`!!${group} && document.querySelector('.nwt-chat')?.textContent.includes('群记录 group history')`), 'Explicitly reopening the hidden group did not restore its history')
+  console.log('Recent menu preserved individual and group history, pin and mute across fresh messages and a restart.')
   console.log('Warm start kept the cached contact editable before the first presence reply.')
 } catch (error) {
   if (socket?.readyState === WebSocket.OPEN) {

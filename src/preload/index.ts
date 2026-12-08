@@ -80,6 +80,7 @@ const api: PantryApi = {
   respondNwtGroup: (gid, accept) => ipcRenderer.invoke(IpcChannels.nwtGroupAnswer, gid, accept),
   createNwtGroup: (name, invitees, groupId) => ipcRenderer.invoke(IpcChannels.nwtGroupCreate, name, invitees, groupId),
   getNwtHistory: (mode, key, before) => ipcRenderer.invoke(IpcChannels.nwtHistory, mode, key, before),
+  setNwtChatSetting: (mode, key, setting, enabled) => ipcRenderer.invoke(IpcChannels.nwtChatSetting, mode, key, setting, enabled),
   openNwtChat: (mode, key, fromGroup, messageId) => ipcRenderer.invoke(IpcChannels.nwtOpenChat, mode, key, fromGroup, messageId),
   getNwt: (known) => ipcRenderer.invoke(IpcChannels.nwtView, known),
   getNwtControl: () => ipcRenderer.invoke(IpcChannels.nwtControl),
