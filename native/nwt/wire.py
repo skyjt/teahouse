@@ -11,6 +11,7 @@ from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
 ID = re.compile(r"[0-9a-fA-F]{32}\Z")
+PROBE_INSTANCE = slice(95, 111)
 MAX_TEXT = 4096
 IMAGE_REF = re.compile(r"([1-9][0-9]{0,19})\|([0-9a-fA-F]{32})\Z")
 # Classic's shipped palettes refer to local artwork by ID or bare filename, with no file server.
@@ -79,7 +80,7 @@ def probe(kind, uid, instance, broadcast, discovery_port=9011, enet_port=9012):
     data[20:24] = socket.inet_aton(broadcast)
     struct.pack_into("!HHH", data, 24, discovery_port, enet_port, enet_port)
     data[30:62] = uid.encode("ascii")
-    data[95:111] = instance.encode("ascii")
+    data[PROBE_INSTANCE] = instance.encode("ascii")
     struct.pack_into("!I", data, 160, 500)
     data[164:168] = bytes.fromhex("00c00700")
     return bytes(data)

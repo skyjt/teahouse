@@ -59,6 +59,12 @@ void nwt_drop(ENetHost *host, int slot) {
     if (slot >= 0 && (size_t)slot < host->peerCount) enet_peer_reset(&host->peers[slot]);
 }
 void nwt_close(ENetHost *host) {
+    /* Send the application quit first, then notify every surviving transport direction. */
+    enet_host_flush(host);
+    for (size_t slot = 0; slot < host->peerCount; ++slot) {
+        ENetPeer *peer = &host->peers[slot];
+        if (peer->state == ENET_PEER_STATE_CONNECTED) enet_peer_disconnect(peer, 0);
+    }
     enet_host_flush(host);
     enet_host_destroy(host);
     enet_deinitialize();

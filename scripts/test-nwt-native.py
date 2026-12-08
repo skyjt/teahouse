@@ -137,6 +137,30 @@ class Client:
 
 
 class NativeTest(unittest.TestCase):
+    def test_quit_closes_both_directions_but_preserves_a_restarted_client(self):
+        uid, ip = "1" * 32, "127.0.0.2"
+        for restarted in (False, True):
+            with self.subTest(restarted=restarted), patch("endpoint.emit") as event:
+                ep = Endpoint.__new__(Endpoint)
+                ep.uid = "2" * 32
+                ep.slots = {slot: {"uid": uid, "ip": ip, "port": 9012} for slot in (1, 2)}
+                ep.by_uid, ep.present = {uid: 2}, {uid: ip}
+                ep.announced, ep.retry_at = {ip: (uid, 10, 9012)}, {}
+                ep.net, ep.groups, ep.files, ep.images = Mock(), Mock(), Mock(), Mock()
+                for slot, instance in ((1, "a" * 16), (2, ("b" if restarted else "a") * 16)):
+                    ep.on_data(slot, ep.slots[slot], probe(4, uid, instance, "127.255.255.255"))
+                ep.on_data(1, ep.slots[1], encode_payload(1017, doc("X_QUIT")))
+                if restarted:
+                    self.assertEqual(ep.slot_for(uid), 2)
+                    self.assertIn(ip, ep.announced)
+                    ep.net.drop.assert_called_once_with(1)
+                    event.assert_not_called()
+                else:
+                    self.assertIsNone(ep.slot_for(uid))
+                    self.assertNotIn(ip, ep.announced)
+                    self.assertEqual(set(call.args[0] for call in ep.net.drop.call_args_list), {1, 2})
+                    event.assert_called_once_with("offline", uid=uid)
+
     def test_320_simultaneous_native_sessions_exchange_data_in_both_directions(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reserve:
             reserve.bind(("127.0.0.1", 0))
