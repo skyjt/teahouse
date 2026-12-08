@@ -4,6 +4,7 @@ import base64
 import errno
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import queue
@@ -25,11 +26,12 @@ from xml.etree import ElementTree
 RUNTIME = Path(os.environ.get("NWT_TEST_RUNTIME", Path(__file__).resolve().parents[1] / "build/nwt-runtime"))
 sys.path.insert(0, str(RUNTIME))
 from endpoint import Endpoint
+from presence import PresenceChecks
 from native_transport import Transport
 from groups import Groups
 from images import MAX_IMAGE, ConnectFailure, ImageFailure, Images, download
 from files import Files, packet, frame, serve_stream
-from wire import FACE_IDS, STOCK_FACES, doc, fields, parse_doc, profile, read_content, text_doc
+from wire import FACE_IDS, STOCK_FACES, doc, fields, parse_doc, probe, profile, read_content, text_doc
 from wire_codec import decode_payload, encode_payload
 
 # PNG exported by classic 3.4.3055 after pasting a 7x5 Windows CF_DIB/CF_DIBV5 test pattern.
@@ -53,8 +55,8 @@ def fixture_png(width=1024, height=110):
 
 
 class Client:
-    def __init__(self, address, other, discovery, enet, folder):
-        self.uid = uuid.uuid4().hex
+    def __init__(self, address, other, discovery, enet, folder, uid=None, cached=()):
+        self.uid = uid or uuid.uuid4().hex
         self.process = subprocess.Popen(
             [sys.executable, "-I", "-B", "-u", str(RUNTIME / "endpoint.py")],
             stdin=subprocess.PIPE,
@@ -73,11 +75,14 @@ class Client:
                 stateFile=str(folder / self.uid),
                 bind=address,
                 interfaces=[dict(address=address, netmask="255.0.0.0")],
-                targets=[other],
+                targets=[other] if other else [],
+                cacheBatches=(len(cached) + 255) // 256,
                 discoveryPort=discovery,
                 enetPort=enet,
             )
         )
+        for i in range(0, len(cached), 256):
+            self.write({"op": "cacheContacts", "contacts": cached[i:i + 256]})
         self.take("ready")
 
     def read(self):
@@ -160,6 +165,7 @@ class NativeTest(unittest.TestCase):
 
     def test_single_discovery_reply_retries_without_starving_new_contacts(self):
         ep = Endpoint.__new__(Endpoint)
+        ep.checks, ep.present, ep.wanted = PresenceChecks(), {}, {}
         ep.slots, ep.pending_dials, ep.by_uid, ep.retry_at = {}, {}, {}, {}
         ep.announced = {str(i): (str(i), 10, 9012) for i in range(40)}
         ep.allowed = lambda ip: ip != "39"
@@ -183,6 +189,7 @@ class NativeTest(unittest.TestCase):
     def test_routed_probes_use_the_configured_networks_and_manual_addresses(self):
         endpoint = Endpoint.__new__(Endpoint)
         endpoint.temporary_ranges, endpoint.scan_ranges = OrderedDict(), set()
+        endpoint.cold_retries, endpoint.checks = 2, PresenceChecks()
         endpoint.beacon = Mock()
         interfaces = [{"address": "198.51.100.2", "netmask": "255.255.255.252"}]
         scope = {"interfaces": interfaces, "targets": ["203.0.113.7"],
@@ -196,6 +203,9 @@ class NativeTest(unittest.TestCase):
                          ["192.0.2.12", "203.0.113.7", "203.0.113.9"])
         endpoint.beacon.reset_mock()
         endpoint.announce()
+        checks = PresenceChecks()
+        checks.schedule(1, endpoint.targets, {})
+        checks.send_due(1, lambda ip, now: endpoint.allowed(ip), endpoint.beacon)
         self.assertEqual({c.args[0] for c in endpoint.beacon.call_args_list},
                          {"198.51.100.3", "203.0.113.7", "203.0.113.9"})
         endpoint.configure({"interfaces": interfaces})
@@ -208,6 +218,93 @@ class NativeTest(unittest.TestCase):
         endpoint.configure(scope)
         endpoint.configure({"interfaces": interfaces})
         self.assertFalse(endpoint.allowed("192.0.2.12"))
+
+    def test_thousand_cached_contacts_only_check_presence_and_prioritize_selected_uid(self):
+        ep = Endpoint({"uid": "a"*32, "nick": "cached", "bind": "127.0.0.1", "discoveryPort": 0,
+                       "enetPort": 0, "scanRanges": ["192.0.0.0/22", "198.51.100.0/24"]})
+        self.addCleanup(ep.close)
+        rows = [(format(i, '032x'), str(ip)) for i, ip in enumerate(ipaddress.ip_network("192.0.0.0/22").hosts(), 1)][:1000]
+        ep.restore_contacts(rows + [("b"*32, "203.0.113.8")])
+        now = 1000
+        with patch("endpoint.time.monotonic", return_value=now), patch.object(ep, "beacon") as sent:
+            ep.command({"op": "refreshPresence"})
+            for i in range(127):
+                ep.command({"op": "refreshPresence"})
+                ep.checks.send_due(now + i * .25, ep.should_probe, sent)
+            self.assertEqual([c.args[0] for c in sent.call_args_list], [ip for _, ip in rows])
+        replies = [(probe(2, uid, "0123456789abcdef", "0.0.0.0"), (ip, 9011)) for uid, ip in rows]
+        with patch.object(ep, "discovery") as sock, patch("endpoint.emit") as event, patch.object(ep.net, "connect", return_value=-1) as dial:
+            sock.recvfrom.side_effect = replies + [BlockingIOError(), BlockingIOError()]
+            for _ in range(8):
+                ep.discover()
+            ep.dial_contacts(time.monotonic())
+            dial.assert_not_called()
+            self.assertEqual(len(ep.present), 1000)
+            self.assertEqual(sum(c.args == ("present",) for c in event.call_args_list), 1000)
+            self.assertFalse(ep.awaiting_profiles)
+            uid, ip = rows[-1]
+            ep.command({"op": "openPeer", "uid": uid})
+            ep.dial_contacts(time.monotonic() + 1)
+            self.assertEqual([c.args for c in dial.call_args_list], [(ip, 9012)])
+            # The same office address starts reporting a different UID.
+            other = "c"*32
+            sock.recvfrom.side_effect = [(probe(2, other, "0123456789abcdef", "0.0.0.0"), (ip, 9011)), BlockingIOError()]
+            ep.discover()
+            self.assertNotIn(uid, ep.present)
+            event.assert_any_call("offline", uid=uid)
+            event.assert_any_call("discovered", uid=other, ip=ip)
+            self.assertIsNone(ep.resolve("nwt:" + uid))
+            ep.slots[1] = {"ip": ip, "uid": other}
+            with patch.object(ep, "send_to") as send:
+                self.assertEqual(ep.command({"op": "text", "target": "nwt:" + uid, "num": "7",
+                                             "text": "private"}), "peer-unreachable")
+                send.assert_not_called()
+            ep.slots.clear()
+            # Removing a configured range stops queued checks for it as well.
+            ep.configure({"scanRanges": ["198.51.100.0/24"]})
+            ep.checks.schedule(now + 200, [], {}, force=True)
+            with patch.object(ep, "beacon") as outside:
+                for i in range(126):
+                    ep.checks.send_due(now + 200 + i * .25, ep.should_probe, outside)
+                outside.assert_not_called()
+
+    def test_missed_checks_back_off_but_a_manual_refresh_can_recheck(self):
+        checks = PresenceChecks()
+        checks.addresses["a"*32] = "192.0.2.60"
+        beacon = Mock()
+        def run(second, force=False):
+            checks.schedule(second, [], {}, force)
+            checks.send_due(second, lambda ip, now: True, beacon)
+        for second in (100, 160, 220):
+            run(second)
+        self.assertEqual(beacon.call_count, 2)
+        run(221, True)
+        self.assertEqual(beacon.call_count, 3)
+        run(222, True)
+        self.assertEqual(beacon.call_count, 3)
+
+    def test_cached_chat_before_sweep_reaches_one_peer_and_receives_reply(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as d, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as n:
+                d.bind(("127.0.0.1", 0))
+                n.bind(("127.0.0.1", 0))
+                discovery, enet = d.getsockname()[1], n.getsockname()[1]
+            auid, buid = "e"*32, "f"*32
+            backlog = [(format(i, "032x"), "127.13.%d.%d" % divmod(i, 256)) for i in range(1000)]
+            a = Client("127.0.0.1", None, discovery, enet, folder, auid, backlog + [(buid, "127.0.0.2")])
+            self.addCleanup(a.close)
+            b = Client("127.0.0.2", None, discovery, enet, folder, buid, backlog + [(auid, "127.0.0.1")])
+            self.addCleanup(b.close)
+            start = time.monotonic()
+            self.assertEqual(a.request("text", target="nwt:" + buid, num="701", text="缓存 first 🙂"), "ok")
+            self.assertEqual(b.take("message", uid=auid, num="701")["text"], "缓存 first 🙂")
+            self.assertEqual(a.take("ack", uid=buid)["num"], "701")
+            self.assertLess(time.monotonic() - start, 8)
+            self.assertEqual(b.request("text", target="nwt:" + auid, num="702", text="收到"), "ok")
+            self.assertEqual(a.take("message", uid=buid, num="702")["text"], "收到")
+            self.assertEqual(a.request("nudge", target="nwt:" + buid), "ok")
+            b.take("nudge", uid=auid)
 
     def test_classic_wire_vectors(self):
         for cmd, value, hex_packet in (

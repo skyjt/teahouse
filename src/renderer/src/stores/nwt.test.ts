@@ -133,3 +133,22 @@ it('restores offline chats, contacts without messages and read counts without wa
   expect(store.recent.filter(c => c.id==='compat:'+key)).toHaveLength(1)
   expect(store.byKey.get(key)?.name).toBe('新昵称')
 })
+
+it('merges presence changes into the cached directory without requesting unchanged history again', async () => {
+  const first = { uid: 'a'.repeat(32), ip: '192.0.2.1', name: '缓存姓名', group: '', seen: 5, online: false, client: 'nwt' } as const
+  const second = { ...first, uid: 'b'.repeat(32), ip: '192.0.2.2' }
+  const fields = { mode: 'native', running: true, error: '', messages: [], targets: [], historyRevision: 4 }
+  const getNwt = vi.fn().mockResolvedValueOnce({ ...fields, peers: [first, second], peersRevision: 1, history: [{ contact: first, opened: 1, revision: 0, unread: 0 }] })
+    .mockResolvedValueOnce({ ...fields, peersRevision: 2, peersDelta: true, peers: [{ ...second, online: true }] })
+    .mockResolvedValueOnce({ ...fields, peersRevision: 2, peersDelta: true, peers: [] })
+  vi.stubGlobal('window', { pantry: { getNwt } })
+  const s = useNwtStore()
+  await s.reload()
+  await s.reload()
+  expect(getNwt).toHaveBeenLastCalledWith({ mode: 'native', historyRevision: 4, peersRevision: 1 })
+  const old = s.view.peers
+  await s.reload()
+  expect(s.view.peers).toBe(old)
+  expect(s.directoryPeers.map(p => [p.uid, p.online])).toEqual([[second.uid, true], [first.uid, false]])
+  expect(s.recent[0].peer.name).toBe('缓存姓名')
+})

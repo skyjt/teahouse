@@ -99,6 +99,8 @@ export class NwtHistory {
       delete profile.offlineMembers
     } else {
       delete profile.profilePending
+      delete profile.presencePending
+      delete profile.chatConnected
       delete profile.nativeOnly
     }
     const signature = JSON.stringify(profile)
@@ -112,7 +114,7 @@ export class NwtHistory {
         WHERE profile<>excluded.profile OR opened<excluded.opened`
       ).run(this.mode, key, json, time)
       this.profiles.set(key, signature)
-      if (result.changes) this.entries = undefined
+      if (result.changes) { this.entries = undefined; this.revision++ }
     })
   }
 
@@ -196,8 +198,10 @@ export class NwtHistory {
           key,
           row.seq
         ).changes
-      )
+      ) {
         this.entries = undefined
+        this.revision++
+      }
     })
   }
 

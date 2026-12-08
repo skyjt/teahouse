@@ -13,6 +13,7 @@ export const nwtErrors: Record<Exclude<NwtResult, 'ok'>, string> = {
   'group-unavailable': '请填写群名，并选择 1 至 32 名支持群聊的在线内网通联系人。',
   'group-limit': '内网通群数量已达上限。',
   'partial-group': '消息只向部分群成员发出。',
+  'peer-unreachable': '未能连接这位联系人，请确认对方在线后重试。',
   'members-offline': '其他群成员均离线，消息仍在输入框中。',
   'rate-limited': '震动发送过于频繁，请稍后再试。',
   'native-only': '已发现内网通设备，尚未收到飞鸽/飞秋互通应答。请检查对方的互通设置。',

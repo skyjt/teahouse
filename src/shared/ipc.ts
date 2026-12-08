@@ -834,7 +834,7 @@ export interface PantryApi {
   createNwtGroup(name: string, invitees: string[], groupId?: string): Promise<NwtResult>
   getNwtHistory(mode: NwtMode, key: string, before: number | null): Promise<NwtHistoryPage | undefined>
   openNwtChat(mode: NwtMode, key: string, fromGroup?: string, messageId?: string): Promise<void>
-  getNwt(): Promise<NwtView>
+  getNwt(known?: { mode?: NwtMode; historyRevision?: number; peersRevision?: number }): Promise<NwtView>
   getNwtControl(): Promise<NwtControlState>
   checkNwtAvailability(): Promise<NwtResult>
   completeNwtGuide(): Promise<boolean>

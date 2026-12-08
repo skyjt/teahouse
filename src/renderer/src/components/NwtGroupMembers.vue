@@ -33,7 +33,7 @@ onMounted(() => dialog.value?.showModal())
           <GroupMemberIdentity :name="m.name" :self="m.self"
             :detail="m.self ? tr('我') : [m.peer?.online ? tr('在线') : tr('离线'), m.peer?.ip || m.id.slice(0, 8)].join(' · ')"
             @chat="emit('chat', m.id)">
-            <AvatarMark class="avatar" :avatar="-1" :name="m.name" :compat-photo="m.peer ? nwtAvatarUrl(m.peer) : ''"
+            <AvatarMark class="avatar" :avatar="-1" :name="m.name" :compat-ready="m.peer?.chatConnected" :compat-photo="m.peer ? nwtAvatarUrl(m.peer) : ''"
               :presence="m.self || m.peer?.online ? 'online' : 'offline'" />
             <template v-if="!m.self && m.peer?.client === 'nwt'" #mark><NwtMark :size="15" /></template>
           </GroupMemberIdentity>

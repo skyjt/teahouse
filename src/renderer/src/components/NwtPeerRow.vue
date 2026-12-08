@@ -14,7 +14,7 @@ defineEmits<{ open: [ip: string] }>()
   <button type="button" class="nwt-row" :class="{ active }" :aria-current="active ? 'true' : undefined"
     @click="$emit('open', nwtKey(peer))">
     <GroupAvatar v-if="isNwtGroup(peer)" class="avatar" :icon-size="22" />
-    <AvatarMark v-else class="avatar" :name="peer.name" :avatar="-1" :compat-photo="nwtAvatarUrl(peer)" :presence="peer.profilePending ? undefined : peer.online ? 'online' : 'offline'" />
+    <AvatarMark v-else class="avatar" :name="peer.name" :avatar="-1" :compat-ready="peer.chatConnected" :compat-photo="nwtAvatarUrl(peer)" :presence="peer.profilePending || peer.presencePending ? undefined : peer.online ? 'online' : 'offline'" />
     <span class="details">
       <span class="line">
         <strong :title="peer.name">{{ peer.name }}</strong>

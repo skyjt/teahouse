@@ -15,9 +15,11 @@ import time
 import uuid
 from collections import OrderedDict
 from pathlib import Path
+from itertools import chain
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from native_transport import Transport
+from presence import PresenceChecks
 from files import Files
 from images import Images, MAX_IMAGE
 from groups import Groups
@@ -43,8 +45,10 @@ def emit(event, **data):
     print(json.dumps(dict(event=event, **data), ensure_ascii=True, separators=(",", ":")), flush=True)
 
 
-MAX_CONTACTS = 512
+MAX_CONTACTS = 4096
 PRESENCE_TTL = 660
+CACHED_PRESENCE_TTL = 150
+CHAT_CONNECT_TIMEOUT = 16
 
 
 class Endpoint:
@@ -58,6 +62,12 @@ class Endpoint:
         self.temporary_ranges = OrderedDict()
         self.scan_ranges = set()
         self.networks, self.targets = [], set()
+        self.checks = PresenceChecks()
+        self.present = {}  # UID -> IP, confirmed in this process
+        self.unchecked = set()
+        self.wanted = {}  # UID -> deadline for an on-demand chat connection
+        self.waiting = []
+        self.last_manual_refresh = -10
         self.configure(conf)
         bind = conf.get("bind", "0.0.0.0")
         self.discovery = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -77,6 +87,7 @@ class Endpoint:
         self.files = Files(bind, emit, self.send_to)
         self.images = Images(bind, self.image_complete, self.request_image_reverse, self.avatar_complete)
         self.next_announce = 0
+        self.cold_retries = 2
         self.next_heartbeat = 0
 
     def configure(self, data):
@@ -141,11 +152,40 @@ class Endpoint:
             pass
 
     def announce(self):
-        for ip in self.targets | {
-            str(n.network.broadcast_address) for n in self.networks if n.network.prefixlen < 31
-        }:
+        for ip in {str(n.network.broadcast_address) for n in self.networks if n.network.prefixlen < 31}:
             self.beacon(ip)
-        self.next_announce = time.monotonic() + 5
+        if self.cold_retries and not self.checks.addresses:
+            self.cold_retries -= 1
+            self.next_announce = time.monotonic() + 5
+        else:
+            self.next_announce = time.monotonic() + 300
+
+    def restore_contacts(self, contacts):
+        for uid, ip in contacts:
+            if uid != self.uid and valid_id(uid):
+                try:
+                    address = ipaddress.IPv4Address(ip)
+                except (ValueError, TypeError):
+                    continue
+                if str(address) == ip and uid not in self.present and uid not in self.by_uid:
+                    self.checks.addresses[uid] = ip
+                    self.unchecked.add(uid)
+        self.checks.next_round = 0
+
+    def should_probe(self, ip, now):
+        if not self.allowed(ip):
+            return False
+        card = self.announced.get(ip)
+        return not card or (card[0] not in self.by_uid and now - card[1] >= 60)
+
+    def drop_presence(self, uid, ip):
+        if self.present.get(uid) == ip:
+            del self.present[uid]
+        self.awaiting_profiles.discard(uid)
+        self.wanted.pop(uid, None)
+        self.retry_at.pop(ip, None)
+        if uid not in self.by_uid:
+            emit("offline", uid=uid)
 
     def discover(self):
         for _ in range(128):
@@ -167,14 +207,33 @@ class Endpoint:
             if ip not in self.announced and len(self.announced) >= MAX_CONTACTS:
                 continue
             now = time.monotonic()
+            active = self.slots.get(self.slot_for(uid))
+            if active and active["ip"] != ip:
+                continue
             previous = self.announced.get(ip)
-            self.announced[ip] = (uid, now, ports[1])
             if previous and previous[0] != uid:
-                self.awaiting_profiles.discard(previous[0])
-                if previous[0] not in self.by_uid:
-                    emit("offline", uid=previous[0])
-                self.retry_at.pop(ip, None)
-            if uid not in self.by_uid and uid not in self.awaiting_profiles:
+                for slot, peer in list(self.slots.items()):
+                    if peer.get("uid") == previous[0] and peer["ip"] == ip:
+                        self.net.drop(slot)
+                        self.forget(slot)
+                self.drop_presence(previous[0], ip)
+            self.announced[ip] = (uid, now, ports[1])
+            self.checks.retry.pop(ip, None)
+            if uid in self.checks.addresses:
+                self.unchecked.discard(uid)
+                old_ip = self.checks.addresses[uid]
+                if old_ip != ip and self.announced.get(old_ip, (None,))[0] == uid:
+                    self.announced.pop(old_ip)
+                    self.retry_at.pop(old_ip, None)
+                self.checks.addresses[uid] = ip
+                if self.present.get(uid) != ip and not active:
+                    # Classic often initiates its own session immediately after answering discovery.
+                    self.retry_at[ip] = (now + 0.5, 3)
+                    emit("present", uid=uid, ip=ip)
+                    if self.groups.needs_connection(uid):
+                        self.wanted[uid] = now + 60
+                self.present[uid] = ip
+            elif uid not in self.by_uid and uid not in self.awaiting_profiles:
                 self.awaiting_profiles.add(uid)
                 emit("discovered", uid=uid, ip=ip)
             if kind == 1:
@@ -187,13 +246,33 @@ class Endpoint:
             if now - started >= 20:
                 self.net.drop(slot)
                 del self.pending_dials[slot]
-        busy = {s["ip"] for s in self.slots.values()}
-        busy.update(ip for ip, _ in self.pending_dials.values())
+        priority_ips = {self.present[u] for u in self.wanted if u in self.present}
+        busy = {ip for ip, _ in self.pending_dials.values()}
+        incomplete = set()
+        for peer in self.slots.values():
+            ip = peer["ip"]
+            # Classic can leave one inbound direction waiting for READY after a rapid restart.
+            # Allow one outbound direction for the selected contact while that handshake finishes.
+            if peer.get("uid") or ip not in priority_ips or now - peer.get("progress", peer["at"]) < 7 or ip in incomplete:
+                busy.add(ip)
+            incomplete.add(ip)
         self.next_dial = now + 0.25
         if len(self.pending_dials) >= 64:
             return
+        for uid, deadline in self.wanted.items():
+            ip = self.checks.addresses.get(uid)
+            if (uid not in self.present and now < deadline and ip and self.allowed(ip)
+                    and now - self.checks.last_probe.get(ip, now) >= 2):
+                self.beacon(ip)
+                self.checks.last_probe[ip] = now
         attempted = []
-        for ip, (uid, seen, port) in self.announced.items():
+        preferred = (self.present[u] for u in self.wanted if self.present.get(u) in self.announced)
+        for ip in chain(preferred, self.announced):
+            uid, seen, port = self.announced[ip]
+            if uid in self.checks.addresses and uid not in self.wanted:
+                continue
+            if uid not in self.wanted and len(self.pending_dials) >= 48:
+                break  # Leave room for a conversation the user has just opened.
             if ip in busy or uid in self.by_uid or now - seen >= PRESENCE_TTL:
                 continue
             due, delay = self.retry_at.get(ip, (0, 3))
@@ -241,6 +320,7 @@ class Endpoint:
                 self.by_uid[uid] = other
                 return
         del self.by_uid[uid]
+        self.present.pop(uid, None)
         self.groups.disconnected(uid)
         self.files.forget_pictures(uid)
         self.images.forget(uid)
@@ -262,6 +342,11 @@ class Endpoint:
             return
         s["uid"] = uid
         self.by_uid[uid] = slot
+        self.present[uid] = s["ip"]
+        self.checks.addresses[uid] = s["ip"]
+        self.checks.retry.pop(s["ip"], None)
+        self.unchecked.discard(uid)
+        self.wanted.pop(uid, None)
         self.awaiting_profiles.discard(uid)
         self.retry_at.pop(s["ip"], None)
         self.publish_peer(s)
@@ -326,6 +411,7 @@ class Endpoint:
                 self.forget(slot)
                 return
             s["card"] = card[1]
+            s["progress"] = time.monotonic()
             self.register(slot, s)
             return
         if len(payload) < 8:
@@ -341,6 +427,7 @@ class Endpoint:
             name = root.findtext("INFO/NAME", "").strip()[:128]
             if not name:
                 return
+            s["progress"] = time.monotonic()
             try:
                 port = socket.ntohs(int(root.findtext("NET/FILE_TRAN_TCP_PORT", "0")))
             except (ValueError, OverflowError):
@@ -364,6 +451,7 @@ class Endpoint:
         if cmd == 1018:
             uid = root.findtext("USER_ID", "").lower()
             if valid_id(uid) and s.get("ready", uid) == uid:
+                s["progress"] = time.monotonic()
                 s["ready"] = uid
                 self.register(slot, s)
             return
@@ -456,6 +544,8 @@ class Endpoint:
         if now >= self.next_announce:
             self.announce()
         self.discover()
+        self.checks.schedule(now, self.targets, self.by_uid)
+        self.checks.send_due(now, self.should_probe, self.beacon)
         for kind, slot, ip, port, payload in self.net.events():
             if kind == 1:
                 self.pending_dials.pop(slot, None)
@@ -483,8 +573,13 @@ class Endpoint:
             elif kind == 3 and slot in self.slots:
                 s = self.slots[slot]
                 self.on_data(slot, s, payload)
-        if now >= self.next_dial:
+        if now >= self.next_dial and (self.awaiting_profiles or self.wanted or self.pending_dials):
             self.dial_contacts(now)
+        for item in self.waiting[:]:
+            deadline, needed, message = item
+            if now >= deadline or all(uid in self.by_uid for uid in needed):
+                self.waiting.remove(item)
+                self.reply(message)
         if now >= self.next_heartbeat:
             for slot, s in list(self.slots.items()):
                 if not self.allowed(s["ip"]) or (not s.get("uid") and now - s["at"] > 25):
@@ -493,12 +588,20 @@ class Endpoint:
                 else:
                     self.send_slot(slot, 1016, doc("X_HEARTBEAT"))
             for ip, (uid, t, _) in list(self.announced.items()):
-                if now - t > PRESENCE_TTL:
+                ttl = CACHED_PRESENCE_TTL if uid in self.checks.addresses and uid not in self.by_uid else PRESENCE_TTL
+                if now - t > ttl or not self.allowed(ip):
                     del self.announced[ip]
-                    self.retry_at.pop(ip, None)
-                    self.awaiting_profiles.discard(uid)
-                    if self.slot_for(uid) is None:
-                        emit("offline", uid=uid)
+                    self.drop_presence(uid, ip)
+            absent = []
+            for uid in self.unchecked:
+                ip = self.checks.addresses[uid]
+                if not self.allowed(ip) or now - self.checks.last_probe.get(ip, now) >= 8 or (
+                        ip in self.announced and self.announced[ip][0] != uid):
+                    absent.append(uid)
+            self.unchecked.difference_update(absent)
+            for i in range(0, len(absent), 256):
+                emit("absent", uids=absent[i:i + 256])
+            self.wanted = {u: deadline for u, deadline in self.wanted.items() if deadline > now}
             # A simultaneous ENet connection can disappear after READY but before its first roster reply.
             for uid in self.by_uid:
                 self.groups.synchronize(uid)
@@ -507,8 +610,67 @@ class Endpoint:
         self.files.tick()
         self.images.tick()
 
+    def prioritize(self, uid, now):
+        ip = self.checks.addresses.get(uid)
+        if uid in self.by_uid or not ip or not self.allowed(ip):
+            return False
+        if self.wanted.get(uid, 0) <= now:
+            if self.present.get(uid) != ip:
+                self.retry_at.pop(ip, None)
+                self.beacon(ip)
+                self.checks.last_probe[ip] = now
+            else:
+                self.retry_at[ip] = (min(now + 0.5, self.retry_at.get(ip, (0, 3))[0]), 3)
+            self.next_dial = 0
+        self.wanted[uid] = now + CHAT_CONNECT_TIMEOUT
+        return True
+
+    def recipients(self, m):
+        op, target = m.get("op"), m.get("target", "")
+        if op in ("text", "sendImage", "offer", "nudge"):
+            if target.startswith("nwt:"):
+                return [target[4:]]
+            if target.startswith("group:"):
+                members = self.groups.items.get(target[6:], {}).get("members", ())
+                return [uid for uid in members if uid in self.present]
+        if op == "groupCreate":
+            return m.get("invitees", ())
+        if op == "groupAnswer":
+            return [self.groups.items.get(m.get("gid"), {}).get("owner")]
+        if op == "loadImage":
+            return [m.get("uid")]
+        return ()
+
+    def submit(self, m):
+        now = time.monotonic()
+        needed = {u for u in self.recipients(m) if u != self.uid and self.prioritize(u, now)}
+        if needed and len(self.waiting) < 128:
+            self.waiting.append((now + CHAT_CONNECT_TIMEOUT, needed, m))
+        else:
+            self.reply(m)
+
+    def reply(self, m):
+        try:
+            result = self.command(m)
+        except (OSError, ValueError, KeyError, TypeError):
+            result = "file-unavailable" if m.get("op") in ("offer", "save") else "network"
+        if "req" in m:
+            emit("reply", req=m["req"], result=result)
+
     def command(self, m):
         op = m.get("op")
+        if op == "cacheContacts":
+            self.restore_contacts(m["contacts"])
+            return "ok"
+        if op == "openPeer":
+            self.prioritize(m.get("uid"), time.monotonic())
+            return "ok"
+        if op == "refreshPresence":
+            now = time.monotonic()
+            if now - self.last_manual_refresh >= 10:
+                self.checks.schedule(now, self.targets, self.by_uid, force=True)
+                self.last_manual_refresh = now
+            return "ok"
         if op == "loadAvatar":
             uid, digest = m.get("uid"), m.get("key")
             if not valid_id(uid) or not valid_id(digest):
@@ -531,13 +693,17 @@ class Endpoint:
                 self.feedback(self.slots[slot], "media", "消息中的图片未能显示，请用发送文件重发原图。")
             return "ok"
         if op == "configure":
+            old_networks, old_targets, old_ranges = self.networks, self.targets, self.scan_ranges
             self.configure(m)
+            if self.networks != old_networks:
+                self.next_announce = 0
+            if self.networks != old_networks or self.targets != old_targets or self.scan_ranges != old_ranges:
+                self.checks.next_round = 0
             nick = m.get("nick", self.nick)
             if isinstance(nick, str) and nick.strip() and nick[:128] != self.nick:
                 self.nick = nick[:128]
                 for slot in self.slots:
                     self.send_slot(slot, 1000, profile(self.nick, self.corp, self.files.port, self.images.port))
-            self.announce()
             return "ok"
         if op == "scanRange":
             # The single-range button starts a scan before the settings window saves the CIDR.
@@ -606,7 +772,7 @@ class Endpoint:
             else:
                 s = self.resolve(target)
                 if not s:
-                    return "disabled"
+                    return "peer-unreachable" if target.startswith("nwt:") else "disabled"
                 others = reachable = [s["uid"]]
             image = None
             if op == "sendImage":
@@ -634,7 +800,7 @@ class Endpoint:
             return "partial-group" if delivered else "network"
         s = self.resolve(target)
         if not s:
-            return "disabled"
+            return "peer-unreachable" if target.startswith("nwt:") else "disabled"
         if op == "offer":
             if not s.get("filePort"):
                 return "file-unavailable"
@@ -648,7 +814,7 @@ class Endpoint:
         return "disabled"
 
     def close(self):
-        for slot in self.slots:
+        for slot in self.by_uid.values():
             self.send_slot(slot, 1017, doc("X_QUIT"))
         self.images.close()
         self.files.close()
@@ -686,8 +852,17 @@ def run():
     init = commands.get()
     if not init or len(init) > 65536:
         return
-    endpoint = Endpoint(json.loads(init))
+    conf = json.loads(init)
+    endpoint = Endpoint(conf)
     try:
+        for _ in range(conf.get("cacheBatches", 0)):
+            line = commands.get()
+            if not line:
+                return
+            batch = json.loads(line)
+            if batch.get("op") != "cacheContacts":
+                return
+            endpoint.restore_contacts(batch["contacts"])
         emit("ready")
         for group in endpoint.groups.items.values():
             endpoint.groups.publish(group)
@@ -702,12 +877,7 @@ def run():
             m = json.loads(line)
             if m.get("op") == "stop":
                 return
-            try:
-                result = endpoint.command(m)
-            except (OSError, ValueError, KeyError, TypeError):
-                result = "file-unavailable" if m.get("op") in ("offer", "save") else "network"
-            if "req" in m:
-                emit("reply", req=m["req"], result=result)
+            endpoint.submit(m)
     finally:
         endpoint.close()
 

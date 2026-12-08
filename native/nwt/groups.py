@@ -120,6 +120,11 @@ class Groups:
             if uid != self.uid:
                 self.send(uid, 3003, payload)
 
+    def needs_connection(self, uid):
+        # Owners supply the authoritative roster. A pending invitation is delivered on reconnect.
+        return any((g["owner"] == uid and g["state"] in ("joined", "waiting"))
+                   or (g["owner"] == self.uid and uid in g.get("pending", ())) for g in self.items.values())
+
     def connected(self, uid):
         self.synchronize(uid)
         for g in self.items.values():

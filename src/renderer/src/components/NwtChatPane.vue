@@ -6,6 +6,7 @@ import {
   NWT_MAX_INLINE_IMAGE_BYTES,
   canRetryNwtImage,
   isNwtGroup,
+  isKnownNwtPeer,
   nwtAvatarUrl,
   nwtKey,
   nwtImageFailureText,
@@ -108,12 +109,16 @@ const bubbles = computed(() => messages.value.flatMap<DisplayBubble>(m => {
       : part.kind === 'unavailable' ? (part.image ? 'native-image-unavailable' : 'native-media') : undefined) as NwtMessage['notice']
   })).filter(part => part.text || part.imageKey || part.loadingImage || part.imageError || part.notice || part.file)
 }))
-const available = computed(() => props.view.running && props.peer.online && !direct.value?.nativeOnly &&
+const knownDirect = computed(() => props.view.mode === 'native' && isKnownNwtPeer(direct.value))
+const available = computed(() => (props.view.running || (props.view.starting === true && knownDirect.value)) &&
+  (props.peer.online || knownDirect.value) && !direct.value?.nativeOnly &&
   (!group.value || group.value.state === 'joined' && !waitingForMember.value))
 const composerStatus = computed(() => {
+  if (props.view.starting && knownDirect.value || direct.value?.presencePending) return tr('正在确认在线状态，可以直接发消息。')
   if (!props.view.running) return tr(props.view.startupIssue
     ? nwtErrors[props.view.startupIssue] : '内网通兼容未运行，请在「设置 → 网络」中查看。')
   if (direct.value?.profilePending) return tr('已收到发现回应，正在连接对方并获取昵称。')
+  if (!props.peer.online && knownDirect.value) return tr('对方当前离线，发送时会重新连接。')
   if (!props.peer.online) return tr(group.value
     ? '其他群成员均离线，有人上线后即可发送。' : '对方离线，上线后才能发送消息。')
   return group.value?.offlineMembers ? tr('部分群成员离线') : ''
@@ -437,7 +442,7 @@ function onKey(event: KeyboardEvent): void {
   <section class="chat nwt-chat" :aria-label="tr('兼容会话')">
     <header class="head">
       <GroupAvatar v-if="group" class="head-avatar" :icon-size="24" />
-      <AvatarMark v-else class="head-avatar" :name="peer.name" :avatar="-1" :compat-photo="nwtAvatarUrl(peer)" :presence="direct?.profilePending ? undefined : peer.online ? 'online' : 'offline'" />
+      <AvatarMark v-else class="head-avatar" :name="peer.name" :avatar="-1" :compat-ready="direct?.chatConnected" :compat-photo="nwtAvatarUrl(peer)" :presence="direct?.profilePending || direct?.presencePending ? undefined : peer.online ? 'online' : 'offline'" />
       <div class="title-text">
         <div class="peer-heading">
           <h2 class="title" :title="peer.name">{{ peer.name }}</h2>
@@ -449,7 +454,7 @@ function onKey(event: KeyboardEvent): void {
           <template v-if="group.pendingInvitations"> · {{ tr('{0} 人待接受邀请', { 0: group.pendingInvitations }) }}</template>
         </span>
         <span v-else class="subtitle" :title="direct?.ip">
-          <span class="state-word" :class="{ on: peer.online }">{{ direct?.profilePending ? tr('等待资料') : peer.online ? tr('在线') : tr('离线') }}</span>
+          <span class="state-word" :class="{ on: peer.online }">{{ direct?.profilePending ? tr('等待资料') : direct?.presencePending || view.starting && knownDirect ? tr('待确认') : peer.online ? tr('在线') : tr('离线') }}</span>
           <template v-if="direct?.ip"> · {{ direct.ip }}</template>
         </span>
       </div>
@@ -550,7 +555,7 @@ function onKey(event: KeyboardEvent): void {
             :aria-label="tr('输入消息')"
             :placeholder="available ? tr('输入消息…') : undefined"
             :title="available ? tr(pasteHint) : undefined"
-            :aria-describedby="available ? 'nwt-composer-send-hint' : 'nwt-composer-status'"
+            :aria-describedby="[composerStatus && 'nwt-composer-status', available && 'nwt-composer-send-hint'].filter(Boolean).join(' ')"
             @keydown="onKey"
             @paste="onPaste"
             @compositionstart="composing = true"
