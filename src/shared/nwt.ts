@@ -11,6 +11,10 @@ export interface NwtPeer {
   /** Native discovery is fresh but the IP Messenger chat channel has not answered. */
   nativeOnly?: true
   profilePending?: boolean
+  /** Restored from disk, waiting for this process to check the contact. */
+  presencePending?: boolean
+  /** A live native session can fetch a previously uncached photo. */
+  chatConnected?: boolean
   uid?: string
   /** MD5 advertised by Classic for this peer's custom photo. */
   avatarDigest?: string
@@ -35,6 +39,10 @@ export interface NwtGroup {
 
 export type NwtContact = NwtPeer | NwtGroup
 export function isNwtGroup(contact: NwtContact): contact is NwtGroup { return 'kind' in contact }
+/** The full native handshake records capabilities even when the peer supports no file transfer. */
+export function isKnownNwtPeer(p: NwtContact | undefined): p is NwtPeer & { uid: string } {
+  return !!p && !isNwtGroup(p) && p.client === 'nwt' && !!p.uid && !!p.ip && typeof p.supportsFile === 'boolean'
+}
 const photoId = /^[a-f0-9]{32}$/
 export function nwtAvatarUrl(contact: NwtContact): string {
   if (isNwtGroup(contact) || contact.client !== 'nwt' || !contact.uid || !contact.avatarDigest ||
@@ -134,6 +142,9 @@ export interface NwtHistoryPage { messages: NwtMessage[]; before: number | null 
 export interface NwtView {
   history?: NwtHistoryEntry[]
   historyRevision?: number
+  peersRevision?: number
+  peersDelta?: boolean
+  starting?: boolean
   historyStorageError?: boolean
   selfUid?: string
   mode?: NwtMode
@@ -151,7 +162,7 @@ export interface NwtView {
 
 export interface NwtClipboardFile { path: string; name: string; size: number; directory: boolean }
 
-export type NwtResult = NwtEnableIssue | 'ok' | 'invalid-target' | 'too-many' | 'disabled' | 'native-only' | 'invalid-text' | 'encoding' | 'network' | 'file-port-busy' | 'image-unavailable' | 'file-unavailable' | 'directory-unsupported' | 'offer-limit' | 'members-offline' | 'partial-group' | 'group-unavailable' | 'group-limit' | 'rate-limited'
+export type NwtResult = NwtEnableIssue | 'ok' | 'invalid-target' | 'too-many' | 'disabled' | 'native-only' | 'invalid-text' | 'encoding' | 'network' | 'file-port-busy' | 'image-unavailable' | 'file-unavailable' | 'directory-unsupported' | 'offer-limit' | 'members-offline' | 'peer-unreachable' | 'partial-group' | 'group-unavailable' | 'group-limit' | 'rate-limited'
 
 /** Capabilities of the classic client’s IP Messenger transport, independently of its native protocol. */
 export const nwtCapabilities = {

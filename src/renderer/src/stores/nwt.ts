@@ -66,8 +66,19 @@ export const useNwtStore = defineStore('nwt', () => {
   let unsubscribe: (() => void) | undefined
   async function reload(): Promise<void> {
     const run = ++generation
-    const next = await window.pantry.getNwt()
+    const previous = view.value
+    const next = await window.pantry.getNwt({ mode: previous.mode, historyRevision: previous.historyRevision, peersRevision: previous.peersRevision })
     if (run !== generation) return
+    if (next.mode === previous.mode) {
+      if (next.history === undefined && next.historyRevision !== undefined && next.historyRevision === previous.historyRevision) next.history = previous.history
+      if (next.peersDelta) {
+        if (next.peers.length) {
+          const peers = new Map(previous.peers.map(p => [p.uid, p]))
+          for (const p of next.peers) peers.set(p.uid, p)
+          next.peers = [...peers.values()]
+        } else next.peers = previous.peers
+      }
+    }
     view.value = next
     if (activeKey.value && !byKey.value.has(activeKey.value)) activeKey.value = ''
   }

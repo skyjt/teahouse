@@ -4,7 +4,7 @@
 #include <string.h>
 
 /* Classic may keep an inbound and an outbound connection for the same contact. */
-#define PEERS (2 * 512)
+#define PEERS (2 * 1024)
 #define FRAME_LIMIT (64 * 1024)
 
 ENetHost *nwt_open(const char *ip, uint16_t port) {

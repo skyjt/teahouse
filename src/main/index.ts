@@ -367,6 +367,7 @@ if (!gotLock) {
   })
   let nwt: NativeSession | NwtSession = legacyNwt
   const currentNwtHistory = () => nwt === nativeNwt ? nativeHistory : legacyHistory
+  let nwtBoot: Promise<unknown> | undefined
   let nwtChanging: Promise<unknown> = Promise.resolve()
   let nwtEnableIssue: NwtEnableIssue | null = null
   let nwtStartupIssue: NwtEnableIssue | undefined
@@ -1364,7 +1365,7 @@ if (!gotLock) {
       name: sourceName
     })
     if (accepted.length === 0) return
-    nativeNwt.refresh()
+    nativeNwt.configure()
     rangeScanner?.sync()
     broadcastSettings()
   }
@@ -1634,7 +1635,7 @@ if (!gotLock) {
       rangeSync?.start()
       rangeScanner = new RangeScanScheduler({
         discovery, getState: () => appState, onlineCount: () => registry?.onlineCount() ?? 0,
-        udpPort, onUpdated: broadcastSettings, onProbe: host => nwt.probe(host)
+        udpPort, onUpdated: broadcastSettings, onProbe: host => { if (nwt === legacyNwt) legacyNwt.probe(host) }
       })
       rangeScanner.start()
       netState.ok = true
@@ -1995,6 +1996,7 @@ if (!gotLock) {
     return process.platform === 'darwin' ? readMacCopiedFiles() : readGnomeCopiedFiles(clipboard.readBuffer(gnomeClipboardFormat))
   })
   ipcMain.handle(IpcChannels.nwtOfferFile, async (event, ip: unknown, kind: unknown, grantedPath: unknown): Promise<NwtResult> => {
+    await nwtBoot
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
     const session = nwt
     if (session instanceof NativeSession && !(kind === 'image' ? session.canSendImage(ip) : session.canOffer(ip))) return 'file-unavailable'
@@ -2016,13 +2018,15 @@ if (!gotLock) {
     if (!path || session !== nwt || isQuitting) return 'file-unavailable'
     return session instanceof NativeSession && kind === 'image' ? session.offerImage(ip, path) : session.offerFile(ip, path)
   })
-  ipcMain.handle(IpcChannels.nwtStickerSource, (event, target: unknown, id: unknown) => {
+  ipcMain.handle(IpcChannels.nwtStickerSource, async (event, target: unknown, id: unknown) => {
+    await nwtBoot
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting || nwt !== nativeNwt ||
       !nativeNwt.canSendImage(target) || typeof id !== 'string' || id.length > 64) return null
     const row = stickerRepo?.get(id)
     return row && isPathInsideAny(row.path, managedStickerRoots()) ? readStickerSource(row.path) : null
   })
-  ipcMain.handle(IpcChannels.nwtSendImageBytes, (event, target: unknown, bytes: unknown): Promise<NwtResult> | NwtResult => {
+  ipcMain.handle(IpcChannels.nwtSendImageBytes, async (event, target: unknown, bytes: unknown): Promise<NwtResult> => {
+    await nwtBoot
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting || !(nwt instanceof NativeSession)) return 'disabled'
     return nwt.offerImageBytes(target, bytes)
   })
@@ -2042,12 +2046,16 @@ if (!gotLock) {
       return selected.canceled ? null : selected.filePath || null
     })
   })
-  ipcMain.handle(IpcChannels.nwtView, () => ({
-    ...nwt.snapshot(), mode: currentNwtMode(), nativeAvailable,
-    history: currentNwtHistory()?.list(), historyRevision: currentNwtHistory()?.revision,
-    historyStorageError: databaseMode !== 'file' || currentNwtHistory()?.failed,
-    ...(nwtStartupIssue ? { startupIssue: nwtStartupIssue } : {})
-  }))
+  ipcMain.handle(IpcChannels.nwtView, (_event, known?: {mode?: NwtMode; historyRevision?: number; peersRevision?: number}) => {
+    const mode = currentNwtMode(), history = currentNwtHistory()
+    const sameMode = known?.mode === mode
+    const snapshot = nwt === nativeNwt ? nativeNwt.snapshot(sameMode ? known?.peersRevision : undefined) : nwt.snapshot()
+    return { ...snapshot, mode, nativeAvailable, starting: !!nwtBoot && nwt === nativeNwt && !snapshot.running,
+      ...(history && (!sameMode || known?.historyRevision !== history.revision) ? { history: history.list() } : {}),
+      historyRevision: history?.revision, historyStorageError: databaseMode !== 'file' || history?.failed,
+      ...(nwtStartupIssue ? { startupIssue: nwtStartupIssue } : {})
+    }
+  })
   ipcMain.handle(IpcChannels.nwtHistory, (event, mode: unknown, key: unknown, before: unknown) => {
     if (trustedMainNwtSender(event.sender) && mode === currentNwtMode() && typeof key === 'string' && key.length <= 64 &&
       (before === null || (typeof before === 'number' && Number.isSafeInteger(before) && before > 0))) {
@@ -2071,7 +2079,14 @@ if (!gotLock) {
       if (name || sender) contact = { uid, ip: '', client: 'nwt', name: name || sender!, group: '', online: false, seen: 0 }
     }
     if (!contact && view.targets.includes(key)) contact = { ip: key, name: key, client: mode === 'native' ? 'unknown' : 'ipmsg', group: '', online: false, seen: 0 }
-    if (contact) { history.contact(contact, true); nwtChanged() }
+    if (contact) {
+      history.contact(contact, true)
+      if (nwt === nativeNwt) {
+        if (nwtBoot) void nwtBoot.then(() => nativeNwt.openContact(key))
+        else nativeNwt.openContact(key)
+      }
+      nwtChanged()
+    }
   })
   ipcMain.handle(IpcChannels.nwtControl, event => trustedNwtControlSender(event.sender) ? nwtControlState() : { running: false, mode: currentNwtMode(), issue: 'check-unavailable' as const })
   ipcMain.handle(IpcChannels.nwtAvailability, event => changeNwt(async (): Promise<NwtResult> => {
@@ -2156,8 +2171,10 @@ if (!gotLock) {
     mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt ? nativeNwt.retryImage(key) : 'disabled')
   ipcMain.handle(IpcChannels.nwtImage, (event, key: unknown) =>
     mainWindow && event.sender === mainWindow.webContents && nwt === nativeNwt ? nativeNwt.readImage(key) : null)
-  ipcMain.handle(IpcChannels.nwtNudge, (event, target: unknown) =>
-    mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt ? nativeNwt.nudge(target) : 'disabled')
+  ipcMain.handle(IpcChannels.nwtNudge, async (event, target: unknown) => {
+    await nwtBoot
+    return mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt ? nativeNwt.nudge(target) : 'disabled'
+  })
   ipcMain.handle(IpcChannels.nwtEnable, (event, enabled: unknown) => changeNwt(async () => {
     if (!appState || typeof enabled !== 'boolean' || isQuitting || !trustedNwtControlSender(event.sender)) return 'disabled'
     return applyNwtEnabled(enabled)
@@ -2172,7 +2189,7 @@ if (!gotLock) {
     return result
   })
   ipcMain.handle(IpcChannels.nwtRefresh, () => nwt.refresh())
-  ipcMain.handle(IpcChannels.nwtSend, (_event, ip: unknown, text: unknown) => nwt.send(ip, text))
+  ipcMain.handle(IpcChannels.nwtSend, async (_event, ip: unknown, text: unknown) => { await nwtBoot; return nwt.send(ip, text) })
   ipcMain.handle(IpcChannels.netState, currentNetState)
   ipcMain.handle(IpcChannels.transferImageFailed, (_event, transferId: unknown) => {
     if (typeof transferId === 'string' && transferId.length > 0 && transferId.length <= 64) {
@@ -2953,6 +2970,7 @@ if (!gotLock) {
       const imported = porter.importBackup(result.filePaths[0])
       nativeHistory?.invalidate()
       legacyHistory?.invalidate()
+      nativeNwt.reloadContacts()
       nwtChanged()
       if (appState && imported.profileAvatarHash) {
         saveProfile(appState, {
@@ -3077,7 +3095,7 @@ if (!gotLock) {
         syncSettingsWindowLanguage()
         mainWindow?.setTitle(mainWindowTitle())
       }
-      if (clean.scanRanges !== undefined || clean.manualPeers !== undefined) nativeNwt.refresh()
+      if (clean.scanRanges !== undefined || clean.manualPeers !== undefined) nativeNwt.configure()
       if (clean.scanRanges !== undefined) {
         rangeScanner?.sync()
         if (clean.scanRanges.some((cidr) => !previousScanRanges.has(cidr))) {
@@ -3097,7 +3115,7 @@ if (!gotLock) {
     if (!appState) return { ok: false, reason: 'unavailable', view: settingsView() }
     const result = importScanRanges(appState, input)
     if (result.ok) {
-      nativeNwt.refresh()
+      nativeNwt.configure()
       rangeScanner?.sync()
       rangeSync?.scheduleShareSoon()
     }
@@ -3120,7 +3138,7 @@ if (!gotLock) {
       })
     }
     if (!m[2]) {
-      nativeNwt.refresh()
+      nativeNwt.configure()
       nwt.probe(host)
     }
     discovery?.probe(host, port) // 立即探测，秒回 alive 即上列表
@@ -3821,7 +3839,9 @@ if (!gotLock) {
     void startNet().then(() => diagnostics.checkpoint('network', netState.ok ? 'ready' : 'failed'),
       error => diagnostics.checkpoint('network', 'failed', undefined, error))
 
-    if (!process.env.PANTRY_SMOKE && appState.config.setupDone && appState.config.nwtEnabled === true) void changeNwt(() => applyNwtEnabled(true, true))
+    if (!process.env.PANTRY_SMOKE && appState.config.setupDone && appState.config.nwtEnabled === true) {
+      nwtBoot = changeNwt(() => applyNwtEnabled(true, true)).finally(() => { nwtBoot = undefined; nwtChanged() })
+    }
 
     // 成品与开发环境走同一启动检查。窗口只创建但未挂载、SQLite 加载失败都应使 CI 失败。
     if (process.env['PANTRY_SMOKE']) {

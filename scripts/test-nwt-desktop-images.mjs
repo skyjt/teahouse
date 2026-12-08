@@ -366,12 +366,12 @@ try {
   peer = undefined
   const offlineEditor = `(() => {
     const input = document.querySelector('.nwt-chat textarea.input')
-    if (!input?.disabled) return null
-    return { draft: input.value, reason: document.getElementById(input.getAttribute('aria-describedby'))?.textContent }
+    if (!input || input.disabled || !input.getAttribute('aria-describedby')?.split(' ').includes('nwt-composer-status')) return null
+    return { draft: input.value, reason: document.getElementById('nwt-composer-status')?.textContent }
   })()`
-  await until(async () => (await evaluate(offlineEditor))?.reason === '对方离线，上线后才能发送消息。', 'A disconnected contact must explain why the editor is disabled')
+  await until(async () => (await evaluate(offlineEditor))?.reason === '对方当前离线，发送时会重新连接。', 'A known offline contact must preserve an editable draft and explain reconnection')
   await evaluate("window.pantry.saveAppSettings({language:'en'})")
-  await until(async () => (await evaluate(offlineEditor))?.reason === 'This contact is offline. You can send messages when they come online.', 'The offline explanation must follow the display language')
+  await until(async () => (await evaluate(offlineEditor))?.reason === 'Currently offline. Sending a message will try to reconnect.', 'The offline explanation must follow the display language')
   assert.equal((await evaluate(offlineEditor)).draft, '明天再聊 See you tomorrow')
   console.log('Graceful peer disconnection preserved the draft and exposed the offline reason in Chinese and English.')
   console.log('Copied two local files, checked the pending list, removed and canceled attachments, then verified both delivered files by content.')
@@ -405,6 +405,12 @@ try {
   assert.equal(await evaluate("document.querySelector('.nwt-chat textarea').disabled"), true)
   assert.equal(await evaluate("[...document.querySelectorAll('.conv-list .nwt-row')].some(b => b.querySelector('strong')?.textContent==='私聊入口验收')"), true)
   console.log('Full restart with networking off restored contacts, group, file cards, stable image references and the original picture bytes.')
+  assert.equal(await evaluate("window.pantry.setNwtEnabled(true)"), 'ok')
+  await until(() => evaluate("document.querySelector('.nwt-chat textarea')?.disabled === false"), 'A saved chat must be usable before the contact comes back online')
+  assert.equal(await evaluate("window.pantry.getNwt().then(v => v.peers.find(p => p.name === 'Clipboard QA')?.online)"), false)
+  await evaluate("window.pantry.refreshNwt()")
+  assert.equal(await evaluate("document.querySelector('.nwt-chat h2')?.textContent"), 'Clipboard QA')
+  console.log('Warm start kept the cached contact editable before the first presence reply.')
 } catch (error) {
   if (socket?.readyState === WebSocket.OPEN) {
     console.error('Clipboard test window', await evaluate(`(async () => {

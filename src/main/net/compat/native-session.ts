@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline'
 import type { NwtHistory } from '../../store/nwt-history'
 import { NwtAvatars } from './avatars'
 import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
-import { NWT_MAX_INLINE_IMAGE_BYTES, canRetryNwtImage, isNwtViewerId, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView, type NwtEnableIssue } from '../../../shared/nwt'
+import { NWT_MAX_INLINE_IMAGE_BYTES, canRetryNwtImage, isKnownNwtPeer, isNwtViewerId, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView, type NwtEnableIssue } from '../../../shared/nwt'
 import { consumeNudgeLimit } from '../../services/nudge-limit'
 import { activeLanInterfaces, type LanInterface } from './lan'
 import { validNwtTarget } from './nwt'
@@ -43,6 +43,9 @@ export class NativeSession {
   private counter = BigInt(Date.now()) * 1048576n + BigInt(randomInt(1048576))
   private requests = new Map<number, (result: NwtResult) => void>()
   private peers = new Map<string, NwtPeer>()
+  private peersRevision = 0
+  private fullPeersRevision = 0
+  private peerVersions = new Map<string, number>()
   private avatars = new NwtAvatars()
   private groups = new Map<string, NwtGroup>()
   private targets = new Set<string>()
@@ -85,7 +88,12 @@ export class NativeSession {
 
   isRunning(): boolean { return this.running }
 
-  snapshot(): NwtView {
+  private resetPeerVersions(): void {
+    this.peerVersions.clear()
+    this.fullPeersRevision = ++this.peersRevision
+  }
+
+  snapshot(since?: number): NwtView {
     const own = this.opts.identity().uid
     const groups = [...this.groups.values()].map(g => {
       const others = g.members.filter(m => m.id !== own)
@@ -93,12 +101,40 @@ export class NativeSession {
       const online = this.running && (g.state === 'joined' ? offlineMembers < others.length : !!this.peers.get(g.owner)?.online)
       return { ...g, online, offlineMembers }
     })
+    const delta = since !== undefined && since >= this.fullPeersRevision && since <= this.peersRevision
+    let peers: NwtPeer[] = []
+    if (!delta) peers = [...this.peers.values()]
+    else if (since !== this.peersRevision) {
+      for (const [uid, version] of this.peerVersions) if (version > since) peers.push(this.peers.get(uid)!)
+    }
     return { mode: 'native', selfUid: own, groupStorageError: this.groupStorageError, running: this.running, error: this.error, targets: [...this.targets],
-      peers: [...this.peers.values()], groups, messages: this.messages }
+      peersRevision: this.peersRevision, ...(delta ? { peersDelta: true } : {}), peers, groups, messages: this.messages }
   }
 
   private config() {
     return { ...this.opts.identity(), ...this.opts.scanScope?.(), targets: [...this.targets], interfaces: (this.opts.interfaces ?? activeLanInterfaces)() }
+  }
+
+  private cachedAddresses(): [string, string][] {
+    this.resetPeerVersions()
+    const addresses: [string, string][] = []
+    for (const { contact } of this.opts.history?.()?.list() ?? []) {
+      if (!isKnownNwtPeer(contact) || !id(contact.uid) || !validNwtTarget(contact.ip)) continue
+      const live = this.peers.get(contact.uid)
+      if (!live?.online) this.peers.set(contact.uid, { ...contact, online: false, chatConnected: false, presencePending: true })
+      addresses.push([contact.uid, live?.online ? live.ip : contact.ip])
+    }
+    return addresses
+  }
+
+  private sendCachedAddresses(addresses: [string, string][]): void {
+    for (let i = 0; i < addresses.length; i += 256) {
+      this.child?.stdin.write(JSON.stringify({ op: 'cacheContacts', contacts: addresses.slice(i, i + 256) }) + '\n')
+    }
+  }
+
+  reloadContacts(): void {
+    if (this.running) this.sendCachedAddresses(this.cachedAddresses())
   }
 
   setEnabled(enable: boolean): Promise<void> {
@@ -131,7 +167,7 @@ export class NativeSession {
           }
           if (e.event === 'ready') {
             this.running = true
-            this.refreshTimer = setInterval(() => this.refresh(), 45000)
+            this.refreshTimer = setInterval(() => this.configure(), 45000)
             this.refreshTimer.unref()
             settled()
           } else if (e.event === 'error') {
@@ -146,9 +182,12 @@ export class NativeSession {
         this.running = false
         this.error ||= 'network'
         clearInterval(this.refreshTimer)
+        this.resetPeerVersions()
         for (const [uid, peer] of this.peers) {
           peer.online = false
           peer.profilePending = false
+          peer.presencePending = false
+          peer.chatConnected = false
           this.avatars.offline(uid)
         }
         for (const m of this.messages) {
@@ -168,7 +207,9 @@ export class NativeSession {
       }
       child.once('error', closed)
       child.once('close', closed)
-      child.stdin.write(JSON.stringify({ ...this.config(), stateFile: this.opts.groupFile }) + '\n')
+      const addresses = this.cachedAddresses()
+      child.stdin.write(JSON.stringify({ ...this.config(), stateFile: this.opts.groupFile, cacheBatches: Math.ceil(addresses.length / 256) }) + '\n')
+      this.sendCachedAddresses(addresses)
     })
   }
 
@@ -193,7 +234,7 @@ export class NativeSession {
     if (!this.running || this.requests.size >= 128) return Promise.resolve('disabled')
     return new Promise(resolve => {
       const req = ++this.sequence
-      const timer = setTimeout(() => finish('network'), 6000)
+      const timer = setTimeout(() => finish('network'), 20_000)
       const finish = (result: NwtResult) => { clearTimeout(timer); this.requests.delete(req); resolve(result) }
       this.requests.set(req, finish)
       if (!this.write(op, { ...data, req })) finish('network')
@@ -259,7 +300,7 @@ export class NativeSession {
     if (!profile || !('avatarDigest' in profile) || profile.avatarDigest !== digest) return null
     const cached = history?.media(digest, true)
     if (cached) return { data: cached.bytes, mimeType: cached.mime }
-    const photo = await this.avatars.read(peer, digest, () => this.write('loadAvatar', { uid, key: digest }))
+    const photo = await this.avatars.read(peer, digest, () => !!peer?.chatConnected && this.write('loadAvatar', { uid, key: digest }))
     if (photo) history?.storeMedia(digest, photo.data, photo.mimeType, true)
     return photo
   }
@@ -385,16 +426,34 @@ export class NativeSession {
       if (m && m.file) { m.file.state = e.state as FileState; history?.update(m) }
       return
     }
+    if (e.event === 'absent' && Array.isArray(e.uids)) {
+      for (const uid of e.uids) {
+        const p = this.peers.get(uid)
+        if (p?.presencePending && !p.online) {
+          p.presencePending = false
+          this.peerVersions.set(uid, ++this.peersRevision)
+        }
+      }
+      return
+    }
     if (!id(e.uid)) return
     const at = Date.now(), uid = e.uid, conversation = identityKey(uid)
     let p = this.peers.get(uid)
+    if (e.event === 'present' && validNwtTarget(e.ip) && isKnownNwtPeer(p)) {
+      const moved = e.ip !== p.ip
+      Object.assign(p, { ip: e.ip, online: true, seen: at, profilePending: false, presencePending: false, chatConnected: false })
+      this.peerVersions.set(uid, ++this.peersRevision)
+      if (moved) this.opts.history?.()?.contact(p)
+      return
+    }
     if ((e.event === 'discovered' || e.event === 'peer') && validNwtTarget(e.ip)) {
       if (!p) {
-        if (this.peers.size >= 512) {
+        if (this.peers.size >= 4096) {
           const inactive = [...this.peers].find(([,x]) => !x.online && !this.messages.some(m => m.conversation === identityKey(x.uid!)))
           if (!inactive) return
           this.avatars.forget(inactive[0])
           this.peers.delete(inactive[0])
+          this.resetPeerVersions()
         }
         const known = this.opts.history?.()?.findContact(identityKey(uid))
         p = known && 'uid' in known ? { ...known, online: false } : { uid, ip: e.ip, name: e.ip, client: 'nwt', group: '', online: false, seen: at }
@@ -402,20 +461,23 @@ export class NativeSession {
       }
       if (e.event === 'peer' && typeof e.name === 'string') {
         const avatarDigest = id(e.avatar) ? e.avatar : undefined
+        const changed = p.name !== e.name || p.ip !== e.ip || p.avatarDigest !== avatarDigest ||
+          p.supportsFile !== (e.file === true) || p.supportsNudge !== (e.nudge === true) || p.supportsGroup !== (e.groupChat === true)
         if (p.avatarDigest !== avatarDigest) this.avatars.forget(uid)
-        Object.assign(p, { ip: e.ip, name: e.name, avatarDigest, online: true, profilePending: false, supportsFile: e.file === true,
+        Object.assign(p, { ip: e.ip, name: e.name, avatarDigest, online: true, seen: at, profilePending: false, presencePending: false, chatConnected: true, supportsFile: e.file === true,
           supportsNudge: e.nudge === true, supportsGroup: e.groupChat === true })
+        if (changed) this.opts.history?.()?.contact(p)
       } else if (e.event === 'discovered' && !p.online) {
         if (p.name === p.ip) p.name = e.ip
         p.ip = e.ip
         p.profilePending = true
       }
       p.seen = at
-      if (e.event === 'peer') this.opts.history?.()?.contact(p)
+      this.peerVersions.set(uid, ++this.peersRevision)
       return
     }
     if (!p) return
-    if (e.event === 'offline') { p.online = false; p.profilePending = false; this.avatars.offline(uid); return }
+    if (e.event === 'offline') { p.online = false; p.profilePending = false; p.presencePending = false; p.chatConnected = false; this.avatars.offline(uid); this.peerVersions.set(uid, ++this.peersRevision); return }
     if (e.event === 'image' && id(e.key)) { this.imageResult(uid, e.key, e); return }
     if (e.event === 'ack' && typeof e.num === 'string') {
       const key = conversation + '/' + e.num, m = this.messages.find(x => x.id === key) ?? this.opts.history?.()?.get(key)
@@ -436,12 +498,17 @@ export class NativeSession {
     }
   }
 
-  refresh(): void { this.write('configure', this.config()) }
+  configure(): void { this.write('configure', this.config()) }
+  refresh(): void { this.configure(); this.write('refreshPresence', {}) }
+  openContact(key: string): void {
+    const uid = key.startsWith('group:') ? this.groups.get(key.slice(6))?.owner : this.contact(key)?.uid
+    if (uid && uid !== this.opts.identity().uid) this.write('openPeer', { uid })
+  }
   prepareRangeScan(cidr: string): void { this.write('scanRange', { cidr }) }
   probe(ip: string): void { if (validNwtTarget(ip)) this.write('probe', { ip }) }
   replaceTargets(items: string[]): void {
     this.targets = new Set(items.filter(validNwtTarget).slice(0,32))
-    this.refresh()
+    this.configure()
     this.opts.changed()
   }
   changeTarget(ip: unknown, add: boolean): NwtResult {
@@ -449,15 +516,17 @@ export class NativeSession {
     if (add && !this.targets.has(ip) && this.targets.size >= 32) return 'too-many'
     if (add) this.targets.add(ip)
     else this.targets.delete(ip)
-    this.refresh(); this.opts.changed()
+    this.configure()
+    if (add) this.probe(ip)
+    this.opts.changed()
     return 'ok'
   }
   private contact(target: unknown): NwtPeer | undefined {
     if (typeof target !== 'string') return
-    return target.startsWith('nwt:') ? this.peers.get(target.slice(4)) : [...this.peers.values()].find(p => p.ip === target)
+    return target.startsWith('nwt:') ? this.peers.get(target.slice(4)) : [...this.peers.values()].find(p => p.ip === target && p.online)
   }
 
-  canOffer(target: unknown): boolean { const p = this.contact(target); return !!(this.running && p?.online && p.supportsFile) }
+  canOffer(target: unknown): boolean { const p = this.contact(target); return !!(this.running && isKnownNwtPeer(p) && p.supportsFile) }
   canSendImage(target: unknown): boolean {
     if (typeof target !== 'string' || !this.running) return false
     const group = target.startsWith('group:') && this.groups.get(target.slice(6))
@@ -511,7 +580,9 @@ export class NativeSession {
     finally { if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {}) }
   }
   offerFile(target: unknown, path: string): Promise<NwtResult> {
-    return this.canOffer(target) ? this.request('offer', { target, path }) : Promise.resolve('file-unavailable')
+    const peer = this.contact(target)
+    return this.running && isKnownNwtPeer(peer) && peer.supportsFile
+      ? this.request('offer', { target: identityKey(peer.uid), path }) : Promise.resolve('file-unavailable')
   }
   async saveFile(key: unknown, choose: (name: string) => Promise<string | null>): Promise<NwtResult> {
     const file = this.messages.find(m => m.id === key && m.state === 'received')?.file
@@ -532,9 +603,9 @@ export class NativeSession {
   }
   async nudge(target: unknown): Promise<NwtResult> {
     const p = this.contact(target)
-    if (!p?.online || !p.uid || !p.supportsNudge) return 'disabled'
+    if (!this.running || !isKnownNwtPeer(p) || !p.supportsNudge) return 'disabled'
     if (!consumeNudgeLimit(this.outgoingNudges, p.uid, Date.now()).ok) return 'rate-limited'
-    const result = await this.request('nudge', { target })
+    const result = await this.request('nudge', { target: identityKey(p.uid) })
     if (result === 'ok') {
       this.add({ id: 'out/shake/' + (++this.counter), conversation: identityKey(p.uid), ip: p.ip,
         at: Date.now(), state: 'sent', text: '', notice: 'outgoing-nudge' })
@@ -565,13 +636,13 @@ export class NativeSession {
     if (typeof target !== 'string' || !this.running) return 'disabled'
     const group = target.startsWith('group:') ? this.groups.get(target.slice(6)) : undefined
     const peer = this.contact(target)
-    if (!(group?.state === 'joined' || peer?.online)) return 'disabled'
+    if (!(group?.state === 'joined' || isKnownNwtPeer(peer))) return 'disabled'
     const conversation = group ? target : identityKey(peer!.uid!), num = String(++this.counter), key = conversation + '/' + num
     const m: NwtMessage = { id: key, at: Date.now(), ip: peer?.ip ?? '', conversation, text, state: 'pending' }
     if (image) m.parts = [{ kind: 'image', key: image.localKey, state: 'ready' }]
     this.add(m)
-    const result = image ? await this.request('sendImage', { target, path: image.path, key: image.key, num })
-      : await this.request('text', { target, text, num })
+    const result = image ? await this.request('sendImage', { target: conversation, path: image.path, key: image.key, num })
+      : await this.request('text', { target: conversation, text, num })
     if (result === 'partial-group') m.state = 'partial'
     else if (result !== 'ok') {
       // Once handed to the endpoint, a lost reply or shutdown cannot prove that delivery failed.

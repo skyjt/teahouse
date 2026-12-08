@@ -840,7 +840,7 @@ onUnmounted(() => {
     <main class="content">
       <CabinetPane v-if="tab === 'cabinet'" @chat="chatWith" />
       <NwtChatPane v-else-if="nwtChat" ref="nwtChatPane" :key="nwtKey(nwtChat)" :peer="nwtChat" :view="nwt.view" @read="nwt.markRead" @chat="chatWithNwtMember" :send-key="settings?.sendKey" />
-      <NwtCompatPanel v-else-if="showNwt" :view="nwt.view" @create="showNwtCreator = true" @changed="nwt.reload" @refresh-ranges="askRefreshAllUsers()" />
+      <NwtCompatPanel v-else-if="showNwt" :view="nwt.view" @create="showNwtCreator = true" @changed="nwt.reload" :can-scan-ranges="hasScanRanges" @find-new="askRefreshAllUsers()" />
       <ContactDiscovery v-else-if="showContactDiscovery" :local-ip="info?.localIp" />
       <ProfileCard
         v-else-if="tab === 'contacts' && selectedPeer"

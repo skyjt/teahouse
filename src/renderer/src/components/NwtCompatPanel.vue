@@ -8,8 +8,8 @@ import { tr } from '../utils/i18n'
 import PantryIcon from './PantryIcon.vue'
 
 const api = window.pantry
-const props = defineProps<{ view: NwtView }>()
-const emit = defineEmits<{ changed: []; refreshRanges: []; create: [] }>()
+const props = defineProps<{ view: NwtView; canScanRanges: boolean }>()
+const emit = defineEmits<{ changed: []; findNew: []; create: [] }>()
 const address = ref('')
 const busy = ref(false)
 const notice = ref('')
@@ -28,7 +28,7 @@ async function update(run: () => Promise<NwtResult | void>): Promise<boolean> {
   finally { busy.value = false }
 }
 async function refresh(): Promise<void> {
-  if (await update(() => api.refreshNwt())) emit('refreshRanges')
+  if (await update(() => api.refreshNwt())) notice.value = '已安排复查在线状态。'
 }
 async function add(): Promise<void> {
   if (await update(() => api.setNwtTarget(address.value.trim(), true))) address.value = ''
@@ -49,9 +49,10 @@ function openNetworkSettings(): void { void api.openSettings('network') }
           <div class="status-line"><span class="number">{{ tr('{0} 人在线', { 0: online }) }}</span>
             <span v-if="pending">{{ tr('{0} 人等待资料', { 0: pending }) }}</span>
           </div>
-          <p>{{ tr('同网段自动发现。刷新可继续查找已保存网段中的联系人。') }}</p>
+          <p>{{ tr(view.mode === 'native' ? '已保存的联系人会先显示。在线状态在后台更新，你可以直接打开聊天。' : '同网段自动发现。') }}</p>
           <div class="actions">
-            <NButton :disabled="busy" @click="refresh"><template #icon><PantryIcon name="refresh" :size="16" /></template>{{ tr('刷新联系人') }}</NButton>
+            <NButton :disabled="busy" @click="refresh"><template #icon><PantryIcon name="refresh" :size="16" /></template>{{ tr('刷新在线状态') }}</NButton>
+            <NButton v-if="canScanRanges" @click="emit('findNew')"><template #icon><PantryIcon name="search" :size="16" /></template>{{ tr('查找新联系人') }}</NButton>
             <NButton v-if="view.mode === 'native'" type="primary" @click="emit('create')"><template #icon><PantryIcon name="users" :size="17" /></template>{{ tr('新建内网通群') }}</NButton>
           </div>
         </section>
@@ -70,7 +71,7 @@ function openNetworkSettings(): void { void api.openSettings('network') }
         </section>
       </template>
       <p v-else>{{ tr('内网通兼容已关闭。可在「设置 → 网络」中开启。') }}</p>
-      <p v-if="notice" role="alert">{{ tr(notice) }}</p>
+      <p v-if="notice" :role="notice === '已安排复查在线状态。' ? 'status' : 'alert'">{{ tr(notice) }}</p>
     </div>
   </section>
 </template>

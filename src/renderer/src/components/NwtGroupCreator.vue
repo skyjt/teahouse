@@ -80,7 +80,7 @@ async function create(): Promise<void> {
           </NInput>
           <div class="choices" role="group" :aria-label="tr('邀请联系人')">
             <label v-for="p in matches.slice(0, visible)" :key="p.uid" class="choice" :class="{ picked: picked.has(p.uid) }">
-              <AvatarMark class="person-avatar" :name="p.name" :avatar="-1" :compat-photo="nwtAvatarUrl(p)" />
+              <AvatarMark class="person-avatar" :name="p.name" :avatar="-1" :compat-ready="p.chatConnected" :compat-photo="nwtAvatarUrl(p)" />
               <span class="identity"><span class="member-name"><strong>{{ p.name }}</strong><NwtMark v-if="p.client === 'nwt'" :size="15" /></span><small>{{ p.ip }}</small></span>
               <input type="checkbox" :checked="picked.has(p.uid)" :disabled="busy || (selected.length >= limit && !picked.has(p.uid))"
                 @change="toggle(p.uid)" />

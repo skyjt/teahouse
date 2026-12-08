@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NativeSession } from './native-session'
+import type { NwtHistory } from '../../store/nwt-history'
 import { nwtAvatarUrl, parseNwtAvatarUrl } from '../../../shared/nwt'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
@@ -16,13 +17,13 @@ const md5 = (data: Buffer) => createHash('md5').update(data).digest('hex')
 let cleanup: (() => void) | undefined
 afterEach(() => cleanup?.())
 
-async function start() {
+async function start(history?: NwtHistory) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough()
   })
   vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>)
   const session = new NativeSession({
-    root: '.', groupFile: 'groups', identity: () => ({ uid: 'a'.repeat(32), nick: 'Test' }),
+    history: () => history, root: '.', groupFile: 'groups', identity: () => ({ uid: 'a'.repeat(32), nick: 'Test' }),
     interfaces: () => [], changed: vi.fn(), onNudge: vi.fn()
   })
   const commands: Record<string, unknown>[] = []
@@ -44,6 +45,31 @@ async function start() {
 }
 
 describe('native presence', () => {
+  it('hydrates old contacts in batches and publishes only changed identities during a warm refresh', async () => {
+    const profiles = Array.from({ length: 1000 }, (_, i) => ({
+      uid: (i + 1).toString(16).padStart(32, '0'), ip: `198.18.${i >> 8}.${i & 255}`, name: `同事 ${i}`,
+      client: 'nwt', online: false, group: '', seen: 1, supportsFile: true, supportsGroup: true, supportsNudge: false
+    }))
+    const history = { list: vi.fn(() => profiles.map(contact => ({ contact }))), contact: vi.fn(), findContact: vi.fn() }
+    const { session, event, commands } = await start(history as unknown as NwtHistory)
+    const saved = profiles[999], before = session.snapshot()
+    expect(before.peers.find(p => p.uid === saved.uid)).toMatchObject({ name: saved.name, online: false, presencePending: true })
+    expect(commands[0].cacheBatches).toBe(4)
+    expect(commands.filter(c => c.op === 'cacheContacts').flatMap(c => c.contacts)).toHaveLength(1000)
+    history.contact.mockClear()
+    event({ event: 'present', uid: saved.uid, ip: saved.ip })
+    expect(session.snapshot(before.peersRevision).peers).toEqual([expect.objectContaining({ name: saved.name, online: true })])
+    expect(history.contact).not.toHaveBeenCalled()
+    session.refresh()
+    expect(commands.slice(-2).map(c => c.op)).toEqual(['configure', 'refreshPresence'])
+    expect(history.list).toHaveBeenCalledTimes(1)
+    session.openContact('nwt:' + saved.uid)
+    expect(commands.at(-1)).toMatchObject({ op: 'openPeer', uid: saved.uid })
+    event({ event: 'peer', uid: saved.uid, ip: saved.ip, name: '新昵称', file: true, groupChat: true })
+    expect(history.contact).toHaveBeenCalledTimes(1)
+    event({ event: 'peer', uid: saved.uid, ip: saved.ip, name: '新昵称', file: true, groupChat: true })
+    expect(history.contact).toHaveBeenCalledTimes(1)
+  })
   it('distinguishes a discovery reply from a named, two-way session and preserves the nickname on reconnect', async () => {
     const { session, event } = await start()
     const other = 'c'.repeat(32)
