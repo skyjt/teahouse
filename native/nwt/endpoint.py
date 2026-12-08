@@ -189,11 +189,12 @@ class Endpoint:
             emit("offline", uid=uid)
 
     def discover(self):
+        announced_ips = set()
         for _ in range(128):
             try:
                 data, (ip, port) = self.discovery.recvfrom(1024)
             except BlockingIOError:
-                return
+                break
             except ConnectionResetError:
                 # Winsock reports a probe to an offline UDP peer on the next receive.
                 continue
@@ -219,6 +220,7 @@ class Endpoint:
                         self.forget(slot)
                 self.drop_presence(previous[0], ip)
             self.announced[ip] = (uid, now, ports[1])
+            announced_ips.add(ip)
             self.checks.retry.pop(ip, None)
             if uid in self.checks.addresses:
                 self.unchecked.discard(uid)
@@ -239,6 +241,12 @@ class Endpoint:
                 emit("discovered", uid=uid, ip=ip)
             if kind == 1:
                 self.beacon(ip, 2, port)
+
+        # Without a type-4 card, discovery may supply the last piece of an ENet handshake.
+        if announced_ips:
+            for slot, peer in self.slots.items():
+                if peer["ip"] in announced_ips and not peer.get("uid"):
+                    self.register(slot, peer)
 
     def dial_contacts(self, now):
         # A scan reply can be the only beacon from a routed peer. Retry locally

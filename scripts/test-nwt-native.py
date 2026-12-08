@@ -19,6 +19,7 @@ import unittest
 import uuid
 import zlib
 from collections import OrderedDict
+from itertools import permutations
 from unittest.mock import Mock, patch
 from pathlib import Path
 from xml.etree import ElementTree
@@ -137,6 +138,49 @@ class Client:
 
 
 class NativeTest(unittest.TestCase):
+    def test_cardless_handshake_registers_in_any_packet_order(self):
+        uid, ip = "b" * 32, "127.0.0.2"
+        beacon = probe(2, uid, "0123456789abcdef", "127.255.255.255")
+        hello = encode_payload(1000, profile("联系人", "c" * 32))
+        ready = encode_payload(1018, doc("X_READY", fields(USER_ID=uid, PARAM=0)))
+        for order in permutations(("discovery", "profile", "ready")):
+            with self.subTest(order=order):
+                ep = Endpoint(dict(uid="a" * 32, nick="local", bind="127.0.0.1",
+                                   discoveryPort=0, enetPort=0, targets=[ip]))
+                self.addCleanup(ep.close)
+                peer = ep.slots[0] = dict(ip=ip, port=9012)
+                with patch.object(ep, "discovery") as sock, patch("endpoint.emit") as event:
+                    for step in order:
+                        self.assertIsNone(ep.slot_for(uid))
+                        if step == "discovery":
+                            sock.recvfrom.side_effect = [(beacon, (ip, 9011)), BlockingIOError()]
+                            ep.discover()
+                        else:
+                            ep.on_data(0, peer, hello if step == "profile" else ready)
+                    self.assertEqual(ep.slot_for(uid), 0)
+                    sock.recvfrom.side_effect = [(beacon, (ip, 9011)), BlockingIOError()]
+                    ep.discover()
+                    self.assertEqual([c.kwargs["name"] for c in event.call_args_list if c.args == ("peer",)],
+                                     ["联系人"])
+
+    def test_late_discovery_only_registers_matching_sessions(self):
+        uid, ip = "b" * 32, "127.0.0.2"
+        ep = Endpoint(dict(uid="a" * 32, nick="local", bind="127.0.0.1",
+                           discoveryPort=0, enetPort=0, targets=[ip]))
+        self.addCleanup(ep.close)
+        handshake = dict(ip=ip, port=9012, name="联系人", ready=uid)
+        ep.slots = {0: dict(handshake, ip="127.0.0.3"), 1: dict(handshake, port=9123),
+                    2: dict(handshake, ready="c" * 32), 3: dict(handshake, card="c" * 32),
+                    4: dict(handshake), 5: dict(handshake)}
+        beacon = probe(1, uid, "0123456789abcdef", "127.255.255.255")
+        with patch.object(ep, "discovery") as sock, patch("endpoint.emit"):
+            sock.recvfrom.side_effect = [(beacon, (ip, 9011)), BlockingIOError()]
+            ep.discover()
+        self.assertEqual([slot for slot, peer in ep.slots.items() if peer.get("uid") == uid], [4, 5])
+        self.assertIsNotNone(ep.slot_for(uid))
+        ep.forget(ep.slot_for(uid))
+        self.assertIsNotNone(ep.slot_for(uid))
+
     def test_quit_closes_both_directions_but_preserves_a_restarted_client(self):
         uid, ip = "1" * 32, "127.0.0.2"
         for restarted in (False, True):
