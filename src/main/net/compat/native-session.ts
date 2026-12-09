@@ -19,6 +19,7 @@ interface Options {
   python?: string
   groupFile: string
   identity: () => { nick: string; uid: string }
+  directReceiveDir?: () => string | undefined
   changed: () => void
   onNudge: () => void
   scanScope?: () => { scanRanges: string[]; manualPeers: string[] }
@@ -112,7 +113,8 @@ export class NativeSession {
   }
 
   private config() {
-    return { ...this.opts.identity(), ...this.opts.scanScope?.(), targets: [...this.targets], interfaces: (this.opts.interfaces ?? activeLanInterfaces)() }
+    return { ...this.opts.identity(), ...this.opts.scanScope?.(), directReceiveDir: this.opts.directReceiveDir?.() || '',
+      targets: [...this.targets], interfaces: (this.opts.interfaces ?? activeLanInterfaces)() }
   }
 
   private cachedAddresses(): [string, string][] {
@@ -167,6 +169,7 @@ export class NativeSession {
           }
           if (e.event === 'ready') {
             this.running = true
+            this.configure() // Settings may have changed while the helper was starting.
             this.refreshTimer = setInterval(() => this.configure(), 45000)
             this.refreshTimer.unref()
             settled()
@@ -406,6 +409,12 @@ export class NativeSession {
   }
 
   private event(e: Record<string, unknown>): void {
+    if (e.event === 'directFileRequest') {
+      if (id(e.uid) && id(e.token) && typeof e.key === 'string' && e.key.startsWith('native-file/in/' + e.uid + '/')) {
+        this.write('answerDirectFile', { key: e.key, token: e.token, directory: this.opts.directReceiveDir?.() || '' })
+      }
+      return
+    }
     if (e.event === 'reply' && typeof e.req === 'number' && typeof e.result === 'string') {
       this.requests.get(e.req)?.(e.result as NwtResult)
       return
@@ -423,7 +432,11 @@ export class NativeSession {
     if (e.event === 'fileState' && fileStates.has(e.state as FileState)) {
       const history = this.opts.history?.()
       const m = this.messages.find(x => x.id === e.key) ?? (typeof e.key === 'string' && history?.get(e.key))
-      if (m && m.file) { m.file.state = e.state as FileState; history?.update(m) }
+      if (m && m.file) {
+        m.file.state = e.state as FileState
+        if (e.state === 'saved' && typeof e.savedName === 'string') m.file.name = e.savedName
+        history?.update(m)
+      }
       return
     }
     if (e.event === 'absent' && Array.isArray(e.uids)) {

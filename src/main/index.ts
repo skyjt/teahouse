@@ -361,6 +361,7 @@ if (!gotLock) {
     root: nwtRoot,
     python: app.isPackaged ? join(nwtRoot, 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3.11') : undefined,
     groupFile: join(app.getPath('userData'), 'nwt-groups.json'),
+    directReceiveDir: () => appState?.config.allowDirectFileSend ? appState.config.fileDir : undefined,
     scanScope: () => ({ scanRanges: appState?.config.scanRanges ?? [], manualPeers: appState?.config.manualPeers ?? [] }),
     identity: () => ({ nick: appState?.config.nick || 'Teahouse', uid: (appState?.nodeId || '').replace(/-/g, '') }),
     onNudge: shakeMainWindowForNudge, changed: nwtChanged
@@ -2402,6 +2403,7 @@ if (!gotLock) {
         )
       }
       discovery?.announceProfile() // 资料变更即时广播（F-DISC-7 的发送侧）
+      nativeNwt.configure()
       updateMainWindowTitle()
       broadcastSettings()
     }
@@ -3102,7 +3104,7 @@ if (!gotLock) {
         syncSettingsWindowLanguage()
         mainWindow?.setTitle(mainWindowTitle())
       }
-      if (clean.scanRanges !== undefined || clean.manualPeers !== undefined) nativeNwt.configure()
+      if (clean.scanRanges !== undefined || clean.manualPeers !== undefined || clean.allowDirectFileSend !== undefined) nativeNwt.configure()
       if (clean.scanRanges !== undefined) {
         rangeScanner?.sync()
         if (clean.scanRanges.some((cidr) => !previousScanRanges.has(cidr))) {

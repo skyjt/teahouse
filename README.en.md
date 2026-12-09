@@ -6,13 +6,13 @@
 
 <p>Message a colleague, paste a screenshot or send a folder across your LAN.<br />Windows, Linux and Mac users can work together without an account or a server.</p>
 
-<p><strong><a href="#download-teahouse">Download 0.72.4</a></strong> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
+<p><strong><a href="#download-teahouse">Download 0.72.5</a></strong> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
 
 </div>
 
 ## Download Teahouse
 
-Choose a **0.72.4** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
+Choose a **0.72.5** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
 
 | Your computer | Installer |
 | --- | --- |
@@ -121,9 +121,9 @@ To build from source, read the [contributing guide](CONTRIBUTING.en.md). For net
 
 Teahouse has used GPL-3.0-only since 0.37.0. MIT rights already granted for 0.36.8 and earlier remain valid. Third-party UI components, artwork and OCR resources retain their respective licenses. [Project license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.en.md)
 
-[win64]: https://github.com/skyjt/teahouse/releases/download/v0.72.4/Teahouse-0.72.4-win-x64-setup.exe
-[win32]: https://github.com/skyjt/teahouse/releases/download/v0.72.4/Teahouse-0.72.4-win-ia32-setup.exe
-[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.72.4/Teahouse-0.72.4-linux-amd64.deb
-[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.72.4/Teahouse-0.72.4-linux-arm64.deb
-[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.72.4/Teahouse-0.72.4-mac-arm64.dmg
-[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.72.4/Teahouse-0.72.4-mac-x64.dmg
+[win64]: https://github.com/skyjt/teahouse/releases/download/v0.72.5/Teahouse-0.72.5-win-x64-setup.exe
+[win32]: https://github.com/skyjt/teahouse/releases/download/v0.72.5/Teahouse-0.72.5-win-ia32-setup.exe
+[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.72.5/Teahouse-0.72.5-linux-amd64.deb
+[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.72.5/Teahouse-0.72.5-linux-arm64.deb
+[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.72.5/Teahouse-0.72.5-mac-arm64.dmg
+[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.72.5/Teahouse-0.72.5-mac-x64.dmg

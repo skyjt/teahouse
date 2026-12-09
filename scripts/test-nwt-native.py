@@ -31,7 +31,7 @@ from presence import PresenceChecks
 from native_transport import Transport
 from groups import Groups
 from images import MAX_IMAGE, ConnectFailure, ImageFailure, Images, download
-from files import Files, packet, frame, serve_stream
+from files import Files, MAX_DIRECT_BYTES, direct_directory, publish_direct, packet, frame, serve_stream
 from wire import FACE_IDS, STOCK_FACES, doc, fields, parse_doc, probe, profile, read_content, text_doc
 from wire_codec import decode_payload, encode_payload
 
@@ -511,6 +511,122 @@ class NativeTest(unittest.TestCase):
                     "TASK_ID": "1", "TOTAL_SIZE": str(size), "RECVD_SIZE": str(size), "SPEED": "已完成",
                 })
                 signal.reset_mock()
+
+    def test_classic_direct_files_require_matching_sender_action_and_never_replace(self):
+        ip, uid = "127.0.0.1", "a" * 32
+        sent, recv = Mock(return_value=True), Mock(return_value=True)
+        source, target = Files(ip, Mock(), sent), Files(ip, Mock(), recv)
+        self.addCleanup(source.close)
+        self.addCleanup(target.close)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            dest = root / "接收"
+            dest.mkdir()
+            target.direct_dir = direct_directory(str(dest))
+            name = "设计.txt"
+            (dest / name).write_bytes(b"existing")
+            (root / name).write_bytes("联调 classic".encode())
+            requests = []
+            for _ in range(2):
+                self.assertEqual(source.offer(uid, ip, root / name), "ok")
+                offer = ElementTree.fromstring(sent.call_args.args[2])
+                offer.find("NAME").text = "C:\\lab\\" + name
+                target.incoming(uid, ip, source.port, offer)
+                requests.append(ElementTree.fromstring(doc("X_OPERATE_SEND_FILE", fields(TASK_ID=offer.findtext("TASK_ID"), OP=2))))
+            recv.assert_not_called()
+            # Wrong direction, account, address and task number all leave the normal offer pending.
+            for who, cmd, addr in ((uid, 1011, ip), ("b" * 32, 1010, ip), (uid, 1010, "127.0.0.2")):
+                target.operate(who, cmd, requests[0], addr)
+            target.operate(uid, 1010, ElementTree.fromstring("<X_OPERATE_SEND_FILE><TASK_ID>0</TASK_ID><OP>2</OP></X_OPERATE_SEND_FILE>"), ip)
+            self.assertTrue(all(t["state"] == "offered" for t in target.tasks.values()))
+            recv.assert_not_called()
+            self.assertEqual(list(dest.iterdir()), [dest / name])
+
+            for req in requests:
+                target.operate(uid, 1010, req, ip)
+                event = target.emit.call_args
+                self.assertEqual(event.args, ("directFileRequest",))
+                key, token = event.kwargs["key"], event.kwargs["token"]
+                self.assertEqual(target.authorize_direct(key, "stale", str(dest)), "disabled")
+                # A cached allowed profile cannot authorize a transfer after the local app opts out.
+                self.assertEqual(target.authorize_direct(key, token, ""), "disabled")
+                self.assertEqual(target.authorize_direct(key, token, str(dest)), "disabled")
+                target.operate(uid, 1010, req, ip)
+                token = target.emit.call_args.kwargs["token"]
+                self.assertEqual(target.authorize_direct(key, token, str(dest)), "ok")
+                target.operate(uid, 1010, req, ip)  # Duplicate delivery while saving
+            until = time.monotonic() + 5
+            while target.tasks and time.monotonic() < until:
+                source.tick()
+                target.tick()
+                time.sleep(.005)
+            self.assertFalse(target.tasks)
+            self.assertEqual((dest / name).read_bytes(), b"existing")
+            self.assertEqual(sorted(p.name for p in dest.iterdir()), sorted([name, "设计 (1).txt", "设计 (2).txt"]))
+            for i in (1, 2):
+                self.assertEqual((dest / f"设计 ({i}).txt").read_bytes(), (root / name).read_bytes())
+            self.assertEqual(sorted(call.args[1] for call in recv.call_args_list), [1011, 1011, 1012, 1012])
+            target.operate(uid, 1010, requests[0], ip)  # A late action cannot recreate a completed task.
+            self.assertEqual(recv.call_count, 4)
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "POSIX exclusive rename")
+    def test_direct_publish_when_hard_links_are_unavailable(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "existing.txt").write_bytes(b"keep")
+            (root / "sample.txt").symlink_to(root / "existing.txt")
+            (root / ".partial").write_bytes(b"new")
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with patch("files.os.link", side_effect=OSError(errno.EOPNOTSUPP, "no hard links")):
+                    self.assertEqual(publish_direct(".partial", root / "sample.txt", fd), "sample (1).txt")
+            finally:
+                os.close(fd)
+            self.assertTrue((root / "sample.txt").is_symlink())
+            self.assertEqual((root / "existing.txt").read_bytes(), b"keep")
+            self.assertEqual((root / "sample (1).txt").read_bytes(), b"new")
+            self.assertFalse((root / ".partial").exists())
+
+    def test_direct_file_consent_size_and_ambiguous_offers_fall_back_to_manual(self):
+        uid, ip = "a" * 32, "127.0.0.1"
+        ep = Endpoint(dict(uid="b"*32, nick="receiver", bind=ip, discoveryPort=0, enetPort=0))
+        self.addCleanup(ep.close)
+        ep.files.signal = Mock()
+        ep.files.emit = Mock()
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d).resolve()
+            def configure(directory):
+                ep.command(dict(op="configure", directReceiveDir=directory))
+                return ElementTree.fromstring(ep.profile()).findtext("INFO/ACTIVE_SEND")
+            self.assertEqual(configure(str(folder)), "1")
+            self.assertEqual(configure(""), "0")
+            for task, (name, size, permit) in enumerate([
+                ("ordinary.txt", 7, False), ("huge.txt", MAX_DIRECT_BYTES + 1, True),
+                ("..\\outside.txt", 7, True), ("NUL.txt", 7, True), (".profile", 7, True),
+                ("same-id.txt", 7, True), ("ambiguous.txt", 7, True),
+            ], 1):
+                self.assertEqual(configure(str(folder) if permit else ""), "1" if permit else "0")
+                offer = ElementTree.fromstring(doc("X_SEND_FILE", fields(TASK_ID=task, FILE_ID=task, NAME=name, SIZE=size, OFFLINE=0)))
+                ep.files.incoming(uid, ip, 9013, offer)
+                if name == "same-id.txt":
+                    offer.find("FILE_ID").text = "99"
+                    ep.files.incoming(uid, ip, 9013, offer)
+                req = ElementTree.fromstring(doc("X_OPERATE_SEND_FILE", fields(TASK_ID=task, OP=2)))
+                if name == "ambiguous.txt":
+                    ElementTree.SubElement(req, "OP").text = "1"
+                ep.files.emit.reset_mock()
+                ep.files.operate(uid, 1010, req, ip)
+                if ep.files.emit.called:
+                    action = ep.files.emit.call_args.kwargs
+                    ep.files.authorize_direct(action["key"], action["token"], str(folder) if permit else "")
+                self.assertEqual(ep.files.tasks[f"native-file/in/{uid}/{task}"]["state"], "offered")
+            ep.files.signal.assert_not_called()
+            self.assertEqual(list(folder.iterdir()), [])
+            self.assertEqual(configure(str(folder / "missing")), "0")
+            self.assertEqual(configure("relative"), "0")
+            if os.name == "posix":
+                (folder / "alias").symlink_to(folder, target_is_directory=True)
+                self.assertEqual(configure(str(folder / "alias")), "0")
 
     def test_receipt_and_mixed_content(self):
         message = "中文 and English <&> 🍵😀😍👍🍎\n"

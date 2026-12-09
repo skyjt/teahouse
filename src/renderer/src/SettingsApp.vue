@@ -1160,7 +1160,7 @@ async function confirmRemove(cidr: string): Promise<void> {
           <div class="panel">
             <div class="panel-head">
               <h2>{{ tr('文件接收') }}</h2>
-              <p>{{ tr('不用另存为时，收到的文件会按联系人名称分目录保存。') }}</p>
+              <p>{{ tr('茶话间联系人发来的文件默认按联系人名称分目录保存。') }}</p>
             </div>
             <div class="setting-line">
               <div>
@@ -1172,7 +1172,7 @@ async function confirmRemove(cidr: string): Promise<void> {
             <div class="setting-line">
               <div>
                 <strong>{{ tr('允许同事直接发送文件') }}</strong>
-                <small>{{ tr('开启后，私聊文件可由发送方免确认发来，同样保存到联系人目录。') }}</small>
+                <small>{{ tr('开启后，私聊文件可免确认接收。内网通主动发送的文件会保存到你在上方手动选择的目录。') }}</small>
               </div>
               <NSwitch
                 :value="settings.allowDirectFileSend"

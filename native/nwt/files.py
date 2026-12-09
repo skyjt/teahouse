@@ -1,21 +1,27 @@
 """Single-file v1 transfers. Only a locally chosen file or destination enters this module."""
 
+import ctypes
+import errno
 import hashlib
 import io
 import os
 import ntpath
 import queue
 import secrets
+import shutil
 import socket
 import stat
 import struct
+import sys
 import tempfile
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from wire import doc, fields
 
 READ_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+# Bound unattended transfers separately from files a user explicitly saves.
+MAX_DIRECT_BYTES = 2 * 1024**3
 
 
 def packet(kind, length, *values):
@@ -114,12 +120,58 @@ def filename(name):
     )
 
 
+def direct_directory(value):
+    if not isinstance(value, str) or not Path(value).is_absolute():
+        return None
+    try:
+        selected = Path(value)
+        info = selected.lstat()
+        if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return None
+        folder = selected.resolve(strict=True)
+        return folder if folder != folder.parent and os.access(folder, os.W_OK | os.X_OK) else None
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def publish_in_directory(temp, name, dir_fd):
+    try:
+        os.link(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd, follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno not in (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS):
+            raise
+        # FAT/exFAT can support an exclusive rename without supporting hard links.
+        symbol, flags = ("renameatx_np", 4) if sys.platform == "darwin" else ("renameat2", 1)
+        rename = getattr(ctypes.CDLL(None, use_errno=True), symbol, None)
+        if rename is None:
+            raise
+        if rename(dir_fd, os.fsencode(temp), dir_fd, os.fsencode(name), flags) != 0:
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), name)
+
+
+def publish_direct(temp, dest, dir_fd):
+    # One atomic no-replace operation per candidate also protects simultaneous transfers.
+    for index in range(128):
+        name = dest.name if not index else f"{dest.stem} ({index}){dest.suffix}"
+        try:
+            if os.name == "nt":
+                os.rename(temp, dest.with_name(name))  # Windows refuses an existing target.
+            else:
+                publish_in_directory(temp, name, dir_fd)
+            return name
+        except FileExistsError:
+            continue
+    raise FileExistsError("no unused name for direct transfer")
+
+
 class Files:
-    def __init__(self, bind, emit, signal):
+    def __init__(self, bind, emit, signal, direct_dir=None):
         self.emit, self.signal = emit, signal
         self.bind = bind
         self.tasks, self.workers = {}, set()
         self.pictures = {}
+        self.direct_dir = direct_directory(direct_dir)
         self.lock = threading.RLock()
         self.events = queue.Queue()
         self.limit = threading.BoundedSemaphore(12)
@@ -161,7 +213,8 @@ class Files:
 
     def state(self, t, state):
         t["state"] = state
-        self.emit("fileState", key=t["key"], state=state)
+        saved = {"savedName": t["savedName"]} if state == "saved" and "savedName" in t else {}
+        self.emit("fileState", key=t["key"], state=state, **saved)
 
     def end(self, t, state):
         self.tasks.pop(t["key"], None)
@@ -261,10 +314,14 @@ class Files:
         if task is None:
             return
         # Classic sends its complete Windows path. Only the basename is offered to the local file picker.
-        name = ntpath.basename(root.findtext("NAME", ""))
+        remote_name = root.findtext("NAME", "")
+        name = ntpath.basename(remote_name)
         t = self.create(uid, ip, task, fid or task, name, size, "in")
         with self.lock:
-            if t["key"] in self.tasks:
+            previous = self.tasks.get(t["key"])
+            if previous:
+                if (fid, name, size, ip) != (previous["fid"], previous["name"], previous["size"], previous["ip"]) or root.findtext("PWD"):
+                    previous["safeDirectName"] = False
                 return
             if (
                 fid is None
@@ -278,8 +335,24 @@ class Files:
                 self.op(t, True, 3)
                 return
             t["port"] = port
+            t["safeDirectName"] = (
+                ".." not in PureWindowsPath(remote_name).parts and not PureWindowsPath(name).is_reserved()
+                and not name.startswith(".") and not name.endswith((".", " "))
+                and not any(c in '<>"|?*' for c in name)
+            )
             self.tasks[t["key"]] = t
             self.initial(t)
+
+    def start_pull(self, t, dest, direct_identity=None):
+        if not self.limit.acquire(False):
+            return "offer-limit"
+        if not self.op(t, True, 2):
+            self.limit.release()
+            return "network"
+        t["direct"] = direct_identity is not None
+        self.state(t, "saving")
+        threading.Thread(target=self.pull, args=(t, dest, direct_identity), daemon=True).start()
+        return "ok"
 
     def action(self, key, action, dest=None):
         with self.lock:
@@ -287,14 +360,7 @@ class Files:
             if not t:
                 return "disabled"
             if action == "save" and t["direction"] == "in" and t["state"] in ("offered", "failed"):
-                if not self.limit.acquire(False):
-                    return "offer-limit"
-                if not self.op(t, True, 2):
-                    self.limit.release()
-                    return "network"
-                self.state(t, "saving")
-                threading.Thread(target=self.pull, args=(t, dest), daemon=True).start()
-                return "ok"
+                return self.start_pull(t, dest)
             if action == "decline" and t["direction"] == "in" and t["state"] in ("offered", "failed"):
                 if not self.op(t, True, 3):
                     return "network"
@@ -307,14 +373,44 @@ class Files:
                 return "ok"
             return "disabled"
 
-    def operate(self, uid, cmd, root):
+    def operate(self, uid, cmd, root, ip):
         task = number(root.findtext("TASK_ID", ""))
         direction = "out" if cmd == 1011 else "in"
-        t = self.tasks.get("native-file/%s/%s/%s" % (direction, uid, task))
         op = root.findtext("OP", "")
-        if t and op in ("1", "3"):
-            with self.lock:
+        with self.lock:
+            t = self.tasks.get("native-file/%s/%s/%s" % (direction, uid, task))
+            if not t or t["ip"] != ip:
+                return
+            if cmd == 1010 and root.tag == "X_OPERATE_SEND_FILE" and op == "2":
+                # Classic 3.4.3055 sends this follow-up only after the sender clicks 主动发送.
+                if (t["state"] == "offered" and t["safeDirectName"] and "directToken" not in t
+                        and len(root.findall("OP")) == 1 and len(root.findall("TASK_ID")) == 1):
+                    t["directToken"] = secrets.token_hex(16)
+                    self.emit("directFileRequest", uid=uid, key=t["key"], token=t["directToken"])
+            elif op in ("1", "3"):
                 self.end(t, "declined" if direction == "out" and op == "3" else "cancelled")
+
+    def authorize_direct(self, key, token, directory):
+        # Only the local parent can answer a particular live request with its chosen directory.
+        with self.lock:
+            t = self.tasks.get(key)
+            if not t or not token or t.get("directToken") != token:
+                return "disabled"
+            del t["directToken"]
+            folder = self.direct_dir
+            if (t["state"] != "offered" or time.monotonic() >= t["expires"] or not t["safeDirectName"]
+                    or not folder or direct_directory(directory) != folder):
+                return "disabled"
+            pending = sum(f["size"] for f in self.tasks.values() if f.get("direct") and f["state"] == "saving")
+            try:
+                if pending + t["size"] > min(MAX_DIRECT_BYTES, shutil.disk_usage(folder).free):
+                    return "offer-limit"
+                identity = folder.lstat()
+                if not stat.S_ISDIR(identity.st_mode) or getattr(identity, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    return "file-unavailable"
+            except OSError:
+                return "file-unavailable"
+            return self.start_pull(t, folder / t["name"], identity)
 
     def serve(self, sock, ip):
         t = None
@@ -367,9 +463,11 @@ class Files:
                 self.workers.discard(sock)
             self.limit.release()
 
-    def pull(self, t, dest):
+    def pull(self, t, dest, direct_identity=None):
         temp = None
+        dir_fd = None
         try:
+            dest = Path(dest)
             with socket.create_connection(
                 (t["ip"], t["port"]), timeout=12, source_address=(self.bind, 0)
             ) as sock:
@@ -378,27 +476,45 @@ class Files:
                         return
                     t["sock"] = sock
                 sock.settimeout(20)
-                size = offered_size(sock, t["fid"])
+                deadline = time.monotonic() + 600 if direct_identity is not None else None
+                size = offered_size(sock, t["fid"], deadline)
                 if size != t["size"]:
                     raise ValueError("file metadata changed")
-                fd, temp = tempfile.mkstemp(prefix=".teahouse-nwt-", dir=str(Path(dest).parent))
+                if direct_identity is not None and os.name == "posix":
+                    dir_fd = os.open(dest.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                    if not os.path.samestat(os.fstat(dir_fd), direct_identity):
+                        raise OSError("receive directory changed")
+                    name = ".teahouse-nwt-" + secrets.token_hex(16)
+                    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dir_fd)
+                    temp = name
+                else:
+                    if direct_identity is not None and not os.path.samestat(dest.parent.lstat(), direct_identity):
+                        raise OSError("receive directory changed")
+                    fd, temp = tempfile.mkstemp(prefix=".teahouse-nwt-", dir=dest.parent)
                 with os.fdopen(fd, "wb") as output:
-                    for chunk in receive_chunks(sock, t["fid"], size):
+                    for chunk in receive_chunks(sock, t["fid"], size, deadline):
                         output.write(chunk)
                 with self.lock:
                     if self.tasks.get(t["key"]) is not t or self.closed:
                         return
-                    os.replace(temp, dest)
-                    temp = None
+                    if direct_identity is None:
+                        os.replace(temp, dest)
+                        temp = None
+                    else:
+                        if self.direct_dir != dest.parent or not os.path.samestat(dest.parent.lstat(), direct_identity):
+                            raise OSError("direct receive location or permission changed")
+                        t["savedName"] = publish_direct(temp, dest, dir_fd)
                 self.events.put((t, "saved"))
         except (OSError, ValueError, struct.error, OverflowError):
             self.events.put((t, "failed"))
         finally:
             if temp:
                 try:
-                    os.unlink(temp)
-                except FileNotFoundError:
+                    os.unlink(temp, dir_fd=dir_fd)
+                except OSError:
                     pass
+            if dir_fd is not None:
+                os.close(dir_fd)
             self.limit.release()
 
     def tick(self):
