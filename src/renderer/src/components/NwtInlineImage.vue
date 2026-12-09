@@ -12,8 +12,8 @@ async function open(): Promise<void> {
 }
 </script>
 <template>
-  <ChatImageActions v-if="viewerId && !error" v-slot="{ openMenu }" :media-id="viewerId" :mine="mine">
-    <button class="inline-image" type="button" :aria-label="tr('查看大图')" :title="tr('查看大图')" @click="open" @contextmenu.prevent.stop="openMenu">
+  <ChatImageActions v-if="viewerId && !error" v-slot="{ openMenu }" class="nwt-image-frame" :media-id="viewerId" :mine="mine">
+    <button class="inline-image" :class="{ mine }" type="button" :aria-label="tr('查看大图')" :title="tr('查看大图')" @click="open" @contextmenu.prevent.stop="openMenu">
       <img :src="`pantry-nwt-image://${viewerId}`" :alt="tr('内网通图片')" loading="lazy" decoding="async"
         @load="emit('loaded')" @error="error = '无法解码这张图片'" />
     </button>
@@ -21,7 +21,10 @@ async function open(): Promise<void> {
   <span v-else role="status">{{ tr(error || '图片已从预览缓存移除') }}</span>
 </template>
 <style scoped>
-.inline-image { display: block; max-width: 100%; border: 0; margin: 0; padding: 0; background: transparent; border-radius: 8px; cursor: zoom-in; }
-.inline-image img { display: block; max-width: min(100%, 280px); max-height: 280px; object-fit: contain; border-radius: inherit; outline: 1px solid var(--image-edge); outline-offset: -1px; }
+/* Constrain the whole thumbnail so intrinsic image width cannot shift sent photos inward. */
+.nwt-image-frame { width: fit-content; min-width: 0; max-width: min(100%, 280px); }
+.inline-image { display: flex; justify-content: flex-start; min-width: 0; max-width: 100%; border: 0; margin: 0; padding: 0; background: transparent; border-radius: 8px; cursor: zoom-in; }
+.inline-image.mine { justify-content: flex-end; }
+.inline-image img { display: block; width: auto; height: auto; min-width: 0; max-width: 100%; max-height: 280px; border-radius: inherit; outline: 1px solid var(--image-edge); outline-offset: -1px; }
 .inline-image:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 </style>

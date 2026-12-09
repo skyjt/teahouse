@@ -384,6 +384,34 @@ try {
     input.value = ''
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })()`)
+  assert.equal(await evaluate(`(async () => {
+    const fixture = document.createElement('canvas')
+    fixture.width = 1920
+    fixture.height = 1500
+    const ctx = fixture.getContext('2d')
+    ctx.fillStyle = '#347986'
+    ctx.fillRect(0, 0, fixture.width, fixture.height)
+    const png = await new Promise(resolve => fixture.toBlob(resolve, 'image/png'))
+    return window.pantry.sendNwtImageBytes('nwt:' + 'bc'.repeat(16), await png.arrayBuffer())
+  })()`), 'ok')
+  const alignment = await until(() => evaluate(`(() => {
+    const rows = [...document.querySelectorAll('.nwt-chat article.row')]
+    const measured = rows.flatMap(row => {
+      const img = row.querySelector('.inline-image img')
+      if (!img?.naturalWidth) return []
+      const mine = row.classList.contains('mine')
+      const rowBounds = row.getBoundingClientRect()
+      const photo = img.getBoundingClientRect()
+      return [{ mine, edgeGap: Math.abs(mine ? rowBounds.right - photo.right : photo.left - rowBounds.left),
+        width: photo.width, height: photo.height, aspect: img.naturalWidth / img.naturalHeight }]
+    })
+    return measured.some(x => x.mine && x.aspect === 1920 / 1500) && measured.some(x => !x.mine && x.aspect === 1920 / 1500) && measured
+  })()`), 'Both directions must render compatibility thumbnails')
+  for (const image of alignment) {
+    assert.ok(image.edgeGap <= 1, 'Thumbnail must align to the message side: ' + JSON.stringify(image))
+    assert.ok(image.width <= 281 && image.height <= 281, 'Thumbnail must fit its bounds')
+    assert.ok(Math.abs(image.width - image.height * image.aspect) <= 1, 'Thumbnail must preserve its aspect ratio')
+  }
   const names = ['剪贴板 Agenda.pdf', 'Clipboard notes.txt']
   const paths = names.map(name => join(profile, name))
   const contents = [Buffer.from('%PDF-1.4\nClipboard QA\n%%EOF'), Buffer.from('中英文 hello\n')]
