@@ -20,7 +20,7 @@ from itertools import chain
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from native_transport import Transport
 from presence import PresenceChecks
-from files import Files
+from files import Files, direct_directory
 from images import Images, MAX_IMAGE
 from groups import Groups
 from wire import (
@@ -33,6 +33,7 @@ from wire import (
     parse_doc,
     probe,
     profile,
+    profile_info,
     read_probe,
     read_content,
     text_doc,
@@ -85,11 +86,14 @@ class Endpoint:
         self.seen, self.feedback_at = OrderedDict(), {}
         self.receipts = OrderedDict()
         self.groups = Groups(self.uid, conf.get("stateFile"), emit, self.send_to)
-        self.files = Files(bind, emit, self.send_to)
+        self.files = Files(bind, emit, self.send_to, conf.get("directReceiveDir"))
         self.images = Images(bind, self.image_complete, self.request_image_reverse, self.avatar_complete)
         self.next_announce = 0
         self.cold_retries = 2
         self.next_heartbeat = 0
+
+    def profile(self):
+        return profile(self.nick, self.corp, self.files.port, self.images.port, allow_direct=bool(self.files.direct_dir))
 
     def configure(self, data):
         self.networks = []
@@ -547,7 +551,7 @@ class Endpoint:
         elif cmd == 1009:
             self.files.incoming(uid, ip, s.get("filePort", 0), root)
         elif cmd in (1010, 1011):
-            self.files.operate(uid, cmd, root)
+            self.files.operate(uid, cmd, root, ip)
         elif cmd == 1013:
             task = root.findtext("TASK_ID", "")
             if not task or len(task) > 64:
@@ -583,7 +587,7 @@ class Endpoint:
                         self.net_port,
                     ),
                 )
-                self.send_slot(slot, 1000, profile(self.nick, self.corp, self.files.port, self.images.port))
+                self.send_slot(slot, 1000, self.profile())
                 self.send_slot(slot, 1018, doc("X_READY", fields(USER_ID=self.uid, PARAM=0)))
             elif kind == 2:
                 self.pending_dials.pop(slot, None)
@@ -712,16 +716,28 @@ class Endpoint:
             return "ok"
         if op == "configure":
             old_networks, old_targets, old_ranges = self.networks, self.targets, self.scan_ranges
+            direct_changed = False
+            if "directReceiveDir" in m:
+                folder = direct_directory(m["directReceiveDir"])
+                with self.files.lock:
+                    direct_changed = bool(folder) != bool(self.files.direct_dir)
+                    self.files.direct_dir = folder
             self.configure(m)
             if self.networks != old_networks:
                 self.next_announce = 0
             if self.networks != old_networks or self.targets != old_targets or self.scan_ranges != old_ranges:
                 self.checks.next_round = 0
             nick = m.get("nick", self.nick)
-            if isinstance(nick, str) and nick.strip() and nick[:128] != self.nick:
+            renamed = isinstance(nick, str) and nick.strip() and nick[:128] != self.nick
+            if renamed:
                 self.nick = nick[:128]
-                for slot in self.slots:
-                    self.send_slot(slot, 1000, profile(self.nick, self.corp, self.files.port, self.images.port))
+            if renamed or direct_changed:
+                change = doc("X_CHANGE_INFO", profile_info(self.nick, bool(self.files.direct_dir)))
+                for slot, peer in self.slots.items():
+                    if peer.get("uid"):
+                        self.send_slot(slot, 1003, change)
+                    else:
+                        self.send_slot(slot, 1000, self.profile())
             return "ok"
         if op == "scanRange":
             # The single-range button starts a scan before the settings window saves the CIDR.
@@ -766,6 +782,8 @@ class Endpoint:
                 if slot is None or not self.slots[slot].get("groupChat"):
                     return "group-unavailable"
             return self.groups.create(m.get("name"), invitees, self.nick, m.get("gid"))
+        if op == "answerDirectFile":
+            return self.files.authorize_direct(m.get("key"), m.get("token"), m.get("directory"))
         if op in ("save", "cancel", "decline"):
             return self.files.action(m.get("key"), op, m.get("path"))
         target = m.get("target", "")

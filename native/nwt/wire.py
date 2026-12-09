@@ -99,7 +99,27 @@ def read_probe(data):
     return kind, uid.lower(), ports
 
 
-def profile(nick, corp, tcp_port=0, reverse_port=0):
+def profile_info(nick, allow_direct):
+    info = fields(
+        NAME=nick,
+        GROUP="Default",
+        CORPORATION="",
+        DEPARTMENT="",
+        SEX=0,
+        POST="",
+        TEL="",
+        MOBILE="",
+        EMAIL="",
+        SIGN="",
+        SYS_FACE=0,
+    )
+    info += '<USER_FACE id="0"></USER_FACE>' + fields(
+        STATUS=0, ACTIVE_SEND=int(allow_direct), ONLINE_POPUP=0, HIDE_IP=0, COLOR_NAME=0, SORT_NAME=0, DECORATE_NAME=0
+    )
+    return info
+
+
+def profile(nick, corp, tcp_port=0, reverse_port=0, allow_direct=False):
     features = fields(
         MAJOR=3,
         MINOR=4,
@@ -119,24 +139,7 @@ def profile(nick, corp, tcp_port=0, reverse_port=0):
         LAN_UPDATE="",
         HIDE_RECORD="",
     )
-    info = fields(
-        CORP_ID=corp,
-        CORP_TIME=int(time.time()),
-        NAME=nick,
-        GROUP="Default",
-        CORPORATION="",
-        DEPARTMENT="",
-        SEX=0,
-        POST="",
-        TEL="",
-        MOBILE="",
-        EMAIL="",
-        SIGN="",
-        SYS_FACE=0,
-    )
-    info += '<USER_FACE id="0"></USER_FACE>' + fields(
-        STATUS=0, ACTIVE_SEND=1, ONLINE_POPUP=0, HIDE_IP=0, COLOR_NAME=0, SORT_NAME=0, DECORATE_NAME=0
-    )
+    info = fields(CORP_ID=corp, CORP_TIME=int(time.time())) + profile_info(nick, allow_direct)
     net = fields(
         FILE_TRAN_TCP_PORT=socket.htons(tcp_port),
         FILE_TRAN_ENET_PORT=0,
