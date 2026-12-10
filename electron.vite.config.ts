@@ -16,6 +16,9 @@ export default defineConfig({
   renderer: {
     build: {
       target: 'chrome108',
+      // Electron 22 on Debian 10 can drop file:// requests when all dependent JS and CSS
+      // are preloaded together. Let native imports fetch JS; Vite still loads component CSS.
+      modulePreload: false,
       manifest: true,
       // Keep the native contact keys shared by the main window and lazy chat panes
       // outside the App.vue facade so all five window entry points stay independent.
@@ -23,8 +26,8 @@ export default defineConfig({
         if (id.includes('/components/GroupAvatar.vue') || id.includes('/components/GroupMemberIdentity.vue')) return 'group-avatar'
         if (id.endsWith('/src/renderer/src/stores/nwt.ts')) return 'nwt-contacts'
         if (id.endsWith('/src/shared/nwt.ts')) return 'nwt-views'
-        if (id.includes('/components/ChatNudgeButton.vue')) return 'chat-nudge'
-        if (id.includes('/components/FileCardLayout.vue') || id.includes('/components/FileName.vue') || id.includes('/components/ReceivedFileActions.vue') || id.endsWith('/utils/file-name.ts')) return 'chat-file-card'
+        if (id.includes('/components/ChatNudgeButton.vue') || id.includes('/styles/chat-tool-tip.css')) return 'chat-nudge'
+        if (id.includes('/components/FileCardLayout.vue') || id.includes('/components/FileName.vue') || id.includes('/components/ReceivedFileActions.vue') || id.endsWith('/utils/file-name.ts') || id.includes('/styles/file-card.css')) return 'chat-file-card'
         if (id.includes('/components/ChatTextActions.vue') || id.endsWith('/utils/chat-selection.ts')) return 'chat-text-actions'
         if (id.includes('/components/ChatImageActions.vue')) return 'chat-image-actions'
         if (id.includes('/components/EmojiPicker.vue')) return 'emoji-picker'

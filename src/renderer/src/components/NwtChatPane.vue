@@ -73,10 +73,11 @@ onBeforeUnmount(() => {
 let atBottom = true
 let pasteEpoch = 0
 
-function onScroll(): void {
+function nearBottom(): boolean {
   const el = log.value
-  if (el) atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 8
+  return !el || el.scrollHeight - el.clientHeight - el.scrollTop <= 24
 }
+function onScroll(): void { atBottom = nearBottom() }
 async function onImageLoaded(readId?: string): Promise<void> {
   if (readId) { loadedImageReads.add(readId); read() }
   if (!atBottom) return
@@ -171,10 +172,12 @@ function read(): void {
   for (const id of loadedImageReads) void api.readNwt(key.value, id)
   loadedImageReads.clear()
 }
-watch(() => messages.value[messages.value.length - 1]?.id, async () => {
+watch(() => messages.value[messages.value.length - 1]?.id, async (next, previous) => {
+  if (!next) return
+  const mine = messages.value[messages.value.length - 1]?.state !== 'received'
+  const follow = !previous || mine || nearBottom()
   await nextTick()
-  atBottom = true
-  if (log.value) log.value.scrollTop = log.value.scrollHeight
+  if (log.value && follow) { atBottom = true; log.value.scrollTop = log.value.scrollHeight }
   read()
 }, { immediate: true })
 watch([key, () => props.view.mode], () => {
