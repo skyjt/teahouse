@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 const messageSource = readFileSync(new URL('../components/MessageRow.vue', import.meta.url), 'utf8')
 const messageSurfaceSource = readFileSync(new URL('../styles/message-surface.css', import.meta.url), 'utf8')
 const fileCardSource = readFileSync(new URL('../components/FileCard.vue', import.meta.url), 'utf8')
+const fileLayoutStyle = readFileSync(new URL('../styles/file-card.css', import.meta.url), 'utf8')
 const fileIconSource = readFileSync(new URL('../components/FileTypeIcon.vue', import.meta.url), 'utf8')
 const settingsSource = readFileSync(new URL('../SettingsApp.vue', import.meta.url), 'utf8')
 
@@ -34,7 +35,7 @@ describe('消息与文件视觉统一', () => {
 
   it('文字气泡与文件卡统一使用面板圆角', () => {
     expect(ruleBody(messageSurfaceSource, '.bubble')).toContain('border-radius: var(--radius-panel)')
-    expect(ruleBody(fileCardSource, '.card')).toContain('border-radius: var(--radius-panel)')
+    expect(ruleBody(fileLayoutStyle, '.chat-file-card')).toContain('border-radius: var(--radius-panel)')
   })
 
   it('发送方主动取消使用独立的灰色状态，不落入失败重发入口', () => {

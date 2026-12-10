@@ -71,7 +71,7 @@ const api: PantryApi = {
   sendNwtImageBytes: (target, bytes) => ipcRenderer.invoke(IpcChannels.nwtSendImageBytes, target, bytes),
   cancelNwtFile: id => ipcRenderer.invoke(IpcChannels.nwtCancelFile, id),
   declineNwtFile: id => ipcRenderer.invoke(IpcChannels.nwtDeclineFile, id),
-  saveNwtFile: id => ipcRenderer.invoke(IpcChannels.nwtSaveFile, id),
+  saveNwtFile: (id, useDefaultLocation) => ipcRenderer.invoke(IpcChannels.nwtSaveFile, id, useDefaultLocation),
   setNwtMode: mode => ipcRenderer.invoke(IpcChannels.nwtMode, mode),
   readNwt: (target, lastId) => ipcRenderer.invoke(IpcChannels.nwtRead, target, lastId),
   retryNwtImage: key => ipcRenderer.invoke(IpcChannels.nwtRetryImage, key),
@@ -171,6 +171,7 @@ const api: PantryApi = {
     ipcRenderer.invoke(IpcChannels.fileCancel, transferId),
   revealTransfer: (transferId: string): Promise<void> =>
     ipcRenderer.invoke(IpcChannels.fileReveal, transferId),
+  receivedFileAction: (source, id, action) => ipcRenderer.invoke(IpcChannels.receivedFileAction, source, id, action),
   getTransfer: (transferId: string): Promise<TransferView | null> =>
     ipcRenderer.invoke(IpcChannels.transferGet, transferId),
   listTransfers: (limit?: number): Promise<TransferView[]> =>

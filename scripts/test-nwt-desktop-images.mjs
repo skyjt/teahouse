@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -213,7 +213,11 @@ async function pasteLocalSelection(paths) {
     await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV', modifiers: 2, windowsVirtualKeyCode: 86 })
     return
   }
-  // Chromium supplies genuine disk-backed File objects without requiring a platform clipboard tool.
+  await dispatchLocalFiles(paths, 'paste')
+}
+
+async function dispatchLocalFiles(paths, gesture) {
+  // Chromium supplies genuine disk-backed File objects for desktop gestures.
   await evaluate(`(() => {const p=document.createElement('input');p.type='file';p.multiple=true;p.id='qa-local-files';p.hidden=true;document.body.append(p)})()`)
   const {root} = await command('DOM.getDocument', {})
   const {nodeId} = await command('DOM.querySelector', {nodeId:root.nodeId, selector:'#qa-local-files'})
@@ -221,8 +225,14 @@ async function pasteLocalSelection(paths) {
   await evaluate(`(() => {
     const p=document.querySelector('#qa-local-files'), data=new DataTransfer()
     for (const f of p.files) data.items.add(f)
-    data.setData('text/plain','file manager selection')
-    document.querySelector('.nwt-chat textarea.input').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+    const editor = document.querySelector('.nwt-chat textarea.input')
+    if (${JSON.stringify(gesture)} === 'drop') {
+      editor.dispatchEvent(new DragEvent('dragover',{dataTransfer:data,bubbles:true,cancelable:true}))
+      editor.dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true}))
+    } else {
+      data.setData('text/plain','file manager selection')
+      editor.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+    }
     p.remove()
   })()`)
 }
@@ -244,7 +254,7 @@ try {
     members: { [self]: 'Mac QA', ['bc'.repeat(16)]: 'Clipboard QA' }, pending: []
   }] }))
   await writeFile(join(profile, 'config.json'), JSON.stringify({ nick: 'Mac QA', setupDone: true,
-    language: 'zh-CN', notifications: false, nwtMode: 'native', nwtEnabled: true, nwtTargets: ['127.0.0.1'] }))
+    language: 'zh-CN', fileDir: join(profile, 'downloads'), notifications: false, nwtMode: 'native', nwtEnabled: true, nwtTargets: ['127.0.0.1'] }))
   await launchDesktop()
   await until(() => evaluate("window.pantry?.getNwt().then(v => v.mode === 'native' && v.running)"), 'Native protocol did not start')
   console.log('Packaged native receiver is ready')
@@ -443,6 +453,7 @@ try {
     return true
   })()`), 'The saved group was missing from recent conversations')
   await until(() => evaluate("document.querySelector('.nwt-chat .roster-button') !== null"), 'The group roster button is missing')
+  assert.equal(await evaluate("document.querySelector('.nwt-chat button[aria-label=窗口震动]') === null"), true)
   await evaluate("document.querySelector('.nwt-chat .roster-button').click()")
   await until(() => evaluate("document.querySelector('dialog.roster')?.open"), 'The group member list did not open')
   assert.deepEqual(await evaluate("[...document.querySelectorAll('dialog.roster button.member-identity .label')].map(e => e.textContent)"), ['Clipboard QA'])
@@ -451,6 +462,34 @@ try {
     'Clicking the member avatar did not focus the existing private conversation')
   assert.equal(await evaluate("document.querySelectorAll('.nwt-chat article .file-card').length"), 2)
   console.log('The packaged group roster opened the existing private chat with its file history and focused the composer.')
+
+  const dropPath = join(profile, '拖入的文档.txt')
+  await writeFile(dropPath, 'drag and drop')
+  await dispatchLocalFiles([dropPath], 'drop')
+  await until(async () => (await evaluate(outgoingFiles)).filter(m => m.file.state === 'served').length === 3,
+    'A file dropped into the conversation did not reach the peer')
+  assert.equal(await readFile(join(profile, 'received-拖入的文档.txt'), 'utf8'), 'drag and drop')
+
+  const receivedDir = join(profile, 'downloads', 'Clipboard QA')
+  await mkdir(receivedDir, {recursive:true})
+  await writeFile(join(receivedDir, '项目说明.txt'), 'existing document')
+  await writeFile(join(profile, 'check-file-actions'), '')
+  const receivedCard = "document.querySelector('.nwt-chat article.peer .file-card')"
+  const savedPath = join(receivedDir, '项目说明 (1).txt')
+  const button = label => `[...(${receivedCard}?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === ${JSON.stringify(label)})`
+  await until(() => evaluate(`!!${button('接收')}`), 'Incoming document did not offer one-click receive')
+  await evaluate(`${button('接收')}.click()`)
+  await until(() => evaluate(`!!${button('打开文件')} && !!${button('打开所在文件夹')}`), 'Saved file actions were missing')
+  assert.equal(await evaluate(`${receivedCard}.querySelector('.file-name').getAttribute('aria-label')`), '项目说明 (1).txt')
+  assert.equal(await readFile(savedPath, 'utf8'), '已接收的文件内容')
+  assert.equal(await readFile(join(receivedDir, '项目说明.txt'), 'utf8'), 'existing document')
+  const systemLine = label => `[...document.querySelectorAll('.nwt-chat .system-line')].some(e => !e.closest('article') && e.textContent.trim() === ${JSON.stringify(label)})`
+  await until(() => evaluate(systemLine('对方发来一次窗口震动')), 'Incoming nudge did not render as a system message')
+  const nudgeButton = "document.querySelector('.nwt-chat button[aria-label=窗口震动]')"
+  await evaluate(`${nudgeButton}.click()`)
+  await until(() => evaluate(`${systemLine('你发送了一次窗口震动')} && ${nudgeButton}.disabled`), 'Outgoing nudge did not show the system message and cooldown')
+  await until(() => evaluate("document.querySelector('.nwt-chat .text-link')?.textContent === 'https://example.org/team'"), 'Private chat did not render the web link')
+  console.log('Verified drag and drop, collision-safe receive, both saved-file actions and two-way nudge presentation.')
 
   const dmName = 'Clipboard QA', groupName = '私聊入口验收'
   const dm = recentRow(dmName), group = recentRow(groupName)
@@ -518,7 +557,18 @@ try {
     if (row) row.click()
     return !!row
   })()`), 'Offline contact and recent conversation disappeared after a full restart')
-  await until(() => evaluate("document.querySelectorAll('.nwt-chat article .file-card').length === 2 && document.querySelectorAll('.nwt-chat .inline-image img').length >= 2"), 'Stored images or file records were lost after restart')
+  await until(() => evaluate("document.querySelectorAll('.nwt-chat article .file-card').length === 4 && document.querySelectorAll('.nwt-chat .inline-image img').length >= 2"), 'Stored images or file records were lost after restart')
+  for (const label of ['打开文件', '打开所在文件夹']) assert.equal(await evaluate(`${button(label)}?.disabled`), false)
+  if (process.env.TEAHOUSE_QA_FILE_ACTION_LOG) {
+    for (const [label, action] of [['打开文件', 'open'], ['打开所在文件夹', 'reveal']]) {
+      await evaluate(`${button(label)}.click()`)
+      await until(async () => {
+        const log = await readFile(process.env.TEAHOUSE_QA_FILE_ACTION_LOG, 'utf8')
+        return log.split('\n').filter(Boolean).map(line => JSON.parse(line)).some(e => e.action === action && e.path === savedPath)
+      }, 'Linux desktop did not receive the exact saved path for ' + action)
+    }
+    console.log('Both offline card clicks reached the system document handler and file manager with the collision-resolved path.')
+  }
   const groupHistory = await evaluate("window.pantry.getNwtHistory('native','group:'+'de'.repeat(16),null)")
   assert.ok(groupHistory.messages.some(m => m.text.includes('群记录 group history')))
   const restored = await evaluate(`window.pantry.getNwtHistory('native',${JSON.stringify(historyKey)},null)`)

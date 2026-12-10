@@ -1,0 +1,139 @@
+.chat-file-card {
+  width: 360px;
+  max-width: 100%;
+  min-height: 62px;
+  background: var(--bubble-peer);
+  border: 1px solid var(--bubble-peer-edge);
+  border-radius: var(--radius-panel);
+  padding: 10px 12px;
+  display: flex;
+  /* 三栏共享同一垂直中心线（决议 #129）：图标、文件名/大小、右侧操作/状态高低一致，
+     无论右侧是单徽标还是 3 个堆叠按钮都不再出现左上右中的错位 */
+  align-items: center;
+  gap: 10px;
+}
+.chat-file-card .icon {
+  color: var(--primary);
+  flex-shrink: 0;
+  /* 与 FileTypeIcon 等宽，保持图标、文件名与操作的垂直中心一致。 */
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+}
+.chat-file-card .info {
+  flex: 1;
+  min-width: 0;
+}
+.chat-file-card .name-line {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-file-card .name {
+  min-width: 0;
+  flex: 1;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.chat-file-card .meta {
+  font-size: 12px;
+  color: var(--text-2);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-file-card .tail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.chat-file-card .action-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-file-card .act.reveal {
+  border-color: transparent;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 500;
+  gap: 4px;
+  padding: 0 2px;
+}
+.chat-file-card .act, .chat-file-card .icon-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color var(--motion-feedback) ease, border-color var(--motion-feedback) ease;
+}
+.chat-file-card .act {
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+  line-height: 24px;
+  white-space: nowrap;
+}
+.chat-file-card .act.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+  font-weight: 600;
+}
+.chat-file-card .act.danger, .chat-file-card .icon-act.danger {
+  color: var(--danger);
+}
+.chat-file-card .direct-act {
+  padding: 0 10px;
+}
+.chat-file-card .recv-primary {
+  padding: 0 11px;
+}
+.chat-file-card .icon-act {
+  width: 26px;
+  height: 26px;
+}
+.chat-file-card .act:not(.primary):hover,
+.chat-file-card .icon-act:hover {
+  background: var(--primary-weak);
+}
+.chat-file-card .act:active:not(:disabled),
+.chat-file-card .icon-act:active {
+  transform: translateY(1px);
+}
+.chat-file-card .act:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.chat-file-card .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text-3);
+}
+.chat-file-card .badge.done {
+  color: var(--online);
+}
+.chat-file-card .badge.failed {
+  color: var(--danger);
+}
+.chat-file-card .badge.muted {
+  color: var(--text-3);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-file-card .act, .chat-file-card .icon-act { transition: none; }
+  .chat-file-card .act:active:not(:disabled), .chat-file-card .icon-act:active { transform: none; }
+}

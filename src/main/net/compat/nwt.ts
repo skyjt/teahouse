@@ -1,7 +1,8 @@
 import type { NwtHistory } from '../../store/nwt-history'
-import { randomInt } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { createSocket, type Socket } from 'node:dgram'
 import { isIPv4 } from 'node:net'
+import { basename } from 'node:path'
 import { activeLanInterfaces, lanSubnets, onLan, type LanInterface, type LanSubnet } from './lan'
 import type { NwtEnableIssue, NwtMessage, NwtNotice, NwtPeer, NwtResult, NwtView } from '../../../shared/nwt'
 import { senderFeedback, vendorNotice } from './feedback'
@@ -66,7 +67,7 @@ export class NwtSession {
   private messages: NwtMessage[] = []
   private offers = new Map<string, { packet: string; fileId: number }>()
   private downloads = new Map<string, AbortController>()
-  private seen = new Map<string, number>()
+  private seen = new Map<string, { until: number; files: Map<number, string> }>()
   private pending = new Map<string, NodeJS.Timeout>()
   private refreshTimer?: NodeJS.Timeout
   private lifecycle = Promise.resolve()
@@ -364,7 +365,7 @@ export class NwtSession {
     this.opts.history?.()?.update(m)
   }
 
-  async saveFile(id: unknown, choose: (name: string) => Promise<string | null>): Promise<NwtResult> {
+  async saveFile(id: unknown, choose: (name: string) => Promise<string | null>, keepBoth = false): Promise<NwtResult> {
     if (!this.listening || typeof id !== 'string') return 'disabled'
     const offer = this.offers.get(id)
     const message = this.messages.find(m => m.id === id)
@@ -372,6 +373,7 @@ export class NwtSession {
     if (!offer || !message || !file || this.downloads.has(id) || !['offered', 'failed'].includes(file.state)) return 'disabled'
     const controller = new AbortController()
     this.downloads.set(id, controller)
+    let savedPath: string | undefined
     file.state = 'saving'
     this.opts.history?.()?.update(message!)
     this.opts.changed()
@@ -380,14 +382,15 @@ export class NwtSession {
       if (!destination || controller.signal.aborted) { if (file.state === 'saving') file.state = 'offered'; return 'ok' }
       const body = `${BigInt(offer.packet).toString(16)}:${offer.fileId.toString(16)}:0:`
       const request = writeIpmsg(this.number(), 'teahouse', this.opts.identity().host, IPMSG.getFile, body)
-      await downloadOfferedFile(message.ip, this.port, request, file.size, destination, controller.signal)
+      savedPath = await downloadOfferedFile(message.ip, this.port, request, file.size, destination, controller.signal, keepBoth)
       file.state = 'saved'
+      file.name = basename(savedPath)
       return 'ok'
     } catch {
       if (controller.signal.aborted && file.state !== 'saving') return 'ok'
       file.state = 'failed'
       return 'network'
-    } finally { this.downloads.delete(id); this.opts.history?.()?.update(message!); this.opts.changed() }
+    } finally { this.downloads.delete(id); this.opts.history?.()?.update(message, savedPath); this.opts.changed() }
   }
 
   private rejectOffer(ip: string, packet: string, ids: number[]): Promise<boolean> {
@@ -567,16 +570,18 @@ export class NwtSession {
 
     const key = `${ip}/${packet.user}/${packet.host}/${packet.number}`
     const now = Date.now()
-    for (const [old, until] of this.seen) if (until < now) this.seen.delete(old)
-    if (this.seen.has(key)) {
+    for (const [old, entry] of this.seen) if (entry.until < now) this.seen.delete(old)
+    const previous = this.seen.get(key)
+    if (previous) {
       if (offer?.complete && !auto) {
-        const declined = offer.ids.filter(id => this.messages.some(m => m.id === `file/${key}/${id}` && m.file?.state === 'declined'))
+        const declined = offer.ids.filter(id => this.messages.some(m => m.id === previous.files.get(id) && m.file?.state === 'declined'))
         if (declined.length) void this.rejectOffer(ip, packet.number, declined)
       }
       return
     }
     if (this.seen.size >= 2048) this.seen.delete(this.seen.keys().next().value as string)
-    this.seen.set(key, now + 120000)
+    const files = new Map<number, string>()
+    this.seen.set(key, { until: now + 120000, files })
     const old = this.peers.get(ip)
     this.peers.set(ip, { ip, deviceId: old?.deviceId ?? (vendor ? this.nativePeers.get(ip)?.id : undefined),
       client: vendor ? 'nwt' : old?.client ?? (packet.version === '1@shiyeline' ? 'nwt' : 'ipmsg'),
@@ -586,7 +591,8 @@ export class NwtSession {
     if (notice === 'nudge' && consumeNudgeLimit(this.incomingNudges, ip, now).ok && !this.opts.history?.()?.isMuted(ip)) this.opts.onNudge?.()
     if (notice && !auto) this.feedback(ip, notice, now)
     for (const file of offer?.complete ? offer.files : []) {
-      const id = `file/${key}/${file.id}`
+      const id = `file/${key}/${file.id}/${randomUUID()}`
+      files.set(file.id, id)
       this.append({ id, ip, text: '', at: now, state: 'received', file: { name: file.name, size: file.size, state: 'offered' } })
       this.offers.set(id, { packet: packet.number, fileId: file.id })
     }

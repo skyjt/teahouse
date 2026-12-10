@@ -213,7 +213,7 @@ class Files:
 
     def state(self, t, state):
         t["state"] = state
-        saved = {"savedName": t["savedName"]} if state == "saved" and "savedName" in t else {}
+        saved = {"savedName": Path(t["savedPath"]).name, "savedPath": t["savedPath"]} if state == "saved" else {}
         self.emit("fileState", key=t["key"], state=state, **saved)
 
     def end(self, t, state):
@@ -343,15 +343,15 @@ class Files:
             self.tasks[t["key"]] = t
             self.initial(t)
 
-    def start_pull(self, t, dest, direct_identity=None):
+    def start_pull(self, t, dest, directory_identity=None, automatic=False):
         if not self.limit.acquire(False):
             return "offer-limit"
         if not self.op(t, True, 2):
             self.limit.release()
             return "network"
-        t["direct"] = direct_identity is not None
+        t["direct"] = automatic
         self.state(t, "saving")
-        threading.Thread(target=self.pull, args=(t, dest, direct_identity), daemon=True).start()
+        threading.Thread(target=self.pull, args=(t, dest, directory_identity), daemon=True).start()
         return "ok"
 
     def action(self, key, action, dest=None):
@@ -359,7 +359,19 @@ class Files:
             t = self.tasks.get(key)
             if not t:
                 return "disabled"
-            if action == "save" and t["direction"] == "in" and t["state"] in ("offered", "failed"):
+            if action in ("save", "saveNew") and t["direction"] == "in" and t["state"] in ("offered", "failed"):
+                if action == "saveNew":
+                    if not isinstance(dest, str):
+                        return "file-unavailable"
+                    path = Path(dest)
+                    folder = direct_directory(str(path.parent))
+                    if not folder:
+                        return "file-unavailable"
+                    try:
+                        identity = folder.lstat()
+                    except OSError:
+                        return "file-unavailable"
+                    return self.start_pull(t, folder / path.name, identity)
                 return self.start_pull(t, dest)
             if action == "decline" and t["direction"] == "in" and t["state"] in ("offered", "failed"):
                 if not self.op(t, True, 3):
@@ -410,7 +422,7 @@ class Files:
                     return "file-unavailable"
             except OSError:
                 return "file-unavailable"
-            return self.start_pull(t, folder / t["name"], identity)
+            return self.start_pull(t, folder / t["name"], identity, automatic=True)
 
     def serve(self, sock, ip):
         t = None
@@ -463,7 +475,7 @@ class Files:
                 self.workers.discard(sock)
             self.limit.release()
 
-    def pull(self, t, dest, direct_identity=None):
+    def pull(self, t, dest, directory_identity=None):
         temp = None
         dir_fd = None
         try:
@@ -476,19 +488,19 @@ class Files:
                         return
                     t["sock"] = sock
                 sock.settimeout(20)
-                deadline = time.monotonic() + 600 if direct_identity is not None else None
+                deadline = time.monotonic() + 600 if t.get("direct") else None
                 size = offered_size(sock, t["fid"], deadline)
                 if size != t["size"]:
                     raise ValueError("file metadata changed")
-                if direct_identity is not None and os.name == "posix":
+                if directory_identity is not None and os.name == "posix":
                     dir_fd = os.open(dest.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                    if not os.path.samestat(os.fstat(dir_fd), direct_identity):
+                    if not os.path.samestat(os.fstat(dir_fd), directory_identity):
                         raise OSError("receive directory changed")
                     name = ".teahouse-nwt-" + secrets.token_hex(16)
                     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dir_fd)
                     temp = name
                 else:
-                    if direct_identity is not None and not os.path.samestat(dest.parent.lstat(), direct_identity):
+                    if directory_identity is not None and not os.path.samestat(dest.parent.lstat(), directory_identity):
                         raise OSError("receive directory changed")
                     fd, temp = tempfile.mkstemp(prefix=".teahouse-nwt-", dir=dest.parent)
                 with os.fdopen(fd, "wb") as output:
@@ -497,13 +509,14 @@ class Files:
                 with self.lock:
                     if self.tasks.get(t["key"]) is not t or self.closed:
                         return
-                    if direct_identity is None:
+                    if directory_identity is None:
                         os.replace(temp, dest)
                         temp = None
+                        t["savedPath"] = str(dest)
                     else:
-                        if self.direct_dir != dest.parent or not os.path.samestat(dest.parent.lstat(), direct_identity):
-                            raise OSError("direct receive location or permission changed")
-                        t["savedName"] = publish_direct(temp, dest, dir_fd)
+                        if (t.get("direct") and self.direct_dir != dest.parent) or not os.path.samestat(dest.parent.lstat(), directory_identity):
+                            raise OSError("receive location or permission changed")
+                        t["savedPath"] = str(dest.with_name(publish_direct(temp, dest, dir_fd)))
                 self.events.put((t, "saved"))
         except (OSError, ValueError, struct.error, OverflowError):
             self.events.put((t, "failed"))

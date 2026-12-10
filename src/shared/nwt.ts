@@ -1,3 +1,5 @@
+import { SYSTEM_MESSAGE_TEMPLATES } from './i18n'
+
 export const NWT_MAX_INLINE_IMAGE_BYTES = 32 * 1024 * 1024
 
 export type NwtMode = 'native' | 'ipmsg'
@@ -102,10 +104,10 @@ export type NwtNotice = 'image' | 'face' | 'nudge' | 'folder' | 'attachment' | '
   | 'outgoing-nudge' | 'native-media' | 'native-image-unavailable' | 'group-invite' | 'remote-help' | 'shared-files' | 'private-mode' | 'screenshot'
 
 export const nwtNoticeText: Record<NwtNotice, string> = {
-  'outgoing-nudge': '已发送窗口震动',
+  'outgoing-nudge': SYSTEM_MESSAGE_TEMPLATES['nudge.sent'],
   'native-media': '对方发送了暂不支持的富媒体消息',
   'native-image-unavailable': '这张图片未能显示',
-  image: '对方尝试发送内联图片', face: '对方尝试发送图形表情', nudge: '对方发来一次窗口震动',
+  image: '对方尝试发送内联图片', face: '对方尝试发送图形表情', nudge: SYSTEM_MESSAGE_TEMPLATES['nudge.received'],
   folder: '对方尝试发送文件夹', attachment: '已拒收不支持的附件', protected: '无法读取加密或加锁的消息',
   'group-invite': '对方尝试邀请你加入内网通群', 'remote-help': '对方尝试发起远程协助',
   'shared-files': '对方尝试查看共享文件', 'private-mode': '对方尝试开启密聊', screenshot: '对方尝试发送截图'

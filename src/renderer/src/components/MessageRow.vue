@@ -253,12 +253,6 @@ const replyMeta = computed((): ReplyMeta => {
 
 <style scoped src="../styles/message-surface.css"></style>
 <style scoped>
-.system-line {
-  text-align: center;
-  font-size: 12px;
-  color: var(--text-3);
-  margin: 10px 0;
-}
 .system-action {
   display: block;
   width: 100%;
@@ -331,17 +325,6 @@ const replyMeta = computed((): ReplyMeta => {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-2);
-}
-.text-link {
-  border: none;
-  background: transparent;
-  color: var(--primary);
-  font: inherit;
-  line-height: inherit;
-  padding: 0;
-  text-decoration: underline;
-  cursor: pointer;
-  user-select: text;
 }
 .status {
   font-size: 12px;

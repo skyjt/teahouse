@@ -784,7 +784,7 @@ class Endpoint:
             return self.groups.create(m.get("name"), invitees, self.nick, m.get("gid"))
         if op == "answerDirectFile":
             return self.files.authorize_direct(m.get("key"), m.get("token"), m.get("directory"))
-        if op in ("save", "cancel", "decline"):
+        if op in ("save", "saveNew", "cancel", "decline"):
             return self.files.action(m.get("key"), op, m.get("path"))
         target = m.get("target", "")
         if op in ("text", "sendImage"):

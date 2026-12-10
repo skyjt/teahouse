@@ -90,6 +90,11 @@ export function verifyNwtHistory(dir: string): void {
   native.add({ ...message('photo', key), parts: [imagePart(v3)] })
   native.add({ ...message('offered', key), file: { name: '资料.pdf', size: 4, state: 'offered' } })
   native.add({ ...message('saved', key), file: { name: '已保存.txt', size: 7, state: 'saved' } })
+  const savedPath = join(dir, '已保存 (1).txt')
+  native.update(native.get('saved')!, savedPath)
+  native.update(native.get('saved')!)
+  assert.equal(legacy.savedFile('saved'), undefined)
+  assert.equal(native.locateSavedFile('offered', savedPath), false)
   native.add({ ...message('receipt', key), state: 'pending' })
   native.add({
     ...message('partial-image', key),
@@ -126,7 +131,7 @@ export function verifyNwtHistory(dir: string): void {
   assert.equal(new Set(ids).size, ids.length)
   assert.equal(native.get('receipt')?.state, 'unconfirmed')
   assert.equal(native.get('offered')?.file?.state, 'expired')
-  assert.equal(native.get('saved')?.file?.state, 'saved')
+  assert.deepEqual(native.savedFile('saved'), { name: '已保存.txt', size: 7, path: savedPath })
   assert.deepEqual(native.get('partial-image')?.parts?.[0], {
     ...native.get('partial-image')?.parts?.[0],
     state: 'failed',
@@ -167,6 +172,10 @@ export function verifyNwtHistory(dir: string): void {
   assert.equal(importer.importBackup(zip).imported, 337)
   assert.equal(importer.importBackup(zip).skipped, 337)
   const restored = new NwtHistory(restoredDb, 'native')
+  assert.equal(restored.savedFile('saved')?.path, null)
+  const relocated = join(dir, '另一个位置.txt')
+  assert.equal(restored.locateSavedFile('saved', relocated), true)
+  assert.equal(restored.savedFile('saved')?.path, relocated)
   assert.equal(restored.list().find((e) => nwtKey(e.contact) === key)?.unread, 24)
   const image = restored.page(groupKey, null).messages[0].parts?.[0]
   assert.ok(image?.kind === 'image' && image.viewerId)

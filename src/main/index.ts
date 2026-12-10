@@ -1,4 +1,7 @@
 import { RangeScanScheduler } from './services/range-scan'
+import { accessReceivedFile } from './services/received-file-actions'
+import { sanitizeDirName, sanitizeRelPath } from './util/sanitize'
+import type { ReceivedFileResult } from '../shared/ipc'
 import { truncateUtf8 } from './util/utf8'
 import { DiagnosticsService, diagnosticEnvironment, type StartupStage } from './services/diagnostics'
 import { setupDiagnosticsUi } from './services/diagnostics-ui'
@@ -38,9 +41,9 @@ import {
   statSync,
   writeFileSync
 } from 'node:fs'
-import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { basename, extname, join, resolve } from 'node:path'
+import { basename, extname, isAbsolute, join, resolve, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   DEFAULT_CAPTURE_SHORTCUT,
@@ -2039,13 +2042,28 @@ if (!gotLock) {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
     return nwt.declineFile(id)
   })
-  ipcMain.handle(IpcChannels.nwtSaveFile, (event, id: unknown) => {
-    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
+  ipcMain.handle(IpcChannels.nwtSaveFile, async (event, id: unknown, useDefault: unknown) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting || typeof id !== 'string') return 'disabled'
     const owner = mainWindow
-    return nwt.saveFile(id, async name => {
-      const selected = await dialog.showSaveDialog(owner, { defaultPath: join(app.getPath('downloads'), name) })
-      return selected.canceled ? null : selected.filePath || null
-    })
+    const history = currentNwtHistory()
+    const base = appState?.config.fileDir || defaultFileDir()
+    try {
+      return await nwt.saveFile(id, async name => {
+        if (useDefault !== true) {
+          const selected = await dialog.showSaveDialog(owner, { defaultPath: join(base, name) })
+          return selected.canceled ? null : selected.filePath || null
+        }
+        const message = history?.get(id)
+        const sender = message && history?.findContact(message.conversation ?? message.ip)?.name
+        const safe = sanitizeRelPath(name)
+        if (!isAbsolute(base) || !safe || safe.includes('/')) throw new Error('invalid-destination')
+        await mkdir(base, { recursive: true })
+        const folder = join(await realpath(base), sanitizeDirName(sender || message?.ip || ''))
+        await mkdir(folder, { recursive: true })
+        if (!(await lstat(folder)).isDirectory()) throw new Error('invalid-destination')
+        return join(folder, safe)
+      }, useDefault === true)
+    } catch { return 'file-unavailable' }
   })
   ipcMain.handle(IpcChannels.nwtView, (_event, known?: {mode?: NwtMode; historyRevision?: number; peersRevision?: number}) => {
     const mode = currentNwtMode(), history = currentNwtHistory()
@@ -2181,7 +2199,7 @@ if (!gotLock) {
     mainWindow && event.sender === mainWindow.webContents && nwt === nativeNwt ? nativeNwt.readImage(key) : null)
   ipcMain.handle(IpcChannels.nwtNudge, async (event, target: unknown) => {
     await nwtBoot
-    return mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt ? nativeNwt.nudge(target) : 'disabled'
+    return mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt ? nativeNwt.nudge(target) : { ok: false, reason: 'invalid' }
   })
   ipcMain.handle(IpcChannels.nwtEnable, (event, enabled: unknown) => changeNwt(async () => {
     if (!appState || typeof enabled !== 'boolean' || isQuitting || !trustedNwtControlSender(event.sender)) return 'disabled'
@@ -2915,6 +2933,36 @@ if (!gotLock) {
     if (typeof transferId !== 'string' || transferId.length > 64) return
     const view = files?.transferView(transferId)
     if (view?.savedPath) shell.showItemInFolder(view.savedPath)
+  })
+
+  ipcMain.handle(IpcChannels.receivedFileAction, async (event, source: unknown, id: unknown, action: unknown): Promise<ReceivedFileResult> => {
+    const owner = mainWindow
+    if (!owner || isQuitting || event.sender !== owner.webContents || event.senderFrame !== owner.webContents.mainFrame ||
+        typeof id !== 'string' || !id || id.length > 4096 || (action !== 'open' && action !== 'reveal')) return 'failed'
+    if (source === 'teahouse') {
+      const transfer = files?.transferView(id)
+      if (transfer?.direction !== 'in' || transfer.status !== 'done') return 'missing'
+      return accessReceivedFile(transfer.savedPath, action, shell)
+    }
+    if (source !== currentNwtMode()) return 'failed'
+    const history = currentNwtHistory()
+    const file = history?.savedFile(id)
+    if (!history || !file) return 'missing'
+    const result = await accessReceivedFile(file.path, action, shell)
+    if (result !== 'missing') return result
+    // Older releases did not record a destination. Only the user's native picker can rebind a file.
+    const name = sanitizeRelPath(win32.basename(file.name)) ?? ''
+    const selected = await dialog.showOpenDialog(owner, {
+      title: tr('定位已保存的文件'),
+      defaultPath: file.path ?? join(appState?.config.fileDir || app.getPath('downloads'), name),
+      properties: ['openFile']
+    })
+    if (selected.canceled || !selected.filePaths[0]) return 'ok'
+    const path = selected.filePaths[0]
+    const info = await lstat(path).catch(() => null)
+    if (!info?.isFile() || info.size !== file.size) return 'wrong-file'
+    if (owner.isDestroyed() || isQuitting || currentNwtHistory() !== history || !history.locateSavedFile(id, path)) return 'failed'
+    return accessReceivedFile(path, action, shell)
   })
 
   ipcMain.handle(IpcChannels.transferGet, (_event, transferId: unknown) => {

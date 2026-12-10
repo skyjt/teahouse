@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ChatTextActions from './ChatTextActions.vue'
+import ChatNudgeButton from './ChatNudgeButton.vue'
 import { chatTextSurface, selectedChatText } from '../utils/chat-selection'
 import PresenceDot from './PresenceDot.vue'
 import { tr } from '../utils/i18n'
@@ -49,6 +50,7 @@ import ForwardDialog from './ForwardDialog.vue'
 import PantryIcon from './PantryIcon.vue'
 import PendingAttachments from './PendingAttachments.vue'
 import { usePendingAttachments, type PendingAttachment } from '../utils/pending-attachments'
+import { useChatFileDrop } from '../utils/chat-file-drop'
 import { useChatInputResize } from '../utils/chat-input-resize'
 import Win7ChatEditor from './Win7ChatEditor.vue'
 import type {
@@ -62,7 +64,6 @@ import type { PkGame } from '../../../shared/pk'
 import {
   CAPS,
   MENTION_ALL,
-  NUDGE_MIN_INTERVAL_MS,
   RECALL_WINDOW_MS,
   TEXT_TCP_LIMIT,
   TEXT_UDP_LIMIT
@@ -137,7 +138,7 @@ async function sendScreenRequest(id: string, focusOnly = false): Promise<void> {
   } catch { if (peer.value?.nodeId === id) screenFeedback.value = tr('暂时无法发起屏幕协助，请检查双方状态') }
   finally { screenRequestBusy.value = false; screenConfirmation.value = null }
 }
-const dragging = ref(false)
+const { dragging, onDragOver, onDragLeave, onDrop } = useChatFileDrop(() => canSendMedia.value, sendDropped)
 
 const { inputShellHeight, startInputResize } = useChatInputResize()
 const showEmoji = ref(false)
@@ -199,12 +200,6 @@ const showPk = ref(false)
 const peerProfileRemark = ref('')
 const peerProfileSaving = ref(false)
 const peerProfileSaved = ref(false)
-const nudgeSending = ref(false)
-const nudgeRetryUntil = ref(0)
-const nudgeNow = ref(Date.now())
-const nudgeFeedback = ref<{ text: string; kind: 'ok' | 'warn' } | null>(null)
-let nudgeFeedbackTimer: ReturnType<typeof setTimeout> | null = null
-let nudgeRetryTimer: ReturnType<typeof setInterval> | null = null
 // 表格粘贴提示条（决议 #270）：粘贴只插入文本，发不发图片由用户决定
 const tablePasteHint = ref<TablePasteHint | null>(null)
 let tablePasteHintTimer: ReturnType<typeof setTimeout> | null = null
@@ -290,18 +285,6 @@ const mediaDisabledReason = computed(() => {
   if (canSendMedia.value) return undefined
   if (!canSend.value) return tr('你已不在该讨论组，无法发言')
   return tr(isGroup.value ? '有其他群成员在线时才能发送附件' : '对方离线，附件暂不能发送')
-})
-const nudgeRetryRemainingMs = computed(() => Math.max(0, nudgeRetryUntil.value - nudgeNow.value))
-const canSendNudge = computed(
-  () => !isGroup.value && peerOnline.value && !nudgeSending.value && nudgeRetryRemainingMs.value <= 0
-)
-const nudgeToolTip = computed(() => {
-  if (isGroup.value) return tr('窗口震动仅支持私聊')
-  if (!peerOnline.value) return tr('对方离线，无法震动')
-  if (nudgeRetryRemainingMs.value > 0) {
-    return tr('{0} 秒后可再震动', { 0: Math.ceil(nudgeRetryRemainingMs.value / 1000) })
-  }
-  return tr('窗口震动')
 })
 const mentionMembers = computed(() =>
   group.value ? group.value.members.filter((id) => id !== chatStore.selfId) : []
@@ -436,8 +419,6 @@ onUnmounted(() => {
   document.removeEventListener('mousedown', onDocumentPointerDown)
   document.removeEventListener('selectionchange', syncMentionQuery)
   if (peerProfileSavedTimer) clearTimeout(peerProfileSavedTimer)
-  if (nudgeFeedbackTimer) clearTimeout(nudgeFeedbackTimer)
-  if (nudgeRetryTimer) clearInterval(nudgeRetryTimer)
   clearTablePasteHint()
   stopRecallCountdownTimer()
   if (clipboardImageFallbackTimer) clearTimeout(clipboardImageFallbackTimer)
@@ -455,7 +436,6 @@ watch(
     showCabinet.value = false
     closeMentionPicker()
     closePeerProfile()
-    nudgeFeedback.value = null
     clearTablePasteHint()
     if (isGroup.value && id) void groupsStore.ensure(id)
   },
@@ -882,54 +862,6 @@ function scheduleClipboardImageFallback(): void {
     if (shouldSuppressNativeImageFallback(lastClipboardPasteHandledAt) || !canSendMedia.value) return
     void sendClipboardImageFallback()
   }, CLIPBOARD_NATIVE_FALLBACK_DELAY_MS)
-}
-
-function setNudgeFeedback(text: string, kind: 'ok' | 'warn' = 'ok'): void {
-  nudgeFeedback.value = { text, kind }
-  if (nudgeFeedbackTimer) clearTimeout(nudgeFeedbackTimer)
-  nudgeFeedbackTimer = setTimeout(() => {
-    nudgeFeedback.value = null
-    nudgeFeedbackTimer = null
-  }, 3000)
-}
-
-function startNudgeRetry(ms: number): void {
-  nudgeRetryUntil.value = Date.now() + Math.max(0, ms)
-  nudgeNow.value = Date.now()
-  if (nudgeRetryTimer) clearInterval(nudgeRetryTimer)
-  nudgeRetryTimer = setInterval(() => {
-    nudgeNow.value = Date.now()
-    if (nudgeRetryRemainingMs.value <= 0 && nudgeRetryTimer) {
-      clearInterval(nudgeRetryTimer)
-      nudgeRetryTimer = null
-    }
-  }, 250)
-}
-
-async function sendNudge(): Promise<void> {
-  if (!canSendNudge.value) return
-  nudgeSending.value = true
-  try {
-    const result = await chatStore.sendNudge()
-    if (result.ok) {
-      startNudgeRetry(NUDGE_MIN_INTERVAL_MS)
-      return
-    }
-    if (result.reason === 'rate-limited') {
-      const wait = result.retryAfterMs ?? NUDGE_MIN_INTERVAL_MS
-      startNudgeRetry(wait)
-      setNudgeFeedback(tr('太频繁，{0} 秒后再试', { 0: Math.ceil(wait / 1000) }), 'warn')
-      return
-    }
-    if (result.reason === 'undelivered') {
-      startNudgeRetry(NUDGE_MIN_INTERVAL_MS)
-      setNudgeFeedback(tr('对方暂时无响应'), 'warn')
-      return
-    }
-    setNudgeFeedback(tr('当前会话无法震动'), 'warn')
-  } finally {
-    nudgeSending.value = false
-  }
 }
 
 function closePkPicker(): void {
@@ -1463,35 +1395,16 @@ async function onPaste(event: ClipboardEvent): Promise<void> {
   await sendClipboardImageFallback(event)
 }
 
-function onDragOver(event: DragEvent): void {
-  event.preventDefault()
-  if (canSendMedia.value) dragging.value = true
-}
-
-function onDragLeave(event: DragEvent): void {
-  const current = event.currentTarget
-  const related = event.relatedTarget
-  if (current instanceof Node && related instanceof Node && current.contains(related)) return
-  dragging.value = false
-}
-
-async function onDrop(event: DragEvent): Promise<void> {
-  event.preventDefault()
-  dragging.value = false
-  if (!canSendMedia.value || !event.dataTransfer) return
-  const paths: string[] = []
-  for (const file of Array.from(event.dataTransfer.files)) {
-    const p = (file as File & { path?: string }).path
-    if (p) paths.push(p)
-  }
-  if (paths.length === 0) return
+async function sendDropped(paths: string[]): Promise<void> {
+  const recipient = chatStore.activeConv
+  if (!recipient) return
   const granted = await grantLocalFilePaths(paths)
   if (granted.length === 0) return
   // 单张图片拖入 → 按图片消息发；其余按文件
   if (granted.length === 1 && isImagePath(granted[0])) {
-    await chatStore.sendImagePath(granted[0])
+    await chatStore.sendImagePath(granted[0], recipient)
   } else {
-    await chatStore.sendFilePaths(granted)
+    await chatStore.sendFilePaths(granted, recipient)
   }
 }
 </script>
@@ -1812,20 +1725,7 @@ async function onDrop(event: DragEvent): Promise<void> {
             </button>
           </div>
         </span>
-        <span v-if="!isGroup" class="tool-wrap" :data-tip="nudgeToolTip">
-          <button
-            class="icon-control tool"
-            type="button"
-            :aria-label="tr('窗口震动')"
-            :disabled="!canSendNudge"
-            @click="sendNudge"
-          >
-            <PantryIcon name="nudge" size="action" />
-          </button>
-        </span>
-        <span v-if="nudgeFeedback" class="nudge-feedback" :class="nudgeFeedback.kind">
-          {{ nudgeFeedback.text }}
-        </span>
+        <ChatNudgeButton v-if="!isGroup" :key="chatStore.activeConvId ?? ''" :online="peerOnline" :send="chatStore.sendNudge" />
         <span class="toolbar-spacer"></span>
       </div>
       <span v-if="isGroup && canSend && onlineGroupRecipientCount === 0" class="tool-hint">{{ tr('群成员均离线，文字待成员上线后补发，图片和文件需在线接收。') }}</span>
@@ -1971,18 +1871,6 @@ async function onDrop(event: DragEvent): Promise<void> {
 <style scoped src="../styles/chat-surface.css"></style>
 <style scoped>
 .screen-status { padding: 8px 16px; color: var(--text-2); background: var(--bg-list); font-size: var(--font-sm); border-bottom: 1px solid var(--line); }
-.drop-mask {
-  position: absolute;
-  inset: 0;
-  background: rgba(var(--primary-rgb), 0.12);
-  border: 2px dashed var(--primary);
-  display: grid;
-  place-items: center;
-  font-size: 15px;
-  color: var(--primary);
-  z-index: 5;
-  pointer-events: none;
-}
 .toolbar-spacer {
   flex: 1;
   min-width: 8px;
@@ -2254,65 +2142,11 @@ async function onDrop(event: DragEvent): Promise<void> {
   box-shadow: var(--shadow-float);
   opacity: 1;
 }
-.tool-wrap {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-}
-.tool-wrap::before,
-.tool-wrap::after {
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 7px);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(-50%);
-  transition: opacity var(--motion-feedback) ease;
-  z-index: 30;
-}
-.tool-wrap::before {
-  content: '';
-  bottom: calc(100% + 3px);
-  border: 4px solid transparent;
-  border-top-color: rgba(35, 35, 35, 0.94);
-}
-.tool-wrap::after {
-  content: attr(data-tip);
-  width: max-content;
-  max-width: 190px;
-  padding: 4px 7px;
-  border-radius: 7px;
-  background: rgba(35, 35, 35, 0.94);
-  color: #fff;
-  font-size: 11px;
-  line-height: 1.3;
-  text-align: center;
-  box-shadow: var(--shadow-soft);
-}
-.tool-wrap:hover::before,
-.tool-wrap:hover::after,
-.tool-wrap:focus-within::before,
-.tool-wrap:focus-within::after {
-  opacity: 1;
-  transition-delay: 400ms;
-}
 .tool-hint {
   display: block;
   line-height: 1.35;
   font-size: 11px;
   color: var(--text-3);
-}
-.nudge-feedback {
-  min-width: 0;
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  color: var(--primary);
-}
-.nudge-feedback.warn {
-  color: var(--danger);
 }
 .title-block {
   min-width: 0;
@@ -2688,8 +2522,6 @@ async function onDrop(event: DragEvent): Promise<void> {
   color: var(--danger);
 }
 @media (prefers-reduced-motion: reduce) {
-  .tool-wrap::before,
-  .tool-wrap::after,
   .pk-popover button,
   .title-button .title,
   .profile-save,
