@@ -1127,6 +1127,10 @@ def send_desktop_fixtures(folder):
                     raise RuntimeError("Could not send group history fixture")
                 sent = True
                 print("Desktop peer sent both clipboard fixtures", file=sys.stderr, flush=True)
+            if sent and peer and (folder / "while-reading-history").is_file():
+                (folder / "while-reading-history").unlink()
+                if not sender.send_to(peer["uid"], 1004, text_doc("阅读历史时的新消息", "7715")):
+                    raise RuntimeError("Could not send the scroll-position fixture")
             if sent and peer and (folder / "new-private-message").is_file():
                 (folder / "new-private-message").unlink()
                 if not sender.send_to(peer["uid"], 1004, text_doc("回到最近会话", "7723")):

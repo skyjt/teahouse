@@ -95,9 +95,13 @@ async function checkSelectedTextCopy() {
   }
   if (originalTheme === 'dark') await evaluate("window.pantry.saveAppSettings({theme:'dark'})")
   // Drive Chromium's real drag selection. The first incoming bubble mixes CJK, ASCII and emoji.
-  const coords = await evaluate(`(() => {
+  // A short viewport keeps the first passage above the bottom on every runner display.
+  await evaluate("document.querySelector('.nwt-chat .msgs').style.maxHeight='160px'; document.querySelector('.nwt-chat textarea.input').focus({preventScroll:true})")
+  const coords = await until(() => evaluate(`(async () => {
+    await document.fonts.ready
     const bubble = [...document.querySelectorAll('.nwt-chat .bubble')].find(b => b.textContent.startsWith('截图前 before'))
-    bubble.scrollIntoView({ block: 'center' })
+    bubble.scrollIntoView({ block: 'center', behavior: 'instant' })
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
     const node = [...bubble.childNodes].find(n => n.nodeType === Node.TEXT_NODE && n.textContent.startsWith('截图前 before'))
     const point = offset => {
       const r = document.createRange()
@@ -105,15 +109,24 @@ async function checkSelectedTextCopy() {
       const b = r.getBoundingClientRect()
       return [b.x + 0.1, b.y + b.height / 2]
     }
-    return [point(1), point(5)]
-  })()`)
+    const points = [point(1), point(5)]
+    return points.every(([x,y]) => bubble.contains(document.elementFromPoint(x,y))) ? points : null
+  })()`), 'Selected text was outside the visible chat')
   const [[x1, y1], [x2, y2]] = coords
+  await command('Input.dispatchMouseEvent', {type:'mouseMoved', x:x1, y:y1})
   await command('Input.dispatchMouseEvent', {type:'mousePressed', x:x1, y:y1, button:'left', buttons:1, clickCount:1})
+  await command('Input.dispatchMouseEvent', {type:'mouseMoved', x:(x1+x2)/2, y:(y1+y2)/2, button:'left', buttons:1})
   await command('Input.dispatchMouseEvent', {type:'mouseMoved', x:x2, y:y2, button:'left', buttons:1})
   await command('Input.dispatchMouseEvent', {type:'mouseReleased', x:x2, y:y2, button:'left', clickCount:1})
   const expected = '图前 b'
   assert.equal(await evaluate('window.getSelection().toString()'), expected)
   await until(() => evaluate("document.querySelector('.chat-copy-popup button')?.innerText === '复制'"), 'Selecting part of the incoming text did not offer Copy')
+  const distance = "(() => {const log=document.querySelector('.nwt-chat .msgs');return log.scrollHeight-log.clientHeight-log.scrollTop})()"
+  assert.ok(await evaluate(distance) > 24, 'The selected passage should be above the end of the conversation')
+  await writeFile(join(profile, 'while-reading-history'), '')
+  await until(() => evaluate("document.querySelector('.nwt-chat .msgs').textContent.includes('阅读历史时的新消息')"), 'The new message did not arrive')
+  assert.ok(await evaluate(distance) > 24, 'An incoming message scrolled away from the selected passage')
+  assert.equal(await evaluate('window.getSelection().toString()'), expected)
   await evaluate("document.querySelector('.chat-copy-popup button').click()")
   await until(() => evaluate("!document.querySelector('.chat-copy-popup')"), 'Copy did not complete')
   // Paste into an independent input. This exercises the OS clipboard without granting read access to the app.
@@ -121,7 +134,7 @@ async function checkSelectedTextCopy() {
   await command('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'v', code:'KeyV', modifiers:process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode:86, commands:['Paste']})
   await command('Input.dispatchKeyEvent', {type:'keyUp', key:'v', code:'KeyV', modifiers:process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode:86})
   assert.equal(await evaluate("document.querySelector('#qa-copied').value"), expected)
-  await evaluate("document.querySelector('#qa-copied').remove()")
+  await evaluate("document.querySelector('#qa-copied').remove();document.querySelector('.nwt-chat .msgs').style.removeProperty('max-height')")
   console.log('Dragging across part of a Neiwangtong message offered Copy and pasted only the selected Chinese and English into an independent input.')
 }
 
