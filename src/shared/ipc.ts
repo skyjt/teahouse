@@ -60,6 +60,7 @@ export const IpcChannels = {
   fileDecline: 'file:decline',
   fileCancel: 'file:cancel',
   fileReveal: 'file:reveal',
+  receivedFileAction: 'file:received-action',
   transferGet: 'transfer:get',
   transferList: 'transfer:list',
   dataExport: 'data:export',
@@ -350,6 +351,9 @@ export interface ReplyMeta {
   /** 源消息文本；超长时截断并追加省略号 */
   text: string
 }
+
+export type ReceivedFileAction = 'open' | 'reveal'
+export type ReceivedFileResult = 'ok' | 'missing' | 'folder-only' | 'wrong-file' | 'failed'
 
 /** 传输状态视图（文件卡片的数据源） */
 export interface TransferView {
@@ -822,14 +826,14 @@ export interface PantryApi {
   readNwtClipboardFiles(): Promise<NwtClipboardFile[]>
   getNwtStickerSource(target: string, stickerId: string): Promise<ImageSourceBytes | null>
   sendNwtImageBytes(target: string, bytes: ArrayBuffer): Promise<NwtResult>
-  saveNwtFile(id: string): Promise<NwtResult>
+  saveNwtFile(id: string, useDefaultLocation?: boolean): Promise<NwtResult>
   declineNwtFile(id: string): Promise<NwtResult>
   cancelNwtFile(id: string): Promise<NwtResult>
   setNwtMode(mode: NwtMode): Promise<NwtResult>
   readNwt(target: string, lastId: string): Promise<void>
   retryNwtImage(key: string): Promise<NwtResult>
   readNwtImage(key: string): Promise<NwtInlineImage | null>
-  nudgeNwt(target: string): Promise<NwtResult>
+  nudgeNwt(target: string): Promise<NudgeResult>
   respondNwtGroup(gid: string, accept: boolean): Promise<NwtResult>
   createNwtGroup(name: string, invitees: string[], groupId?: string): Promise<NwtResult>
   getNwtHistory(mode: NwtMode, key: string, before: number | null): Promise<NwtHistoryPage | undefined>
@@ -922,6 +926,7 @@ export interface PantryApi {
   cancelTransfer(transferId: string): Promise<void>
   /** 完成后在文件管理器中显示 */
   revealTransfer(transferId: string): Promise<void>
+  receivedFileAction(source: 'teahouse' | NwtMode, id: string, action: ReceivedFileAction): Promise<ReceivedFileResult>
   getTransfer(transferId: string): Promise<TransferView | null>
   listTransfers(limit?: number): Promise<TransferView[]>
   exportData(format: ExportFormat, options?: DataExportOptions): Promise<string | null>

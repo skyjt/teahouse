@@ -38,7 +38,7 @@ import {
   type IncomingFilePlan,
   type OutgoingFile
 } from '../net/transfer'
-import { sanitizeRelPath, sanitizeWindowsName } from '../util/sanitize'
+import { sanitizeRelPath, sanitizeDirName } from '../util/sanitize'
 import { truncateUtf8 } from '../util/utf8'
 import { convRowToView, type ConvRepo } from '../store/conv-repo'
 import { MsgRepo, msgRowToView, type MsgRow } from '../store/msg-repo'
@@ -1977,20 +1977,6 @@ function mediaTransferIds(row: MsgRow): string[] {
   } catch {
     return []
   }
-}
-
-// eslint-disable-next-line no-control-regex
-const BAD_DIR_SEGMENT_CHARS = /[<>:"|?*\u0000-\u001f/\\]+/g
-
-function sanitizeDirName(name: string): string {
-  const clean = name
-    .replace(BAD_DIR_SEGMENT_CHARS, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 80)
-    .trim()
-  if (!clean || clean === '.' || clean === '..') return '未知节点'
-  return sanitizeWindowsName(clean) || '未知节点'
 }
 
 function receiveFailureReason(message: string): TransferFailureReason {

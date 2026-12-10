@@ -166,3 +166,16 @@
   .send { transition: none; }
   .send:active:not(:disabled) { transform: none; }
 }
+
+.drop-mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(var(--primary-rgb), 0.12);
+  border: 2px dashed var(--primary);
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  color: var(--primary);
+  z-index: 5;
+  pointer-events: none;
+}

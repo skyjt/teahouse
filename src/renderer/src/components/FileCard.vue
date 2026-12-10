@@ -6,8 +6,8 @@ import { useTransfersStore } from '../stores/transfers'
 import { formatBytes } from '../utils/format'
 import { sentTransferText, sentTransferTitle, transferFailureText } from '../utils/transfer-status'
 import { usePeersStore } from '../stores/peers'
-import FileTypeIcon from './FileTypeIcon.vue'
-import FileName from './FileName.vue'
+import FileCardLayout from './FileCardLayout.vue'
+import ReceivedFileActions from './ReceivedFileActions.vue'
 import PantryIcon from './PantryIcon.vue'
 
 // 文件消息卡片（ui-design §5，决议 #89「左信息 · 右状态」）：
@@ -235,19 +235,15 @@ function requestDirect(): void {
 </script>
 
 <template>
-  <div v-if="ref_" class="card">
-    <div class="icon">
-      <FileTypeIcon :name="ref_.name" :dir="ref_.dir" :size="40" />
-    </div>
-    <div class="info">
-      <div class="name-line">
-        <FileName class="name" :name="ref_.name" />
-        <span v-if="directFile" class="direct-chip">{{ tr('直接') }}</span>
-        <span v-if="stateChipText" class="state-chip" :class="{ direct: directFile }">
-          {{ stateChipText }}
-        </span>
-      </div>
-      <div class="meta">{{ metaText }}</div>
+  <FileCardLayout v-if="ref_" :name="ref_.name" :directory="ref_.dir" :meta="metaText"
+    :action-title="transfer?.direction === 'out' ? sentTransferTitle(transfer) : undefined">
+    <template #badges>
+      <span v-if="directFile" class="direct-chip">{{ tr('直接') }}</span>
+      <span v-if="stateChipText" class="state-chip" :class="{ direct: directFile }">
+        {{ stateChipText }}
+      </span>
+    </template>
+    <template #details>
       <div v-if="failureText" class="failure-reason" :title="failureText">{{ failureText }}</div>
       <div v-if="inProgress" class="bar">
         <div class="fill" :style="{ width: `${percent}%` }"></div>
@@ -259,61 +255,60 @@ function requestDirect(): void {
           <template v-else>{{ tr('还没有人接收') }}</template>
         </span>
       </div>
-    </div>
-    <div class="tail" :title="transfer?.direction === 'out' ? sentTransferTitle(transfer) : undefined">
-      <template v-if="showRecvActions">
-        <div class="action-row recv-action-row">
-          <button class="act primary recv-primary" @click="transfers.accept(ref_.transferId)">{{ tr('接收') }}</button>
-          <button
-            class="icon-act"
-            :aria-label="tr('另存为')"
-            :title="tr('另存为')"
-            @click="transfers.accept(ref_.transferId, true)"
-          >
-            <PantryIcon name="folder" :size="14" />
-          </button>
-          <button
-            class="icon-act danger"
-            :aria-label="tr('拒绝接收')"
-            :title="tr('拒绝接收')"
-            @click="transfers.decline(ref_.transferId)"
-          >
-            <PantryIcon name="x" :size="14" />
-          </button>
-        </div>
-      </template>
-      <template v-else-if="showCancel">
-        <div class="action-row">
-          <button
-            v-if="showDirectButton"
-            class="act primary direct-act"
-            :disabled="!canRequestDirect"
-            :title="directButtonTitle"
-            @click="requestDirect"
-          >{{ tr('直接发送') }}</button>
-          <button
-            :class="showDirectButton ? 'icon-act danger' : 'act danger'"
-            :aria-label="showDirectButton ? tr('取消发送') : undefined"
-            :title="showDirectButton ? tr('取消发送') : undefined"
-            @click="cancelActiveTransfers"
-          >
-            <PantryIcon v-if="showDirectButton" name="x" :size="14" />
-            <template v-else>{{ tr('取消') }}</template>
-          </button>
-        </div>
-      </template>
-      <button v-else-if="showReveal" class="act reveal" @click="transfers.reveal(ref_.transferId)">
-        {{ tr('打开所在文件夹') }}<PantryIcon name="folder" :size="20" />
-      </button>
-      <button v-else-if="showRetry" class="act primary" @click="transfers.accept(ref_.transferId, retryElsewhere)">
-        {{ retryLabel }}
-      </button>
-      <span v-else-if="showBadge" class="badge" :class="badgeTone">
-        <PantryIcon v-if="badgeTone === 'done'" name="check" :size="13" />
-        {{ statusText }}
-      </span>
-    </div>
-  </div>
+    </template>
+    <template v-if="showRecvActions">
+      <div class="action-row recv-action-row">
+        <button class="act primary recv-primary" @click="transfers.accept(ref_.transferId)">{{ tr('接收') }}</button>
+        <button
+          class="icon-act"
+          :aria-label="tr('另存为')"
+          :title="tr('另存为')"
+          @click="transfers.accept(ref_.transferId, true)"
+        >
+          <PantryIcon name="folder" :size="14" />
+        </button>
+        <button
+          class="icon-act danger"
+          :aria-label="tr('拒绝接收')"
+          :title="tr('拒绝接收')"
+          @click="transfers.decline(ref_.transferId)"
+        >
+          <PantryIcon name="x" :size="14" />
+        </button>
+      </div>
+    </template>
+    <template v-else-if="showCancel">
+      <div class="action-row">
+        <button
+          v-if="showDirectButton"
+          class="act primary direct-act"
+          :disabled="!canRequestDirect"
+          :title="directButtonTitle"
+          @click="requestDirect"
+        >{{ tr('直接发送') }}</button>
+        <button
+          :class="showDirectButton ? 'icon-act danger' : 'act danger'"
+          :aria-label="showDirectButton ? tr('取消发送') : undefined"
+          :title="showDirectButton ? tr('取消发送') : undefined"
+          @click="cancelActiveTransfers"
+        >
+          <PantryIcon v-if="showDirectButton" name="x" :size="14" />
+          <template v-else>{{ tr('取消') }}</template>
+        </button>
+      </div>
+    </template>
+    <ReceivedFileActions v-else-if="showReveal && !ref_.dir" source="teahouse" :id="ref_.transferId" />
+    <button v-else-if="showReveal" class="act reveal" @click="transfers.reveal(ref_.transferId)">
+      {{ tr('打开所在文件夹') }}<PantryIcon name="folder" :size="20" />
+    </button>
+    <button v-else-if="showRetry" class="act primary" @click="transfers.accept(ref_.transferId, retryElsewhere)">
+      {{ retryLabel }}
+    </button>
+    <span v-else-if="showBadge" class="badge" :class="badgeTone">
+      <PantryIcon v-if="badgeTone === 'done'" name="check" :size="13" />
+      {{ statusText }}
+    </span>
+  </FileCardLayout>
 </template>
 
 <style scoped>
@@ -324,45 +319,6 @@ function requestDirect(): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.card {
-  width: 360px;
-  max-width: 100%;
-  min-height: 62px;
-  background: var(--bubble-peer);
-  border: 1px solid var(--bubble-peer-edge);
-  border-radius: var(--radius-panel);
-  padding: 10px 12px;
-  display: flex;
-  /* 三栏共享同一垂直中心线（决议 #129）：图标、文件名/大小、右侧操作/状态高低一致，
-     无论右侧是单徽标还是 3 个堆叠按钮都不再出现左上右中的错位 */
-  align-items: center;
-  gap: 10px;
-}
-.icon {
-  color: var(--primary);
-  flex-shrink: 0;
-  /* 与 FileTypeIcon 等宽，保持图标、文件名与操作的垂直中心一致。 */
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-}
-.info {
-  flex: 1;
-  min-width: 0;
-}
-.name-line {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.name {
-  min-width: 0;
-  flex: 1;
-  font-size: 14px;
-  font-weight: 600;
 }
 .direct-chip {
   flex: 0 0 auto;
@@ -389,14 +345,6 @@ function requestDirect(): void {
 .state-chip.direct {
   background: var(--primary-weak);
   color: var(--primary);
-}
-.meta {
-  font-size: 12px;
-  color: var(--text-2);
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .bar {
   height: 4px;
@@ -445,95 +393,7 @@ function requestDirect(): void {
 .recv:hover .recv-pop {
   display: block;
 }
-/* 右侧操作 / 状态区（决议 #89/#176）：垂直居中；直接发送双动作保持单行 */
-.tail {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.action-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.act.reveal {
-  border-color: transparent;
-  color: var(--primary);
-  font-size: 13px;
-  font-weight: 500;
-  gap: 4px;
-  padding: 0 2px;
-}
-.act, .icon-act {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--text-2);
-  cursor: pointer;
-  transition: background-color var(--motion-feedback) ease, border-color var(--motion-feedback) ease;
-}
-.act {
-  min-height: 26px;
-  padding: 0 9px;
-  font-size: 12px;
-  line-height: 24px;
-  white-space: nowrap;
-}
-.act.primary {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--on-primary);
-  font-weight: 600;
-}
-.act.danger, .icon-act.danger {
-  color: var(--danger);
-}
-.direct-act {
-  padding: 0 10px;
-}
-.recv-primary {
-  padding: 0 11px;
-}
-.icon-act {
-  width: 26px;
-  height: 26px;
-}
-.act:not(.primary):hover,
-.icon-act:hover {
-  background: var(--primary-weak);
-}
-.act:active:not(:disabled),
-.icon-act:active {
-  transform: translateY(1px);
-}
-.act:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  color: var(--text-3);
-}
-.badge.done {
-  color: var(--online);
-}
-.badge.failed {
-  color: var(--danger);
-}
-.badge.muted {
-  color: var(--text-3);
-}
 @media (prefers-reduced-motion: reduce) {
-  .fill, .act, .icon-act { transition: none; }
-  .act:active:not(:disabled), .icon-act:active { transform: none; }
+  .fill { transition: none; }
 }
 </style>

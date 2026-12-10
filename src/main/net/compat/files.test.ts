@@ -41,3 +41,17 @@ it('preserves the chosen destination on short data, excess data and cancellation
     })
   }
 })
+
+it('keeps distinct saved paths for concurrent default receives with the same name', async () => {
+  await transfer(s => s.end('new'), async (port, path) => {
+    await writeFile(path, 'original')
+    const receive = () => downloadOfferedFile('127.0.0.1', port, Buffer.from('request'), 3, path, new AbortController().signal, true)
+    const paths = await Promise.all([receive(), receive()])
+    expect(new Set(paths).size).toBe(2)
+    expect(await readFile(path, 'utf8')).toBe('original')
+    for (const saved of paths) {
+      expect(await readFile(saved, 'utf8')).toBe('new')
+      await rm(saved)
+    }
+  })
+})

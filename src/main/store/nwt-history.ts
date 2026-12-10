@@ -174,11 +174,12 @@ export class NwtHistory {
     )
   }
 
-  update(m: NwtMessage): void {
+  update(m: NwtMessage, savedPath?: string): void {
     this.io(undefined, () => {
-      this.sql('UPDATE nwt_messages SET transient=?,payload=? WHERE mode=? AND id=?').run(
+      this.sql('UPDATE nwt_messages SET transient=?,payload=?,local_path=coalesce(?,local_path) WHERE mode=? AND id=?').run(
         Number(!!isTransient(m)),
         JSON.stringify(m),
+        m.state === 'received' && m.file?.state === 'saved' ? savedPath ?? null : null,
         this.mode,
         m.id
       )
@@ -193,6 +194,21 @@ export class NwtHistory {
         | undefined
       return row && parse(row)
     })
+  }
+
+  savedFile(id: string): { name: string; size: number; path: string | null } | undefined {
+    return this.io(undefined, () => {
+      const row = this.sql("SELECT payload,local_path FROM nwt_messages WHERE mode=? AND id=? AND received=1")
+        .get(this.mode, id) as { payload: string; local_path: string | null } | undefined
+      if (!row) return
+      const { file } = JSON.parse(row.payload) as NwtMessage
+      if (file?.state === 'saved') return { name: file.name, size: file.size, path: row.local_path }
+    })
+  }
+
+  locateSavedFile(id: string, path: string): boolean {
+    return this.io(false, () => !!this.sql(`UPDATE nwt_messages SET local_path=?
+      WHERE mode=? AND id=? AND received=1 AND json_extract(payload,'$.file.state')='saved'`).run(path, this.mode, id).changes)
   }
 
   remove(id: string): void {

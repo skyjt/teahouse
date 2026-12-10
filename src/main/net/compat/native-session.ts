@@ -2,10 +2,11 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { constants, readFileSync, statSync } from 'node:fs'
 import { mkdtemp, open, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { NwtHistory } from '../../store/nwt-history'
+import type { NudgeResult } from '../../../shared/ipc'
 import { NwtAvatars } from './avatars'
 import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
 import { NWT_MAX_INLINE_IMAGE_BYTES, canRetryNwtImage, isKnownNwtPeer, isNwtViewerId, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView, type NwtEnableIssue } from '../../../shared/nwt'
@@ -51,6 +52,8 @@ export class NativeSession {
   private groups = new Map<string, NwtGroup>()
   private targets = new Set<string>()
   private messages: NwtMessage[] = []
+  // Classic can reuse a task number. Only live tasks are indexed by their wire key.
+  private activeFiles = new Map<string, NwtMessage>()
   private images = new Map<string, { bytes: Buffer; mime: string }>()
   private loadingImages = new Set<string>()
   private incomingImage?: { key: string; bytes: Buffer; received: number }
@@ -193,12 +196,13 @@ export class NativeSession {
           peer.chatConnected = false
           this.avatars.offline(uid)
         }
-        for (const m of this.messages) {
+        for (const m of new Set([...this.messages, ...this.activeFiles.values()])) {
           const interrupted = m.state === 'pending' || !!m.file && ['offered', 'waiting', 'saving', 'failed'].includes(m.file.state)
           if (m.state === 'pending') m.state = 'unconfirmed'
           if (m.file && ['offered', 'waiting', 'saving', 'failed'].includes(m.file.state)) m.file.state = 'expired'
           if (interrupted) this.opts.history?.()?.update(m)
         }
+        this.activeFiles.clear()
         for (const key of this.loadingImages) this.imageState(key, 'failed', 'transfer')
         this.loadingImages.clear()
         this.incomingImage = undefined
@@ -431,11 +435,13 @@ export class NativeSession {
     }
     if (e.event === 'fileState' && fileStates.has(e.state as FileState)) {
       const history = this.opts.history?.()
-      const m = this.messages.find(x => x.id === e.key) ?? (typeof e.key === 'string' && history?.get(e.key))
+      const m = typeof e.key === 'string' ? this.activeFiles.get(e.key) : undefined
       if (m && m.file) {
         m.file.state = e.state as FileState
         if (e.state === 'saved' && typeof e.savedName === 'string') m.file.name = e.savedName
-        history?.update(m)
+        const path = e.state === 'saved' && m.state === 'received' && typeof e.savedPath === 'string' && isAbsolute(e.savedPath) ? e.savedPath : undefined
+        history?.update(m, path)
+        if (e.state !== 'saving' && !(e.state === 'failed' && m.state === 'received')) this.activeFiles.delete(e.key as string)
       }
       return
     }
@@ -505,9 +511,11 @@ export class NativeSession {
       this.add({ id: 'shake/' + (++this.counter), ip: p.ip, conversation, at, text: '', notice: 'nudge', state: 'received' })
       if (!this.opts.history?.()?.isMuted(conversation)) this.opts.onNudge()
     } else if (e.event === 'file' && typeof e.key === 'string' && typeof e.name === 'string' && typeof e.size === 'number'
-        && !this.messages.some(x => x.id === e.key) && !this.opts.history?.()?.get(e.key) && (e.state === 'offered' || e.state === 'waiting')) {
-      this.add({ id: e.key, ip: p.ip, at, conversation, text: '', state: e.direction === 'in' ? 'received' : 'sent',
-        file: { name: e.name, size: e.size, state: e.state } })
+        && !this.activeFiles.has(e.key) && (e.state === 'offered' || e.state === 'waiting')) {
+      const message: NwtMessage = { id: e.key + '/' + randomUUID(), ip: p.ip, at, conversation, text: '', state: e.direction === 'in' ? 'received' : 'sent',
+        file: { name: e.name, size: e.size, state: e.state } }
+      this.activeFiles.set(e.key, message)
+      this.add(message)
     }
   }
 
@@ -597,14 +605,28 @@ export class NativeSession {
     return this.running && isKnownNwtPeer(peer) && peer.supportsFile
       ? this.request('offer', { target: identityKey(peer.uid), path }) : Promise.resolve('file-unavailable')
   }
-  async saveFile(key: unknown, choose: (name: string) => Promise<string | null>): Promise<NwtResult> {
-    const file = this.messages.find(m => m.id === key && m.state === 'received')?.file
-    if (!this.running || !file || !['offered','failed'].includes(file.state)) return 'file-unavailable'
-    const path = await choose(file.name)
-    return path ? this.request('save', { key, path }) : 'ok'
+  private activeFile(id: unknown) {
+    for (const entry of this.activeFiles) if (entry[1].id === id) return entry
   }
-  declineFile(key: unknown): Promise<NwtResult> { return this.request('decline', { key }) }
-  cancelFile(key: unknown): Promise<NwtResult> { return this.request('cancel', { key }) }
+
+  async saveFile(id: unknown, choose: (name: string) => Promise<string | null>, keepBoth = false): Promise<NwtResult> {
+    const entry = this.activeFile(id)
+    if (!this.running || !entry) return 'file-unavailable'
+    const [key, message] = entry
+    const file = message.file
+    if (message.state !== 'received' || !file || !['offered','failed'].includes(file.state)) return 'file-unavailable'
+    const path = await choose(file.name)
+    if (!path) return 'ok'
+    return this.activeFiles.get(key) === message ? this.request(keepBoth ? 'saveNew' : 'save', { key, path }) : 'file-unavailable'
+  }
+  declineFile(id: unknown): Promise<NwtResult> {
+    const entry = this.activeFile(id)
+    return entry ? this.request('decline', { key: entry[0] }) : Promise.resolve('file-unavailable')
+  }
+  cancelFile(id: unknown): Promise<NwtResult> {
+    const entry = this.activeFile(id)
+    return entry ? this.request('cancel', { key: entry[0] }) : Promise.resolve('file-unavailable')
+  }
   answer(gid: unknown, accept: boolean): Promise<NwtResult> { return this.request('groupAnswer', { gid, accept }) }
   createGroup(name: unknown, invitees: unknown, groupId?: unknown): Promise<NwtResult> {
     if (typeof name !== 'string' || !name.trim() || [...name].length > 64 ||
@@ -614,17 +636,19 @@ export class NativeSession {
     }
     return this.request('groupCreate', { name: name.trim(), invitees, gid: groupId })
   }
-  async nudge(target: unknown): Promise<NwtResult> {
+  async nudge(target: unknown): Promise<NudgeResult> {
     const p = this.contact(target)
-    if (!this.running || !isKnownNwtPeer(p) || !p.supportsNudge) return 'disabled'
-    if (!consumeNudgeLimit(this.outgoingNudges, p.uid, Date.now()).ok) return 'rate-limited'
+    if (!this.running || !isKnownNwtPeer(p) || !p.supportsNudge) return { ok: false, reason: 'invalid' }
+    if (!p.online) return { ok: false, reason: 'undelivered' }
+    const limit = consumeNudgeLimit(this.outgoingNudges, p.uid, Date.now())
+    if (!limit.ok) return limit
     const result = await this.request('nudge', { target: identityKey(p.uid) })
     if (result === 'ok') {
       this.add({ id: 'out/shake/' + (++this.counter), conversation: identityKey(p.uid), ip: p.ip,
         at: Date.now(), state: 'sent', text: '', notice: 'outgoing-nudge' })
       this.opts.changed()
     }
-    return result
+    return result === 'ok' ? { ok: true } : { ok: false, reason: 'undelivered' }
   }
 
   markRead(target: unknown, lastId: unknown): void {

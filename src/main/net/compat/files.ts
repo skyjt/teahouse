@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { open, rename, rm } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { copyFile, link, open, rename, rm } from 'node:fs/promises'
 import { createConnection } from 'node:net'
-import { dirname, join } from 'node:path'
+import { dirname, join, parse } from 'node:path'
 import { sanitizeRelPath } from '../../util/sanitize'
 
 export interface OfferedFile { id: number; name: string; size: number }
@@ -26,15 +27,31 @@ export function inspectFileOffers(extension: string): { files: OfferedFile[]; id
   return { files, ids: [...ids], complete: files.length > 0 && files.length === entries.length }
 }
 
-/** Commit only a complete stream to the path chosen in the native Save dialog. */
-export async function downloadOfferedFile(ip: string, port: number, request: Buffer, size: number, destination: string, signal: AbortSignal): Promise<void> {
+async function publishUnused(temp: string, destination: string): Promise<string> {
+  const { dir, name, ext } = parse(destination)
+  for (let i = 0; i < 128; i++) {
+    const path = i ? join(dir, name + ' (' + i + ')' + ext) : destination
+    try {
+      try { await link(temp, path) } catch (err) {
+        if (!['EPERM', 'EOPNOTSUPP', 'ENOSYS'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err
+        await copyFile(temp, path, constants.COPYFILE_EXCL)
+      }
+      return path
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    }
+  }
+  throw new Error('no-unused-filename')
+}
+
+/** Commit a complete stream and return the actual local filename. */
+export async function downloadOfferedFile(ip: string, port: number, request: Buffer, size: number, destination: string, signal: AbortSignal, keepBoth = false): Promise<string> {
   if (signal.aborted) throw new Error('cancelled')
   const tmp = join(dirname(destination), `.nwt-${randomUUID()}.part`)
   const file = await open(tmp, 'wx', 0o600)
   const socket = createConnection({ host: ip, port })
   const abort = (): void => { socket.destroy(new Error('cancelled')) }
   signal.addEventListener('abort', abort, { once: true })
-  let committed = false
   try {
     socket.setTimeout(30000, () => socket.destroy(new Error('transfer-timeout')))
     // socket.write queues the request until connect. Iteration observes connect and read errors.
@@ -50,12 +67,13 @@ export async function downloadOfferedFile(ip: string, port: number, request: Buf
     if (signal.aborted || count !== size) throw new Error('incomplete-transfer')
     await file.close()
     if (signal.aborted) throw new Error('cancelled')
+    if (keepBoth) return await publishUnused(tmp, destination)
     await rename(tmp, destination)
-    committed = true
+    return destination
   } finally {
     signal.removeEventListener('abort', abort)
     socket.destroy()
     await file.close()
-    if (!committed) await rm(tmp, { force: true })
+    await rm(tmp, { force: true })
   }
 }

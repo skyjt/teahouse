@@ -87,6 +87,29 @@ describe('native presence', () => {
   })
 })
 
+describe('native received files', () => {
+  it('keeps completed cards separate when Classic reuses a task and a previous picker is still open', async () => {
+    const { session, event, commands } = await start()
+    const offer = { event: 'file', uid, ip: '192.0.2.1', key: 'task/1', name: '同名.txt', size: 10, state: 'offered', direction: 'in' }
+    event(offer)
+    event(offer)
+    const [first] = session.snapshot().messages
+    expect(session.snapshot().messages).toHaveLength(1)
+    let choose!: (value: string) => void
+    const saving = session.saveFile(first.id, () => new Promise(resolve => { choose = resolve }))
+    event({ event: 'fileState', key: offer.key, state: 'saved', savedName: '同名 (1).txt' })
+    event(offer)
+    const [previous, next] = session.snapshot().messages
+    expect(previous.file).toMatchObject({ name: '同名 (1).txt', state: 'saved' })
+    expect(next.id).not.toBe(previous.id)
+    expect(next.file?.state).toBe('offered')
+    choose('/chosen.txt')
+    expect(await saving).toBe('file-unavailable')
+    expect(await session.declineFile(first.id)).toBe('file-unavailable')
+    expect(commands.some(c => c.op === 'save' || c.op === 'decline')).toBe(false)
+  })
+})
+
 describe('native contact photos', () => {
   it('retrieves only the current published photo on demand and shares it between views', async () => {
     const { session, event, commands } = await start()

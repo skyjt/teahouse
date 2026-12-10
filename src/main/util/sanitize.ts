@@ -24,3 +24,17 @@ export function sanitizeRelPath(relPath: string): string | null {
   }
   return clean.length > 0 ? clean.join('/') : null
 }
+
+// eslint-disable-next-line no-control-regex
+const BAD_DIR_SEGMENT_CHARS = /[<>:"|?*\u0000-\u001f/\\]+/g
+
+export function sanitizeDirName(name: string): string {
+  const clean = name
+    .replace(BAD_DIR_SEGMENT_CHARS, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+    .trim()
+  if (!clean || clean === '.' || clean === '..') return '未知节点'
+  return sanitizeWindowsName(clean) || '未知节点'
+}

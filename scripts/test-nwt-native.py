@@ -434,7 +434,8 @@ class NativeTest(unittest.TestCase):
                 self.assertEqual(inc["name"], name)
                 dest = folder / ("received-" + name)
                 self.assertEqual(b.request("save", key=inc["key"], path=str(dest)), "ok")
-                b.take("fileState", key=inc["key"], state="saved")
+                saved = b.take("fileState", key=inc["key"], state="saved")
+                self.assertEqual((saved["savedName"], saved["savedPath"]), (dest.name, str(dest)))
                 a.take("fileState", key=out["key"], state="served")
                 self.assertEqual(
                     hashlib.sha256(dest.read_bytes()).digest(), hashlib.sha256(data).digest()
@@ -500,6 +501,7 @@ class NativeTest(unittest.TestCase):
             with self.subTest(size=size):
                 task = files.create("a" * 32, "127.0.0.1", 1, 11341, "原厂.txt", size, "in")
                 files.tasks[task["key"]] = task
+                task["savedPath"] = str(Path.cwd() / task["name"])
                 files.events.put((task, "saved"))
                 files.tick()
                 signal.assert_called_once()
@@ -563,6 +565,9 @@ class NativeTest(unittest.TestCase):
             self.assertFalse(target.tasks)
             self.assertEqual((dest / name).read_bytes(), b"existing")
             self.assertEqual(sorted(p.name for p in dest.iterdir()), sorted([name, "设计 (1).txt", "设计 (2).txt"]))
+            saved = [call.kwargs for call in target.emit.call_args_list if call.kwargs.get("state") == "saved"]
+            self.assertEqual({(item["savedName"], Path(item["savedPath"])) for item in saved},
+                             {(f"设计 ({i}).txt", dest / f"设计 ({i}).txt") for i in (1, 2)})
             for i in (1, 2):
                 self.assertEqual((dest / f"设计 ({i}).txt").read_bytes(), (root / name).read_bytes())
             self.assertEqual(sorted(call.args[1] for call in recv.call_args_list), [1011, 1011, 1012, 1012])
@@ -1126,10 +1131,19 @@ def send_desktop_fixtures(folder):
                 (folder / "new-private-message").unlink()
                 if not sender.send_to(peer["uid"], 1004, text_doc("回到最近会话", "7723")):
                     raise RuntimeError("Could not send the new conversation message")
-            # Accept only the two local test fixtures written by the packaged desktop check.
+            if sent and peer and (folder / "check-file-actions").is_file():
+                (folder / "check-file-actions").unlink()
+                path = folder / "项目说明.txt"
+                path.write_text("已接收的文件内容", encoding="utf-8")
+                sender.send_to(peer["uid"], 1000, profile(sender.nick, sender.corp, sender.files.port))
+                if sender.files.offer(peer["uid"], peer["ip"], path) != "ok":
+                    raise RuntimeError("Could not offer the private chat document")
+                sender.send_to(peer["uid"], 1007, doc("X_SEND_FLASH_SCREEN", fields(TYPE=1)))
+                sender.send_to(peer["uid"], 1004, text_doc("项目地址 https://example.org/team", "7790"))
+            # Accept only the local fixtures written by the packaged desktop check.
             for key, item in list(sender.files.tasks.items()):
                 if (item["direction"] == "in" and item["state"] == "offered"
-                        and item["name"] in ("剪贴板 Agenda.pdf", "Clipboard notes.txt")):
+                        and item["name"] in ("剪贴板 Agenda.pdf", "Clipboard notes.txt", "拖入的文档.txt")):
                     sender.files.action(key, "save", str(folder / ("received-" + item["name"])))
             if sent and (not peer or (folder / "disconnect-peer").is_file()):
                 return

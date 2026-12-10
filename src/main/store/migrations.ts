@@ -234,6 +234,10 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   ALTER TABLE nwt_contacts ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE nwt_contacts ADD COLUMN muted INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE nwt_contacts ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+  `,
+  // 本机接收位置独立于可导入导出的消息内容，旧记录可手动定位。
+  `
+  ALTER TABLE nwt_messages ADD COLUMN local_path TEXT;
   `
 ]
 
