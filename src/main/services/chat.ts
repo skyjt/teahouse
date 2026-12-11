@@ -6,15 +6,18 @@ import { randomInt } from 'node:crypto'
 import { consumeNudgeLimit } from './nudge-limit'
 import { EventEmitter } from 'node:events'
 import {
+  LIMITS,
   MSG_TYPES,
   RECALL_WINDOW_MS,
   TEXT_TCP_LIMIT,
   type Envelope,
-  type MsgPayload
+  type MsgPayload,
+  type ReadPayload
 } from '../../shared/protocol'
 import type {
   ConversationView,
   MessageView,
+  MsgReadEvent,
   MsgStatusEvent,
   NudgeEvent,
   NudgeResult
@@ -24,6 +27,7 @@ import type { Messenger } from '../net/messenger'
 import { ConvRepo, convRowToView, type ConvRow } from '../store/conv-repo'
 import { GroupRepo } from '../store/group-repo'
 import { MsgRepo, msgRowToView, type MsgRow } from '../store/msg-repo'
+import type { ReadRepo } from '../store/read-repo'
 import type { PeerClock } from '../net/peer-clock'
 import {
   isPkGame,
@@ -43,6 +47,8 @@ export interface ChatDeps {
   convRepo: ConvRepo
   msgRepo: MsgRepo
   groupRepo?: GroupRepo
+  /** 已读回执落库（决议 #322，SQLite v19）；缺省表示本次运行不启用已读能力 */
+  readRepo?: ReadRepo
   messenger: Messenger
   /** 打开会话时的探活回调（F-DISC-8），由 index 接 discovery.probeNode */
   probe?: (peerId: string) => void
@@ -50,6 +56,8 @@ export interface ChatDeps {
   peerClock?: PeerClock
   /** 在线即时能力（PK）：发送前确认对端仍在线 */
   isOnline?: (peerId: string) => boolean
+  /** 对端是否声明 `rr1`（决议 #322）：未声明者收不到回执，一律不发也不登记，等下次打开补发 */
+  peerHasReadCap?: (peerId: string) => boolean
   /** 媒体撤回由文件服务判断 transfer 状态并取消未完成传输。 */
   mediaRecall?: {
     canRecall: (row: MsgRow) => boolean
@@ -104,7 +112,7 @@ export class ChatService extends EventEmitter {
   }
 
   pageMessages(convId: string, beforeSeq: number | null, limit = 50): MessageView[] {
-    return this.deps.msgRepo.page(convId, beforeSeq, limit).map(toMsgView)
+    return this.attachReads(this.deps.msgRepo.page(convId, beforeSeq, limit).map(toMsgView))
   }
 
   /** 本机服务生命周期记录；与线上消息发送、帧流和未读计数无关。 */
@@ -133,6 +141,7 @@ export class ChatService extends EventEmitter {
   markRead(convId: string): void {
     this.deps.convRepo.markRead(convId)
     this.emitConvs()
+    this.fanOutReadReceipts(convId)
   }
 
   setPinned(convId: string, pinned: boolean): void {
@@ -152,6 +161,8 @@ export class ChatService extends EventEmitter {
   // 移除聊天（决议 #125）：删除该会话的全部聊天记录（消息 + 全文索引）后再移除会话条目；
   // 渲染层在调用前已做二次确认与 10 秒撤回窗口，到这里即真正落库删除。
   removeConversation(convId: string): void {
+    // 已读记录按消息 id 关联，必须早于消息删除，否则子查询取不到归属会话。
+    this.deps.readRepo?.deleteByConv(convId)
     this.deps.msgRepo.deleteByConv(convId)
     this.deps.convRepo.remove(convId)
     this.emitConvs()
@@ -322,6 +333,10 @@ export class ChatService extends EventEmitter {
   }
 
   private onIncoming(env: Envelope): void {
+    if (env.type === MSG_TYPES.read) {
+      this.onIncomingRead(env as Envelope<ReadPayload>)
+      return
+    }
     if (env.type !== MSG_TYPES.msg) return // file-ctl 等其他可靠类型由对应服务处理
     const payload = env.payload as MsgPayload
     if (payload.kind === 'recall') {
@@ -491,6 +506,8 @@ export class ChatService extends EventEmitter {
   ): void {
     if (applyMediaRecall && isMediaRecallKind(target.kind)) this.deps.mediaRecall?.applyLocalRecall(target)
     this.deps.msgRepo.recall(target.id)
+    // 撤回后原消息不再展示，它的已读名单同步作废（决议 #322）
+    this.deps.readRepo?.removeByMsg(target.id)
     this.emit('status', { id: target.id, convId: target.conv_id, status: 'recalled' } satisfies MsgStatusEvent)
 
     const inserted = this.deps.msgRepo.insert({
@@ -537,6 +554,101 @@ export class ChatService extends EventEmitter {
     return true
   }
 
+  /**
+   * 已读回执出站（决议 #322）：未读清零的同一次操作里，为本会话「本机作为读者、尚未登记过」
+   * 的对方文本/图片/文件消息补发回执。按作者分组、每人每包最多 `LIMITS.readMsgIds` 条，
+   * 走 `sendBestEffort`（旧端不回 ACK，不能走可靠通道）。本地同步落库，
+   * 这样对端回执丢失时本机界面仍知道自己读过；对方是否显示由对端自己的落库决定。
+   */
+  private fanOutReadReceipts(convId: string): void {
+    const readRepo = this.deps.readRepo
+    if (!readRepo) return
+    const pending = readRepo.pendingForReader(convId, this.deps.selfId, 200)
+    if (pending.length === 0) return
+    const groupId = convId.startsWith('group:') ? convId.slice(6) : ''
+    const meta = groupId ? this.deps.groupRepo?.get(groupId) : null
+    if (groupId && !meta?.members.includes(this.deps.selfId)) return
+
+    const byAuthor = new Map<string, string[]>()
+    for (const item of pending) {
+      const peerId = groupId ? item.senderId : convId.slice(7)
+      if (peerId === this.deps.selfId) continue
+      // 已退群的作者不再补发：群活动不应流向群外节点
+      if (groupId && !meta?.members.includes(peerId)) continue
+      if (this.deps.peerHasReadCap && !this.deps.peerHasReadCap(peerId)) continue
+      const ids = byAuthor.get(peerId) ?? []
+      ids.push(item.id)
+      byAuthor.set(peerId, ids)
+    }
+
+    const ts = Date.now()
+    for (const [peerId, ids] of byAuthor) {
+      const unique = Array.from(new Set(ids)).sort()
+      for (let i = 0; i < unique.length; i += LIMITS.readMsgIds) {
+        const msgIds = unique.slice(i, i + LIMITS.readMsgIds)
+        const env = makeEnvelope<ReadPayload>(MSG_TYPES.read, this.deps.selfId, {
+          ...(groupId ? { groupId } : {}),
+          msgIds
+        })
+        this.deps.messenger.sendBestEffort(peerId, env)
+      }
+      // 本地登记与线上投递解耦：发不出去也不重复骚扰，下次进入会话不再重发
+      for (const msgId of unique) readRepo.add(msgId, this.deps.selfId, ts)
+    }
+  }
+
+  /**
+   * 已读回执入站（决议 #322）：只接受"对方读过我发出的消息"，其余一律丢弃。
+   * 校验链：能力位 → 会话归属（单聊=该单聊 / 群聊=群存在且 from 仍是成员）→ 消息属于该会话
+   * 且发送者是本机 → 类型在覆盖范围内且未撤回。幂等落库后按消息推 `read` 事件。
+   */
+  private onIncomingRead(env: Envelope<ReadPayload>): void {
+    const readRepo = this.deps.readRepo
+    const payload = env.payload
+    if (!readRepo || !Array.isArray(payload?.msgIds)) return
+    if (this.deps.peerHasReadCap && !this.deps.peerHasReadCap(env.from)) return
+
+    let convId: string
+    if (payload.groupId) {
+      const meta = this.deps.groupRepo?.get(payload.groupId)
+      if (!meta || !meta.members.includes(env.from)) return
+      convId = `group:${payload.groupId}`
+    } else {
+      convId = `single:${env.from}`
+    }
+
+    const ts = Date.now()
+    const touched: string[] = []
+    for (const msgId of payload.msgIds) {
+      const row = this.deps.msgRepo.get(msgId)
+      if (!row || row.conv_id !== convId) continue
+      if (row.sender_id !== this.deps.selfId) continue // 只允许汇报"读过我发的消息"
+      if (!isReadReceiptKind(row.kind) || row.status === 'recalled') continue
+      if (!readRepo.add(msgId, env.from, ts)) continue
+      touched.push(msgId)
+    }
+    for (const msgId of touched) {
+      const row = this.deps.msgRepo.get(msgId)
+      if (!row) continue
+      const event: MsgReadEvent = { id: msgId, convId: row.conv_id, readBy: readRepo.readerIds(msgId) }
+      this.emit('read', event)
+    }
+  }
+
+  /** 只给"我发出的"消息挂已读名单，避免把别人的读者列表推给渲染层 */
+  private attachReads(messages: MessageView[]): MessageView[] {
+    const readRepo = this.deps.readRepo
+    if (!readRepo) return messages
+    const mine = messages.filter((m) => m.isMine && isReadReceiptKind(m.kind))
+    if (mine.length === 0) return messages
+    const map = readRepo.byMsgIds(mine.map((m) => m.id))
+    for (const msg of mine) {
+      const readers = map.get(msg.id)
+      if (readers && readers.length > 0) msg.readBy = readers
+    }
+    return messages
+  }
+
   private applyStatus(msgId: string, status: MessageView['status']): void {
     const row = this.deps.msgRepo.get(msgId)
     if (!row) return
@@ -569,6 +681,11 @@ function makePkRef(game: PkGame): PkRefView {
 
 function isMediaRecallKind(kind: string): boolean {
   return kind === 'image' || kind === 'file'
+}
+
+/** 已读回执覆盖范围（决议 #322）：只有普通文本/图片/文件参与，系统提示、PK、撤回提示一律排除 */
+function isReadReceiptKind(kind: string): boolean {
+  return kind === 'text' || kind === 'image' || kind === 'file'
 }
 
 function randomRps(): PkResult {

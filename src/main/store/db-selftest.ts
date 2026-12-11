@@ -21,6 +21,7 @@ import { TransferRepo } from './transfer-repo'
 import { GroupRepo } from './group-repo'
 import { StickerRepo } from './sticker-repo'
 import { ShareGrantsRepo } from './share-grants-repo'
+import { ReadRepo } from './read-repo'
 import { toFtsQuery, toFtsTokens } from './fts'
 import { SearchService } from '../services/search'
 import { PorterService } from '../services/porter'
@@ -28,6 +29,7 @@ import { PeerRegistry } from '../net/peer-registry'
 import { verifyGlobalSearch } from './search-selftest'
 import { verifyGroupReinvite } from './group-reinvite-selftest'
 import { verifyImageNavigationQueries } from './image-navigation-selftest'
+import { verifyReadReceipts } from './read-receipt-selftest'
 import type { PeerRecord } from '../net/peer-registry'
 import { LIMITS } from '../../shared/protocol'
 import { readZip, writeStoreZip } from '../util/zip-store'
@@ -219,6 +221,32 @@ try {
   const v14Grants = new ShareGrantsRepo(legacyV13)
   assert.equal(v14Grants.list().length, 0, '升级到 v14 不得凭空产生例外')
   legacyV13.close()
+
+  // v18 → v19：消息已读回执表（决议 #322），老库升级后表为空、结构就位
+  const legacyV18 = new Database(join(dir, 'legacy-v18.db'))
+  for (let index = 0; index < 18; index += 1) legacyV18.exec(MIGRATIONS[index])
+  legacyV18.pragma('user_version = 18')
+  legacyV18.prepare(
+    `INSERT INTO messages (id, conv_id, sender_id, is_mine, kind, content, file_ref, ts, seq, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run('legacy-read-msg', 'single:node-peer', 'node-peer', 0, 'text', '旧消息', null, 1000, 1, 'sent')
+  applyMigrations(legacyV18)
+  assert.equal(legacyV18.pragma('user_version', { simple: true }), MIGRATIONS.length, 'v18 数据库应迁移至当前版本')
+  const readColumns = legacyV18.pragma('table_info(message_reads)') as Array<{ name: string }>
+  assert.deepEqual(
+    readColumns.map((column) => column.name),
+    ['msg_id', 'reader_id', 'read_ts'],
+    'v19 应创建 message_reads 三列'
+  )
+  const legacyReads = new ReadRepo(legacyV18)
+  assert.equal(legacyReads.readerIds('legacy-read-msg').length, 0, '升级不得凭空产生已读')
+  assert.equal(legacyReads.add('legacy-read-msg', 'node-peer', 2000), true, '升级后可正常写入')
+  assert.equal(legacyReads.add('legacy-read-msg', 'node-peer', 3000), false, '重复回执幂等')
+  assert.deepEqual(legacyReads.readerIds('legacy-read-msg'), ['node-peer'])
+  legacyV18.close()
+
+  // 已读回执落库与待发清单（真实 ABI）
+  verifyReadReceipts()
 
   // 2. 联系人 upsert / 载入往返
   const repo = new PeersRepo(db)

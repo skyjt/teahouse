@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { computed, watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ConversationView, MessageView } from '../../../shared/ipc'
+import type { ConversationView, MessageView, MsgReadEvent } from '../../../shared/ipc'
 import { useChatStore } from './chat'
 
 function msg(id: string, convId = 'single:node-bob', seq = 1): MessageView {
@@ -392,11 +392,13 @@ describe('chat store 自己发送后的滚动意图', () => {
 describe('未读置读需窗口可见且聚焦（决议 #220）', () => {
   let msgUpdatedHandler: ((m: MessageView) => void) | null
   let msgNewHandler: ((m: MessageView) => void) | null
+  let readHandler: ((ev: MsgReadEvent) => void) | null
   let focusHandler: (() => void) | null
 
   function stubEnv(options: { visibilityState: DocumentVisibilityState; focused: boolean }) {
     msgUpdatedHandler = null
     msgNewHandler = null
+    readHandler = null
     focusHandler = null
     const markRead = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('document', {
@@ -418,6 +420,7 @@ describe('未读置读需窗口可见且聚焦（决议 #220）', () => {
         }),
         onMsgStatus: vi.fn(),
         onMsgUpdated: vi.fn((handler: (m: MessageView) => void) => { msgUpdatedHandler = handler }),
+        onMsgRead: vi.fn((handler: (ev: MsgReadEvent) => void) => { readHandler = handler }),
         onNudgeReceived: vi.fn(),
         onOpenConv: vi.fn(),
         onCaptured: vi.fn(),
@@ -584,6 +587,21 @@ describe('未读置读需窗口可见且聚焦（决议 #220）', () => {
     focusHandler?.()
 
     expect(markRead).not.toHaveBeenCalled()
+  })
+
+  it('已读事件只原位补到我发出的消息上，不动别人消息', async () => {
+    stubEnv({ visibilityState: 'visible', focused: true })
+    const store = useChatStore()
+    await store.init()
+    const mine = msg('mine')
+    const theirs = { ...msg('theirs'), isMine: false }
+    store.setConversationMessages('single:node-bob', [mine, theirs])
+
+    readHandler?.({ id: 'mine', convId: 'single:node-bob', readBy: ['node-bob'] })
+    readHandler?.({ id: 'theirs', convId: 'single:node-bob', readBy: ['node-x'] })
+
+    expect(store.getCachedMessage('single:node-bob', 'mine')?.readBy).toEqual(['node-bob'])
+    expect(store.getCachedMessage('single:node-bob', 'theirs')?.readBy).toBeUndefined()
   })
 })
 

@@ -11,6 +11,7 @@ import {
   type Envelope,
   type MsgPayload,
   type Profile,
+  type ReadPayload,
   type SharePayload,
   type Timings,
   type UpdateReqPayload
@@ -409,6 +410,28 @@ describe('messenger 回环集成', () => {
     const again = await a.messenger.sendUserMessage(b.profile.nodeId, env)
     expect(again).toBe('sent')
     expect(b.incoming).toHaveLength(1)
+  })
+
+  it('已读回执：尽力而为单发，不回 ACK、不入去重表、不入补发队列（决议 #322）', async () => {
+    const a = await makeStack('alice')
+    const b = await makeStack('bob', [{ host: '127.0.0.1', port: a.port }])
+    a.discovery.start()
+    b.discovery.start()
+    await waitFor(() => a.registry.get(b.profile.nodeId)?.online === true)
+
+    const acks: Envelope[] = []
+    b.udp.on('envelope', (env: Envelope) => acks.push(env))
+    const env = makeEnvelope<ReadPayload>(MSG_TYPES.read, a.profile.nodeId, { msgIds: ['m-1', 'm-2'] })
+    a.messenger.sendBestEffort(b.profile.nodeId, env)
+    await waitFor(() => b.incoming.length === 1)
+
+    expect(b.incoming[0].type).toBe(MSG_TYPES.read)
+    expect((b.incoming[0].payload as ReadPayload).msgIds).toEqual(['m-1', 'm-2'])
+    // 旧端语义：read 不在可靠控制类型内，收端不得回 ACK，否则发送端会把它当可靠消息排队
+    await sleep(300)
+    expect(acks.filter((e) => e.type === MSG_TYPES.ack)).toHaveLength(0)
+    expect(b.dedup.has(env.id)).toBe(false)
+    expect(a.queue.items).toHaveLength(0)
   })
 
   it('群扇出：同一信封并发发给两个成员，互不串线（等待表复合键）', async () => {

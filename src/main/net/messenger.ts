@@ -286,6 +286,15 @@ export class Messenger extends EventEmitter {
       return
     }
 
+    // 已读回执（决议 #322）：尽力而为单发，不回 ACK、不入去重表——落库本身按
+    // (消息 ID, 读者) 幂等；仅在本地已认识该对端时刷新地址并上抛给服务层校验。
+    if (env.type === MSG_TYPES.read) {
+      if (!this.registry.get(env.from)) return
+      this.registry.touch(env.from, rinfo.address, rinfo.port)
+      this.emit('incoming', env, rinfo)
+      return
+    }
+
     // 可靠类型：无条件回 ACK（含重复），让对端停止重传
     if (isReliableControlType(env.type)) {
       // 屏幕授权绑定原有地址；不能先 touch 把不可信来源变成当前地址。

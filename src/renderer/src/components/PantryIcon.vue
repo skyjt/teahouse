@@ -271,6 +271,10 @@ const pixels = computed(() => typeof props.size === 'number' ? props.size : icon
       <path d="M4.5 9h5.6l9.2-4v13l-9.2-3.6H4.5a1.5 1.5 0 0 1-1.5-1.5v-2.4A1.5 1.5 0 0 1 4.5 9Z" />
       <path d="M6 14.5 7.4 20h3.2l-1.5-5.5M19.3 9.2a2.5 2.5 0 0 1 0 4.6" />
     </g>
+    <g v-else-if="name === 'checkCircle'">
+      <circle cx="12" cy="12" r="8.6" />
+      <path d="m8.2 12.3 2.5 2.5 5-5.4" />
+    </g>
     <g v-else>
       <circle cx="12" cy="12" r="7" />
     </g>

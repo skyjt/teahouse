@@ -123,7 +123,9 @@ export const LIMITS = {
   groupAdminHash: 64,
   avatarHash: 64,
   groupDescription: 200,
-  groupAnnounce: 1024
+  groupAnnounce: 1024,
+  /** 单条 read 回执携带的原消息 id 条数上限（protocol §9，决议 #322） */
+  readMsgIds: 50
 }
 
 export type Platform = 'win' | 'mac' | 'linux'
@@ -175,7 +177,12 @@ export const CAPS = {
    */
   fileCabinet: 'shr1',
   remoteView: 'rv1',
-  remoteShare: 'rvs1'
+  remoteShare: 'rvs1',
+  /**
+   * 已读回执（决议 #322）：声明本节点能收发 `read` 报文。
+   * 只表示"能收发回执"，不提供任何开关；未声明者既收不到也发不出，界面维持原有送达显示。
+   */
+  readReceipt: 'rr1'
 } as const
 
 /**
@@ -344,6 +351,13 @@ export type AvatarPayload =
   | { op: 'get'; hash: string; groupId?: string }
   | { op: 'data'; hash: string; bytesBase64: string; groupId?: string }
   | { op: 'miss'; hash: string; groupId?: string }
+
+/** 已读回执（protocol §7.6，决议 #322）：只带原消息信封 id，正文与展示文本一律本地解析。
+ *  groupId 缺省表示单聊。尽力而为单发（同 avatar miss，决议 #249），不进可靠控制类型。 */
+export interface ReadPayload {
+  groupId?: string
+  msgIds: string[]
+}
 
 /** ACK 载荷（§7.2） */
 export interface AckPayload {
@@ -624,6 +638,7 @@ export const MSG_TYPES = {
   fileCtl: 'file-ctl',
   group: 'group',
   avatar: 'avatar',
+  read: 'read',
   update: 'update',
   share: 'share',
   screen: 'screen'

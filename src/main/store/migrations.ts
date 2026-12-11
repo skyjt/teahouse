@@ -238,6 +238,16 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   // 本机接收位置独立于可导入导出的消息内容，旧记录可手动定位。
   `
   ALTER TABLE nwt_messages ADD COLUMN local_path TEXT;
+  `,
+  // v19：消息已读回执（决议 #322）。只存 (原消息 id, 读者 id, 时间)，姓名与人数一律本地解析；
+  // 不进 FTS、不进诊断正文，随所属会话的消息一并清理（见 ReadRepo.deleteByConv）。
+  `
+  CREATE TABLE message_reads (
+    msg_id   TEXT NOT NULL,
+    reader_id TEXT NOT NULL,
+    read_ts  INTEGER NOT NULL,
+    PRIMARY KEY (msg_id, reader_id)
+  );
   `
 ]
 
