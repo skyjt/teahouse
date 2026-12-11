@@ -44,6 +44,7 @@ import MessageRow from './MessageRow.vue'
 import MessageTimeline from './MessageTimeline.vue'
 import EmojiPicker from './EmojiPicker.vue'
 import GroupPanel from './GroupPanel.vue'
+import GroupMemberIdentity from './GroupMemberIdentity.vue'
 import FileCabinetPanel from './FileCabinetPanel.vue'
 import GroupAvatar from './GroupAvatar.vue'
 import ForwardDialog from './ForwardDialog.vue'
@@ -163,6 +164,9 @@ const peerProfileScope = ref<HTMLElement | null>(null)
 const inputScrollTop = ref(0)
 const textActions = ref<InstanceType<typeof ChatTextActions> | null>(null)
 const msgMenu = ref<{ x: number; y: number; msg: MessageView; selectedText: string } | null>(null)
+/** 已读看板（决议 #322）：点群聊部分已读的人数标记打开（决议 #323 改为普通数字），展示具体已读的人 */
+const readBoard = ref<{ x: number; y: number; msg: MessageView } | null>(null)
+const readBoardScope = ref<HTMLElement | null>(null)
 const forwardMsg = ref<MessageView | null>(null)
 const replyToId = ref<string | null>(null)
 const replyToMeta = ref({id: '', senderName: '', text: ''})
@@ -193,6 +197,11 @@ const MSG_MENU_WIDTH = 128
 const MSG_MENU_ITEM_HEIGHT = 32
 const MSG_MENU_PADDING = 10
 const MENU_MARGIN = 8
+const READ_BOARD_WIDTH = 216
+const READ_BOARD_HEADER = 34
+const READ_BOARD_ROW = 34
+const READ_BOARD_MAX_ROWS = 8
+const READ_BOARD_PADDING = 12
 const ACTIVE_MESSAGE_TRIM_THRESHOLD = 400
 const ACTIVE_MESSAGE_TRIM_KEEP = 300
 const showPeerProfile = ref(false)
@@ -273,6 +282,19 @@ const onlineGroupRecipientCount = computed(() => {
 const canSendMedia = computed(() =>
   isGroup.value ? canSend.value && onlineGroupRecipientCount.value > 0 : peerOnline.value
 )
+/**
+ * 已读回执分母（决议 #322）：只统计"声明了 rr1 的其他成员"。
+ * 分母为 0 时 MessageRow 不显示已读标记，界面退回原「已送达」显示，旧版本同事看不到差异。
+ */
+const peerAllowsRead = (nodeId: string): boolean =>
+  (peersStore.byId(nodeId)?.caps ?? []).includes(CAPS.readReceipt)
+const readAudience = computed(() => {
+  if (isGroup.value) {
+    if (!group.value) return 0
+    return group.value.members.filter((id) => id !== chatStore.selfId && peerAllowsRead(id)).length
+  }
+  return peer.value && peerAllowsRead(peer.value.nodeId) ? 1 : 0
+})
 const canSendPk = computed(() =>
   isGroup.value ? canSend.value && onlineGroupRecipientCount.value > 0 : peerOnline.value
 )
@@ -354,12 +376,14 @@ function onDocumentPointerDown(event: MouseEvent): void {
   const target = event.target
   if (!(target instanceof Node)) return
   if (showPk.value && !pkScope.value?.contains(target)) showPk.value = false
+  if (readBoard.value && !readBoardScope.value?.contains(target)) readBoard.value = null
   if (showPeerProfile.value && !peerProfileScope.value?.contains(target)) closePeerProfile()
 }
 
 function onEscape(event: KeyboardEvent): void {
   if (!isPlainEscape(event, inputComposing.value) || document.querySelector('[aria-modal="true"]')) return
   if (msgMenu.value) msgMenu.value = null
+  else if (readBoard.value) readBoard.value = null
   else if (showMentionPicker.value) closeMentionPicker()
   else if (showPk.value) closePkPicker()
   else if (showPeerProfile.value) closePeerProfile()
@@ -461,6 +485,8 @@ watch(() => chatStore.activeConvId, (convId) => {
   saveConversationDraft()
   attachments.clear()
   markClipboardPasteHandled()
+  // 切会话时收起已读看板，避免看板指向已换掉的消息（决议 #322）
+  readBoard.value = null
   draftConvId = convId
   const saved = convId ? chatStore.drafts[convId] : undefined
   draft.value = saved?.text ?? ''
@@ -1157,6 +1183,48 @@ function openMessageMenu(event: MouseEvent, msg: MessageView): void {
   msgMenu.value = { ...pos, msg, selectedText: surface ? selectedChatText(surface) : '' }
 }
 
+/**
+ * 已读看板（决议 #322）：读者名单取本地显示名（备注优先，缺失回落「未知节点」），
+ * 线上只传节点 id，姓名不依赖对端文本。
+ */
+function openReadBoard(msg: MessageView, event: MouseEvent): void {
+  const readers = msg.readBy ?? []
+  if (readers.length === 0) return
+  const rows = Math.min(readers.length, READ_BOARD_MAX_ROWS)
+  const pos = clampMenuPosition(
+    event,
+    READ_BOARD_WIDTH,
+    READ_BOARD_HEADER + rows * READ_BOARD_ROW + READ_BOARD_PADDING
+  )
+  msgMenu.value = null
+  textActions.value?.close()
+  readBoard.value = { ...pos, msg }
+}
+
+function readerLabel(nodeId: string): string {
+  const peer = peersStore.byId(nodeId)
+  return peer ? peer.remark || peer.nick : tr('未知节点')
+}
+
+const readBoardRows = computed(() => {
+  const readers = readBoard.value?.msg.readBy ?? []
+  return readers.slice(0, READ_BOARD_MAX_ROWS).map((nodeId) => {
+    const peer = peersStore.byId(nodeId)
+    return {
+      nodeId,
+      name: readerLabel(nodeId),
+      avatar: peer?.avatar ?? -1,
+      avatarHash: peer?.avatarHash ?? '',
+      detail: peer?.online ? tr('在线') : tr('离线')
+    }
+  })
+})
+
+const readBoardRest = computed(() => {
+  const readers = readBoard.value?.msg.readBy ?? []
+  return Math.max(0, readers.length - readBoardRows.value.length)
+})
+
 async function copySelectedMessage(): Promise<void> {
   const menu = msgMenu.value
   msgMenu.value = null
@@ -1585,6 +1653,7 @@ async function sendDropped(paths: string[]): Promise<void> {
         :pk-disabled-reason="pkDisabledReason"
         :recall-visible="isRecallableKind(msg)"
         :recall-disabled-reason="mediaRecallDisabledReason(msg)"
+        :read-audience="readAudience"
         @contextmenu="openMessageMenu"
         @forward="forwardMsg = $event"
         @recall="recallMessage"
@@ -1592,6 +1661,7 @@ async function sendDropped(paths: string[]): Promise<void> {
         @reply-to="chatStore.jumpToMessageById"
         @participate-pk="sendPk"
         @resend="chatStore.resend"
+        @read-board="openReadBoard"
       />
       </MessageTimeline>
       </div>
@@ -1629,6 +1699,31 @@ async function sendDropped(paths: string[]): Promise<void> {
           {{ recallButtonMeta }}
         </span>
       </button>
+    </div>
+
+    <!-- 已读看板（决议 #322）：群聊部分已读时点开，列出具体已读的人 -->
+    <div
+      v-if="readBoard"
+      ref="readBoardScope"
+      class="read-board"
+      role="dialog"
+      :aria-label="tr('已读看板')"
+      :style="{ left: `${readBoard.x}px`, top: `${readBoard.y}px` }"
+      @click.stop
+    >
+      <div class="read-board-head">
+        <span>{{ tr('已读看板') }}</span>
+        <span class="read-board-count">{{ tr('{0}人已读', { 0: readBoard.msg.readBy?.length ?? 0 }) }}</span>
+      </div>
+      <div class="read-board-list">
+        <GroupMemberIdentity v-for="row in readBoardRows" :key="row.nodeId" :name="row.name" :self="false"
+          :detail="row.detail" @chat="emit('chat', row.nodeId)">
+          <AvatarMark :avatar="row.avatar" :avatar-hash="row.avatarHash" :name="row.name" class="read-board-avatar" />
+        </GroupMemberIdentity>
+      </div>
+      <div v-if="readBoardRest > 0" class="read-board-more">
+        {{ tr('另有 {0} 人未显示', { 0: readBoardRest }) }}
+      </div>
     </div>
 
     <footer class="input-area">
@@ -2441,6 +2536,35 @@ async function sendDropped(paths: string[]): Promise<void> {
 .msg-menu button:disabled:hover {
   background: transparent;
 }
+/* 已读看板（决议 #322）：与 .msg-menu 同一浮层口径；成员行复用 GroupMemberIdentity 的
+   排版与 hover，看板不自造行样式，尽量少占 App.vue 的 CSS 预算（决议 #284）。 */
+.read-board {
+  position: fixed;
+  z-index: 20;
+  box-sizing: border-box;
+  width: 216px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--material-strong);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--highlight-edge), var(--shadow-float);
+  font-size: var(--font-xs);
+}
+.read-board-list { display: grid; }
+.read-board-avatar { width: 22px; height: 22px; flex: 0 0 22px; }
+.read-board-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 6px;
+  color: var(--text-2);
+}
+.read-board-count,
+.read-board-more { color: var(--text-3); }
+.read-board-count { font-variant-numeric: tabular-nums; }
+.read-board-more { padding: 6px 8px 2px; }
 /* 输入框高度拖拽热区：铺满顶部并压在分隔线上，仅通过 ns-resize 光标提示。 */
 .input {
   position: relative;

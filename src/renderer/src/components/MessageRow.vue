@@ -6,6 +6,7 @@ import type { MessageView, ReplyMeta } from '../../../shared/ipc'
 import type { PkGame } from '../../../shared/pk'
 import { splitEmojiText } from '../utils/compat-emoji'
 import { messageStatusHint, shouldShowSeparator, textParts } from '../utils/message-row'
+import { readReceiptView } from '../utils/read-receipt'
 import { separatorTime } from '../utils/time'
 import AvatarMark from './AvatarMark.vue'
 import CompatEmoji from './CompatEmoji.vue'
@@ -30,6 +31,8 @@ const props = defineProps<{
   pkDisabledReason: string
   recallVisible: boolean
   recallDisabledReason: string
+  /** 已读回执分母（决议 #322）：可接收回执的其他成员数，0 表示对端版本不支持，退回原「已送达」显示 */
+  readAudience: number
 }>()
 
 const emit = defineEmits<{
@@ -40,6 +43,7 @@ const emit = defineEmits<{
   'participate-pk': [game: PkGame]
   resend: [msgId: string]
   'reply-to': [convId: string, msgId: string]
+  'read-board': [msg: MessageView, event: MouseEvent]
 }>()
 
 const showSeparator = computed(() => shouldShowSeparator(props.msg.ts, props.prevTs))
@@ -59,6 +63,19 @@ const receiptExpanded = ref(false)
 const receiptLabel = computed(() => props.isGroupConv ? tr('已发送') : tr('已送达'))
 const parts = computed(() => textParts(props.msg.text, props.isGroupConv ? props.msg.mentionLinks : undefined))
 const statusHint = computed(() => messageStatusHint(props.msg.kind, props.msg.status))
+/**
+ * 已读标记（决议 #322）：只挂在"我发出的、已送达的"文本/图片/文件上。
+ * `readAudience` 为 0 表示对端未声明 rr1（或群里没有其他可接收成员），一律退回原「已送达」显示。
+ */
+const readReceipt = computed(() => {
+  const msg = props.msg
+  if (!msg.isMine || msg.status !== 'sent') return null
+  if (!['text', 'image', 'file'].includes(msg.kind)) return null
+  if (props.readAudience <= 0) return null
+  return readReceiptView(msg.readBy, props.readAudience, props.isGroupConv)
+})
+/** 已读标记接管后不再重复显示「已发送」角标（决议 #322） */
+const showCompactReceipt = computed(() => compactReceipt.value && !readReceipt.value)
 
 function openMessageMenu(event: MouseEvent): void {
   emit('contextmenu', event, props.msg)
@@ -202,7 +219,7 @@ const replyMeta = computed((): ReplyMeta => {
             </template>
           </span>
         </template>
-        <button v-if="compactReceipt" type="button" class="receipt-check" :title="receiptLabel"
+        <button v-if="showCompactReceipt" type="button" class="receipt-check" :title="receiptLabel"
           :aria-label="receiptLabel" :aria-expanded="receiptExpanded" @click.stop="receiptExpanded = !receiptExpanded">
           <PantryIcon name="check" :size="12" /><span v-if="receiptExpanded">{{ receiptLabel }}</span>
         </button>
@@ -214,8 +231,18 @@ const replyMeta = computed((): ReplyMeta => {
         <span class="reply-quote-sender" v-if="replyMeta.senderName" :title="replyMeta.senderName">{{ tr('{0}：', { 0: replyMeta.senderName }) }}</span>
         <span class="reply-quote-text">{{ replyMeta.text }}</span>
       </button>
-      <span v-if="!compactReceipt && props.msg.isMine && props.msg.status === 'sent' &&
+      <span v-if="!compactReceipt && !readReceipt && props.msg.isMine && props.msg.status === 'sent' &&
         !['system', 'file', 'image', 'sticker'].includes(props.msg.kind)" class="delivery-state">{{ receiptLabel }}</span>
+    </span>
+    <!-- 已读标记（决议 #322）：挂在我发出的文本/图片/文件气泡前，部分已读可点开已读看板 -->
+    <button v-if="readReceipt && readReceipt.clickable" type="button" class="read-state partial"
+      :class="readReceipt.tone" :title="readReceipt.title" :aria-label="readReceipt.title"
+      :aria-haspopup="true" @click.stop="emit('read-board', props.msg, $event)">
+      <span class="read-label">{{ readReceipt.label }}</span>
+    </button>
+    <span v-else-if="readReceipt" class="read-state" :class="readReceipt.tone" :title="readReceipt.title">
+      <PantryIcon v-if="readReceipt.tone === 'all' && !readReceipt.label" name="checkCircle" :size="14" />
+      <span v-else class="read-label">{{ readReceipt.label }}</span>
     </span>
     <!-- 附件的 offer ACK 仅表示已通知；完成结果由 FileCard / ImageBubble 展示。 -->
     <span v-if="props.msg.isMine && props.msg.kind !== 'system' && props.msg.status !== 'sent'" class="status">
@@ -374,6 +401,38 @@ const replyMeta = computed((): ReplyMeta => {
   cursor: pointer;
   display: grid;
   place-items: center;
+}
+/* 已读标记（决议 #322）：单聊文字版与群聊三态共用一个槽位，宽度稳定不推挤气泡。
+   决议 #323：部分已读是普通数字，靠 min-width == height 的胶囊底表示"圈起来的计数"，不再用 ①②③ 取号字符。 */
+.read-state {
+  flex: 0 0 auto;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--font-xs);
+  line-height: 1;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.read-state.partial {
+  cursor: pointer;
+  color: var(--primary);
+  background: var(--primary-weak);
+}
+.read-state.partial:hover,
+.read-state.partial:focus-visible {
+  background: var(--surface-selected);
+}
+.read-state.all {
+  color: var(--online);
 }
 .spin {
   display: inline-block;

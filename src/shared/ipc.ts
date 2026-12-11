@@ -157,6 +157,8 @@ export const IpcEvents = {
   msgNew: 'msg:new',
   msgUpdated: 'msg:updated',
   msgStatus: 'msg:status',
+  /** 对端已读回执落地（决议 #322） */
+  msgRead: 'msg:read',
   nudgeReceived: 'msg:nudge-received',
   convsUpdated: 'convs:updated',
   transferUpdated: 'transfer:updated',
@@ -340,6 +342,11 @@ export interface MessageView {
   mentionLinks?: import('./group-mentions').GroupMentionLink[]
   /** 本条消息引用的源消息（单聊/群聊文本消息均可携带，决议 #321） */
   replyTo?: string
+  /**
+   * 已读该消息的对端节点 id（决议 #322）。只有自己发出的普通文本/图片/文件消息可能非空；
+   * 名单来自本地 `message_reads`，姓名由渲染层按备注→昵称→节点 id 前缀解析，线上不传文本。
+   */
+  readBy?: string[]
 }
 
 /** 被引用消息的元数据：发送者展示名和单行文本预览 */
@@ -446,6 +453,14 @@ export interface MsgStatusEvent {
   id: string
   convId: string
   status: MessageView['status']
+}
+
+/** 已读回执落地后的最小增量事件（决议 #322）：只给节点 id，展示名由渲染层解析 */
+export interface MsgReadEvent {
+  id: string
+  convId: string
+  /** 该消息当前的全部读者节点 id（含本次新增），按首次已读时间升序 */
+  readBy: string[]
 }
 
 export interface NudgeResult {
@@ -1073,6 +1088,8 @@ export interface PantryApi {
   onMsgNew(listener: (msg: MessageView) => void): () => void
   onMsgUpdated(listener: (msg: MessageView) => void): () => void
   onMsgStatus(listener: (event: MsgStatusEvent) => void): () => void
+  /** 对端已读回执落地（决议 #322） */
+  onMsgRead(listener: (event: MsgReadEvent) => void): () => void
   onNudgeReceived(listener: (event: NudgeEvent) => void): () => void
   onConvsUpdated(listener: (convs: ConversationView[]) => void): () => void
   onTransferUpdated(listener: (transfer: TransferView) => void): () => void

@@ -87,11 +87,17 @@
 
 > 当前补充：2026-10-17（**v0.66.0，决议 #321 单聊引用回复**）：群聊引用回复（#288）扩展到单聊。`msg(kind:"text")` 新增可选 `replyTo`，单聊文本拒绝群专属字段，忽略未知可选字段；接收侧在 `single:<from>` 会话内按 ID 查询源消息生成展示内容，`messages.reply_to` 仍只存源 ID；补发沿用原引用。右键「引用回复」不再限定群聊，但仍只对对方文本消息开放。协议 v0.52、SQLite v16 不变（`reply_to` 列早已全局），无迁移、无新端口，仓库版本 **0.65.0 → 0.66.0**。
 
+> 当前补充：2026-12-11（**v0.73.0，决议 #322 消息已读回执**）：自己发出的文本 / 图片 / 文件消息在气泡前显示三态已读标记——群聊「未读」/ 已读人数（点开「已读看板」列具体已读成员，最多 8 行 + 另有 N 人）/ 圆圈 ✓，单聊为文字「未读 / 已读」。新增 `read` 报文与 `rr1` 能力位，**尽力而为**：不回 ACK、不入去重表、不入补发队列，旧端按未知类型忽略。已读时机复用决议 #220 的「会话可见且窗口聚焦」口径，不再新增第二套判定；分母只算声明 `rr1` 的其他成员，旧版本对端整体不出现标记，回到原「已送达 / 已发送」。SQLite 追加 v19 `message_reads(msg_id, reader_id, read_ts)` 复合主键幂等表，回执只带消息 ID 与节点 ID，诊断只记读者数量（决议 #22）。协议升 v0.53，无新依赖、新端口、新窗口，仓库版本 **0.72.6 → 0.73.0**。渲染体积门禁中 App.vue 的 CSS 预算由 120 KiB 提到 122 KiB（新增约 1.9 KiB 看板样式，已在脚本注释注明）。
+
+> 当前补充：2026-12-11（**v0.73.1，决议 #323 已读人数改用普通数字**）：群聊部分已读的人数原样用 ①②③ 取号字符（U+2460 / U+3251 / U+32B1），字形由系统字体提供，Win7 微软雅黑与 UOS / 麒麟中文字体不保证收录，缺字会显示方框，且不同字体的取号字符字宽不一会让气泡抖动。现改为**普通阿拉伯数字 + 茶青弱底胶囊**（22×22 `--radius-pill` + `--primary-weak`，`tabular-nums` 等宽），"圈起来的计数"由样式承担。三态语义、可点看板、配色、降级口径全部不变；纯渲染层展示改动，**不涉及**协议 / 能力位 / `read` 报文 / IPC 契约 / SQLite 迁移。删除 `utils/read-receipt.ts` 的 `circledNumber`，版本号按微调 patch +1 递增到 **0.73.1**。真机字体表现仍需 Win7 / UOS / 麒麟验收。
+
+> 本轮验证（决议 #322 / #323，v0.73.1）：158 个测试文件 / 1175 测试、Electron ABI 数据库自测（含 v18→v19 升级路径）、双端类型、构建与渲染体积门禁、版本一致性、双语文档检查全部通过。渲染体积门禁里 App.vue 的 CSS 预算在 #322 期间由 120 KiB 提到 122 KiB（约 1.9 KiB 看板样式，已在脚本注释注明），#323 未改任何样式值、未再抬高任何预算。真实多机环境下的已读时机、Win7 / UOS / 麒麟的系统字体渲染仍属目标平台待验收项。下一决议 #324。
+
 ## 0. 必读顺序（15 分钟上手）
 
 1. **[AGENTS.md](../AGENTS.md)** —— 9 条硬性红线（Electron 22.3.27 焊死、纯内网、分层铁律等），违反即错误；
 2. 本文 —— 状态、工作流、下一步；
-3. 设计四件套（按需细读）：[requirements.md](requirements.md)（功能与决议，已至 #321）→ [protocol.md](protocol.md)（主协议 v0.52）→ [ui-design.md](ui-design.md)（界面）→ [tech-design.md](tech-design.md)（选型/分层/库表）；英文当前规范从 [docs/en/README.md](en/README.md) 进入；内网通兼容的实现和联机实测记录见 [nwt-compat-design.md](nwt-compat-design.md)。
+3. 设计四件套（按需细读）：[requirements.md](requirements.md)（功能与决议，已至 #323）→ [protocol.md](protocol.md)（主协议 v0.53）→ [ui-design.md](ui-design.md)（界面）→ [tech-design.md](tech-design.md)（选型/分层/库表）；英文当前规范从 [docs/en/README.md](en/README.md) 进入；内网通兼容的实现和联机实测记录见 [nwt-compat-design.md](nwt-compat-design.md)。
 4. `git log --oneline` —— 提交历史就是完整开发史，每条 commit message 都是一份增量说明。
 
 > 当前补充：2026-09-06（**v0.55.0，决议 #303**）：独立图片窗口新增上一张 / 下一张按钮，按同一会话完整本地消息顺序浏览可用图片，首末边界置灰；保留窗口位置尺寸、原方向键平移与受管图片校验，切图重置图片与 OCR 状态。无线上协议、数据库迁移或依赖变化。
@@ -116,6 +122,8 @@
 | v0.32.x 已交付 | 全局刷新二次确认（#197）、群成员上限 200（#198）；发布 v0.32.3 |
 | v0.33.0 已交付 | 决议 #208/#209 七项优先修复：TCP 入站与资源预算、自更新请求授权、版本一致性 CI、会话竞态、截图工具条定位与截图窗口导航安全 |
 | v0.33.1 已交付 | 决议 #210 第二批优化：四窗口根组件动态加载、OCR 16 项 LRU 与初始化失败重试、renderer bundle 200 KiB 构建门禁 |
+| v0.73.0 已交付 | 消息已读回执（决议 #322）：`read` 报文 + `rr1` 能力位，尽力而为（不回 ACK / 不入队 / 不补发）；SQLite v19 `message_reads` 复合主键幂等；自己发出的文本/图片/文件在气泡前显示三态标记与「已读看板」，已读时机复用决议 #220；旧端忽略报文、UI 静默回到送达状态 |
+| v0.73.1 已交付 | 已读人数改用普通数字（决议 #323）：群聊部分已读的 ①②③ 取号字符改为普通阿拉伯数字 + 茶青弱底胶囊，规避 Win7 / UOS / 麒麟字体缺字方框与字宽抖动；纯渲染层展示改动，协议 / 能力位 / IPC / 迁移不变 |
 | 内网通兼容 | 同网段互相发现，私聊收发文字、表情、图片、文件和窗口震动，原生群聊收发文字、表情和图片。[兼容记录](nwt-compat-design.md) |
 | 内置截图 | 全局快捷键 Ctrl/Cmd+Alt+A、框选窗、剪贴板+直发会话、截图隐藏主窗（可配）；Wayland 启用 PipeWire 后实际探测，Linux 等待主窗隐藏/合成器退场，失败提供应用内或系统通知退路（决议 #286）|
 | 撤回 | 自己文本/群文本/PK 消息 5 分钟内可撤（决议 #63/#139，右键菜单实时倒计时 mm:ss、超时变灰）；`msg.kind:"recall"` 可靠投递 + 离线补发；本地/对端隐藏原消息并插系统提示，撤回 PK 不级联影响别人之后另发的 PK |
@@ -154,7 +162,7 @@ main/
   net/     codec(校验白名单) udp(限速/广播) discovery(发现/gossip/探活)
            messenger(可靠投递·等待表与队列按"消息×收件人"复合键) transfer(TCP数据面) frame cidr
            compat/ 内网通会话、端口检查和传输适配，原生通信端点见仓库根目录 native/nwt/
-  store/   db(WAL) migrations(只追加·当前版本见 migrations.ts) peers/conv/msg/queue/dedup/group/transfer/sticker-repo
+  store/   db(WAL) migrations(只追加·当前版本见 migrations.ts) peers/conv/msg/queue/dedup/group/transfer/sticker/read-repo
            fts(中文按字) app-state(identity/config) db-selftest(test:db 入口)
   services/ chat groups files search —— 用例编排层；业务禁入 ipc 层（AI 接口预留，决议#21）
   windows/ tray settings-window capture-window tray-icon(base64内嵌)

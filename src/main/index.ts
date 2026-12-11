@@ -65,6 +65,7 @@ import {
   type ImageOcrSource,
   type ImageSourceBytes,
   type MessageView,
+  type MsgReadEvent,
   type NetState,
   type OwnShareListing,
   type NudgeEvent,
@@ -173,6 +174,7 @@ import {
 } from './services/share'
 import { ConvRepo } from './store/conv-repo'
 import { MsgRepo, msgRowToView } from './store/msg-repo'
+import { ReadRepo } from './store/read-repo'
 import { QueueRepo } from './store/queue-repo'
 import { DedupRepo } from './store/dedup-repo'
 import { UdpChannel } from './net/udp'
@@ -1454,14 +1456,18 @@ if (!gotLock) {
       })
       const chatMessages = new MsgRepo(db)
       chatMessages.interruptScreenRecords()
+      const chatReads = new ReadRepo(db)
       chat = new ChatService({
         selfId: state.nodeId,
         convRepo: new ConvRepo(db),
         msgRepo: chatMessages,
         groupRepo,
+        readRepo: chatReads,
         messenger,
         peerClock,
         isOnline: (peerId) => registry?.get(peerId)?.online === true,
+        // 已读回执只在双方都声明 rr1 时收发（决议 #322）；旧端一律不发也不登记，等下次打开会话补发
+        peerHasReadCap: (peerId) => registry?.get(peerId)?.profile.caps?.includes(CAPS.readReceipt) === true,
         probe: (peerId) => {
           discovery?.probeNode(peerId) // 打开会话 → 探活（F-DISC-8）
         },
@@ -1482,6 +1488,11 @@ if (!gotLock) {
         diagnostics.record('message.state', { id: ev.id, status: ev.status })
         mainWindow?.webContents.send(IpcEvents.msgStatus, ev)
       }
+      const onRead = (ev: MsgReadEvent): void => {
+        // 已读回执只记元数据（条数），不记读者名单与任何正文（决议 #22）
+        diagnostics.record('message.state', { id: ev.id, status: 'read', readers: ev.readBy.length })
+        mainWindow?.webContents.send(IpcEvents.msgRead, ev)
+      }
       const onNudge = (ev: NudgeEvent): void => {
         mainWindow?.webContents.send(IpcEvents.nudgeReceived, ev)
         shakeMainWindowForNudge()
@@ -1500,6 +1511,7 @@ if (!gotLock) {
         catch { console.error('[screen] 协助记录保存失败') }
       })
       chat.on('status', onStatus)
+      chat.on('read', onRead)
       chat.on('nudge', onNudge)
       chat.on('convs', onConvs)
       onConvs(chat.listConversations())
@@ -3768,7 +3780,8 @@ if (!gotLock) {
       CAPS.transferAck,
       CAPS.groupRoles,
       CAPS.avatarImages,
-      CAPS.fileCabinet
+      CAPS.fileCabinet,
+      CAPS.readReceipt
     ], app.getPreferredSystemLanguages()[0] || app.getLocale())
     nwt = nativeAvailable && appState.config.nwtMode !== 'ipmsg' ? nativeNwt : legacyNwt
     nwt.replaceTargets(Array.isArray(appState.config.nwtTargets) ? appState.config.nwtTargets : [])

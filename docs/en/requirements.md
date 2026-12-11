@@ -33,7 +33,7 @@ Each device is an independent identity. Teahouse has no account system that merg
 - Internet messaging, cloud synchronization, cloud storage, or any central server.
 - Mobile clients.
 - Rich-text formatting and video calls. Voice intercom and remote keyboard/mouse control remain future evaluations. Read-only desktop viewing is implemented under #310 (§6.5).
-- Read receipts. Message status ends at delivered (decision #1).
+- ~~Read receipts. Message status ends at delivered (decision #1).~~ — **superseded by decision #322**: read receipts ship in v0.73 (§6.2).
 - Transport encryption. The security model trusts the LAN boundary (decision #5).
 - A server-backed account or organization directory.
 - Wire compatibility in the primary UTF-8 JSON protocol. Any Neiwangtong/IP Messenger interoperability is isolated in a separately enabled compatibility mode.
@@ -64,6 +64,7 @@ P0 is required for a usable product, P1 is expected for a complete release, and 
 | Messaging | Images, emoji, stickers, paste, drag and drop | P0/P1 | v0.2+ |
 | Messaging | Discussion groups, roles, mentions, forwarding, recall | P0/P1 | v0.3+ |
 | Messaging | Search, history, export, migration import | P0/P1 | v0.2+ |
+| Messaging | Read receipts (group three-state + reader board, private text form) | P1 | v0.73 |
 | Capture | Region capture, annotation, and shortcut | P0 | v0.3 |
 | Files | Files, folders, queue, resume, records | P0/P1 | v0.2+ |
 | File cabinet | Permissioned browse, download, upload, and first-class tab | P1 | v0.47–v0.51 |
@@ -97,7 +98,8 @@ The v0.51.1 localization applies to repository and release documentation. Applic
 ### 6.2 Messaging
 
 - **Private text:** UTF-8 text and emoji use globally unique message IDs. Short messages prefer UDP+ACK, fall back to one TCP control-frame attempt after UDP retries, and send oversized payloads directly over TCP.
-- **State:** outgoing messages show sending, delivered, failed, or waiting for the peer. No read receipt is produced.
+- **State:** outgoing messages show sending, delivered, failed, or waiting for the peer. Read state is a separate indicator (#322) and never replaces delivery state.
+- **Read receipts (#322, v0.73; marker shape revised by #323, v0.73.1):** own ordinary text, image, and file messages show whether the peer read them. A message counts as read only when the reader has the conversation open with the window visible and focused (decision #220); minimized, occluded, or a file-cabinet tab in front does not count. System lines, recalls, PK, nudges, and screen-assist cards never produce receipts. There is **no privacy toggle**. Groups show three states before the bubble: nobody read shows the unread marker, some readers show the reader count as a plain digit inside a pill (decision #323) which opens a reader board with avatars and remark-preferred names on click, and full readership shows a circled check; the denominator is the number of other members, excluding self. Private chats have a single reader and show the text Unread or Read. Only original message IDs and an optional `groupId` travel on the wire (`rr1`, protocol §7.5); names and counts resolve locally. Receipts use the best-effort single send so legacy peers stay unaware and keep the delivered display. Rows are idempotent per message and reader (SQLite v19), excluded from full-text search and diagnostics, and removed with the conversation.
 - **Offline queue:** keep messages for seven days, preserve order, cap each target at 200 queued items, and deduplicate by message ID on receipt.
 - **Images:** accept pasted, dragged, or selected images; render a thumbnail and open a validated original. Oversized or invalid inline images become ordinary files.
 - **Conversation image navigation (#303):** the image window shows Previous/Next buttons on the two sides of the canvas. Browse the full local history of the opened private/group conversation in message sequence order, including screenshots and table images. Disable the corresponding button at either end without wrapping. Skip recalled, incomplete incoming, missing or invalid images; exclude stickers and ordinary files, and show each group image message once. History-search images use the same scope. Switching keeps the window bounds and resets image transforms and OCR display; existing arrow-key panning remains. Disable navigation during requests and show retryable failures.
@@ -282,6 +284,27 @@ Preserves nameGXF's mention keyboard navigation, remark/nickname filtering, comm
 Any current group member may mention everyone. Delivery remains per-member unicast excluding the sender; former members cannot send. The reserved mentions value `"@all"` marks the conversation and emphasizes notification titles while preserving mute, notification and focused-window gates. Older clients, including v0.60.3, receive the text without everyone emphasis. No new field, capability, database schema, dependency or external request. Editing the label into a different token removes the outgoing broadcast marker.
 
 Official repository, download, issue and source links remain skyjt/teahouse; fork migration is excluded. This feature increments v0.60.3 to v0.61.0. The original PR's #308–#310 conflict with upstream decision numbers, so this integration uses #318. Twemoji SVGs are packaged as separate local assets loaded on demand, reducing inline graphics parsed by each window without raising JS/CSS budgets or changing Electron 22 / Chrome 108.
+
+## Decision #322: Message read receipts (2026-12-11)
+
+2026-12-11: reverses the first-round decision #1 "no read receipts" and gives outgoing messages visible read feedback. The user chose the recommended option for all three product tradeoffs.
+
+- **Read timing:** reuses the unread semantics (decision #220) — a message counts as read only when the conversation is open **and** the window is visible and focused. Minimized, occluded, or a file-cabinet tab in front never counts. The existing renderer visibility gate stays the single entry point; the main process does not re-implement it, so there is only one definition of "read".
+- **Coverage:** own ordinary **text, image, and file** messages. System lines, recalls, PK, nudges, and screen-assist cards produce no receipts. Private and group conversations follow the same rule.
+- **Privacy toggle:** **enabled by default with no setting**, and no "both sides must opt out" symmetric degradation. As with earlier decisions, peers without `rr1` naturally neither receive nor send receipts.
+- **Display:** groups show three states before the bubble — nobody read shows the unread marker, some readers show the count (rendered as a plain digit inside a pill; decision #323 replaced the earlier ①②③ enclosed-number characters) and clicking it opens a reader board listing the members with avatars and remark-preferred names, and full readership shows a circled check. The denominator is the number of **other** members, excluding self. Private chats have a single reader and show the text Unread or Read.
+- **Wire and storage:** a new `read` packet and the `rr1` capability carry only `{groupId?, msgIds[]}`; names and counts resolve locally, the same anti-spoofing approach as reply-to (#288/#321). Transport is the best-effort single send, so legacy peers ignore it without ACKing and must never be marked offline. SQLite v19 adds `message_reads`, idempotent per `(message ID, reader)`, excluded from FTS and diagnostics, and cleared with the conversation.
+- **Scope:** no new port, dependency, or external request. The renderer's three states are a pure projection; the main process keeps the authoritative state. Protocol v0.53, SQLite v19, application **0.72.6 → 0.73.0**.
+
+## Decision #323: Plain-digit read counts (2026-12-11)
+
+2026-12-11: the first cut of decision #322 rendered the group partial-read count with **enclosed-number characters** (①②③ from the U+2460, U+3251 and U+32B1 ranges), which depend on the system font supplying those glyphs. This product must run from Windows 7 to current systems with one binary, and neither Windows 7 Microsoft YaHei nor the bundled UOS / Kylin Chinese fonts guarantee those code points: missing glyphs render as tofu boxes, and the advance widths differ per font, so the bubble jittered as the count changed.
+
+- **Decision:** the partial-read count is always a **plain Arabic digit** (`1` / `2` / `12`). The "this is a clickable count" affordance now comes from the marker's own pill — a 22×22 `--radius-pill` with `--primary-weak` fill and `--primary` text, switching to `--surface-selected` on hover and `focus-visible` — and `font-variant-numeric: tabular-nums` keeps one- and multi-digit counts in the same slot without pushing the bubble.
+- **Unchanged:** the three-state semantics (all unread / partially read / all read), the clickable Read receipts popover, the self-drawn `checkCircle` SVG for full readership (already a glyph-free shape), the single-chat wording "Unread" / "Read", the denominator counting only other members advertising `rr1`, and the older-peer behaviour of showing no marker at all.
+- **Scope:** presentation only in the renderer — `utils/read-receipt.ts` dropped its enclosed-number helper and emits `String(count)`; styles and copy are untouched. There is **no** change to the wire protocol, capability bits, the `read` payload, the IPC contract, SQLite migrations, or diagnostics, so receipts exchanged with any other build need no adaptation.
+- **Cost:** a bare digit is slightly less eye-catching than ①; the pill and the primary colour make up the clickable affordance. Worth it versus tofu boxes and cross-font jitter.
+- **Version:** a tweak takes patch +1, application **0.73.0 → 0.73.1**.
 
 ## Decision #321: Private-chat reply-to (2026-10-17)
 

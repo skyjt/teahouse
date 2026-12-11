@@ -16,6 +16,7 @@ import {
   type MsgPayload,
   type Profile,
   type ProfilePayload,
+  type ReadPayload,
   type ScanRangesPayload,
   type SharePayload,
   type UpdateReqPayload
@@ -146,6 +147,38 @@ describe('codec', () => {
       expect(
         decodeTcpEnvelopeObject(makeEnvelope(MSG_TYPES.avatar, 'node-aaaa', payload))
       ).toEqual({ ok: false, reason: 'bad-payload:avatar' })
+    }
+  })
+
+  it('read 已读回执：合法往返 + 坏报文白名单拒绝（决议 #322）', () => {
+    const single = makeEnvelope<ReadPayload>(MSG_TYPES.read, 'node-aaaa', { msgIds: ['m1', 'm2'] })
+    const decoded = decode(encode(single))
+    expect(decoded).toMatchObject({ ok: true, known: true })
+    if (decoded.ok) expect((decoded.env.payload as ReadPayload).msgIds).toEqual(['m1', 'm2'])
+
+    const group = decode(
+      encode(makeEnvelope<ReadPayload>(MSG_TYPES.read, 'node-aaaa', { groupId: 'g-1', msgIds: ['m1'] }))
+    )
+    expect(group).toMatchObject({ ok: true, known: true })
+
+    // 满批上限通过，多一条即拒收
+    const full = Array.from({ length: LIMITS.readMsgIds }, (_, i) => `m${i}`)
+    expect(decode(encode(makeEnvelope(MSG_TYPES.read, 'node-aaaa', { msgIds: full }))).ok).toBe(true)
+    expect(decode(encode(makeEnvelope(MSG_TYPES.read, 'node-aaaa', { msgIds: [...full, 'extra'] }))).ok).toBe(false)
+
+    for (const payload of [
+      { msgIds: [] },
+      { msgIds: 'm1' },
+      { msgIds: ['m1', ''] },
+      { msgIds: ['m1', 3] },
+      { msgIds: ['m1'], text: '偷带正文' },
+      { msgIds: ['m1'], readerId: 'node-bbbb' },
+      { groupId: '', msgIds: ['m1'] },
+      {}
+    ]) {
+      expect(
+        decode(encode(makeEnvelope(MSG_TYPES.read, 'node-aaaa', payload)))
+      ).toEqual({ ok: false, reason: 'bad-payload:read' })
     }
   })
 

@@ -54,6 +54,16 @@ npm run dev:client2  # /tmp/pantry-dev2，端口 27878 / 27879
 npm run dev:client3  # /tmp/pantry-dev3，端口 37878 / 37879
 ```
 
+Windows 用同一套端口的 `.cmd` 版本（一次弹出多个控制台窗口，行为与 sh 版一致）：
+
+```bat
+npm run dev:win:2
+npm run dev:win:3
+npm run dev:win:client1
+```
+
+数据目录与环境变量（`PANTRY_USER_DATA` / `PANTRY_UDP_PORT` / `PANTRY_TCP_PORT` / `PANTRY_PEERS`）两个平台通用。
+
 ## 核心约束（务必遵守）
 
 整个项目围绕「一套二进制覆盖 Win7 到最新系统」这一目标构建，以下约束是它的基石，改动代码时请勿打破：

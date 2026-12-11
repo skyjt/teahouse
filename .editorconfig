@@ -1,0 +1,27 @@
+root = true
+
+# 仓库统一规范：UTF-8 / LF / 2 空格缩进 / 去行尾空白 / 文件末尾留换行。
+# 行尾以 git 存储口径为准（index 全为 LF，core.autocrlf=true 使工作区显示 CRLF）；
+# 本文件约束的是编辑器与工具写入文件的字节口径，不要用它去反向改写已有文件。
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# 批处理脚本必须是 CRLF，且不能带 BOM（见 .gitattributes 与 scripts/dev-*.cmd）。
+[*.{cmd,bat}]
+end_of_line = crlf
+trim_trailing_whitespace = false
+
+# Windows 资源目录与位图/二进制资源不参与缩进与空白约定。
+[*.{png,ico,icns,onnx,wasm,ttf,zip,exe,dll,node}]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+
+[*.md]
+trim_trailing_whitespace = false

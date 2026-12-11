@@ -2,19 +2,27 @@ import type { ScreenRecord, ScreenState } from '../../shared/remote-view'
 import { screenRecordText } from '../../i18n/messages'
 import { EventEmitter } from 'node:events'
 import { describe, expect, it } from 'vitest'
-import type { Envelope, GroupMeta, MsgPayload } from '../../shared/protocol'
-import type { ConversationView } from '../../shared/ipc'
+import type { Envelope, GroupMeta, MsgPayload, ReadPayload } from '../../shared/protocol'
+import { LIMITS } from '../../shared/protocol'
+import type { ConversationView, MsgReadEvent } from '../../shared/ipc'
 import { ChatService } from './chat'
 import type { Messenger, SendOutcome } from '../net/messenger'
 import type { ConvRepo } from '../store/conv-repo'
 import type { GroupRepo } from '../store/group-repo'
 import type { MsgRepo, MsgRow, NewMessage } from '../store/msg-repo'
+import type { ReadRepo } from '../store/read-repo'
 
 class FakeMessenger extends EventEmitter {
   sent: Array<{ peerId: string; env: Envelope<MsgPayload> }> = []
   reliableSent: Array<{ peerId: string; env: Envelope<MsgPayload> }> = []
+  bestEffort: Array<{ peerId: string; env: Envelope }> = []
   dropped: Array<{ msgId: string; peerIds: string[] }> = []
   reliableResult = true
+
+  /** 已读回执等提示型报文走尽力而为单发（决议 #322） */
+  sendBestEffort(peerId: string, env: Envelope): void {
+    this.bestEffort.push({ peerId, env })
+  }
 
   async sendUserMessage(peerId: string, env: Envelope<MsgPayload>): Promise<SendOutcome> {
     this.sent.push({ peerId, env })
@@ -84,6 +92,18 @@ class FakeMsgRepo {
   resetStaleSending(): number {
     return 0
   }
+
+  deleteByConv(convId: string): void {
+    for (const [id, row] of this.rows) if (row.conv_id === convId) this.rows.delete(id)
+  }
+
+  page(convId: string, beforeSeq: number | null, limit: number): MsgRow[] {
+    const rows = [...this.rows.values()]
+      .filter((row) => row.conv_id === convId)
+      .filter((row) => beforeSeq === null || row.seq < beforeSeq)
+      .sort((a, b) => a.seq - b.seq)
+    return rows.slice(0, limit)
+  }
 }
 
 class FakeConvRepo {
@@ -98,6 +118,10 @@ class FakeConvRepo {
   }
 
   markRead(): void {
+    // no-op
+  }
+
+  remove(): void {
     // no-op
   }
 
@@ -559,6 +583,286 @@ describe('ChatService 单聊引用回复（决议 #321）', () => {
       replyTo: 'msg-source'
     })
   })
+})
+
+describe('ChatService 已读回执（决议 #322）', () => {
+  class FakeReadRepo {
+    /** msgId → readerId 集合 */
+    stored = new Map<string, Set<string>>()
+    added: Array<{ msgId: string; readerId: string }> = []
+    pending: Array<{ id: string; senderId: string }> = []
+    deletedConvs: string[] = []
+    removedMsgs: string[] = []
+
+    add(msgId: string, readerId: string): boolean {
+      const readers = this.stored.get(msgId) ?? new Set<string>()
+      this.added.push({ msgId, readerId })
+      if (readers.has(readerId)) return false
+      readers.add(readerId)
+      this.stored.set(msgId, readers)
+      return true
+    }
+
+    readerIds(msgId: string): string[] {
+      return [...(this.stored.get(msgId) ?? [])]
+    }
+
+    byMsgIds(msgIds: string[]): Map<string, string[]> {
+      const map = new Map<string, string[]>()
+      for (const id of msgIds) {
+        const readers = this.readerIds(id)
+        if (readers.length > 0) map.set(id, readers)
+      }
+      return map
+    }
+
+    pendingForReader(): Array<{ id: string; senderId: string }> {
+      return this.pending
+    }
+
+    deleteByConv(convId: string): void {
+      this.deletedConvs.push(convId)
+    }
+
+    removeByMsg(msgId: string): void {
+      this.removedMsgs.push(msgId)
+    }
+  }
+
+  function setup(options: {
+    members?: string[]
+    caps?: string[]
+    pending?: Array<{ id: string; senderId: string }>
+  } = {}): {
+    chat: ChatService
+    readRepo: FakeReadRepo
+    msgRepo: FakeMsgRepo
+    messenger: FakeMessenger
+  } {
+    const msgRepo = new FakeMsgRepo()
+    const messenger = new FakeMessenger()
+    const readRepo = new FakeReadRepo()
+    readRepo.pending = options.pending ?? []
+    const members = options.members ?? ['node-self', 'node-peer']
+    const caps = new Set(options.caps ?? ['rr1'])
+    const groupRepo = {
+      get: (groupId: string) =>
+        groupId === 'g1'
+          ? ({ groupId, name: '组', members, rev: 1, adminIds: [] } as unknown as GroupMeta)
+          : null
+    } as unknown as GroupRepo
+    const chat = new ChatService({
+      selfId: 'node-self',
+      convRepo: new FakeConvRepo() as unknown as ConvRepo,
+      msgRepo: msgRepo as unknown as MsgRepo,
+      groupRepo,
+      readRepo: readRepo as unknown as ReadRepo,
+      messenger: messenger as unknown as Messenger,
+      peerHasReadCap: () => caps.has('rr1')
+    })
+    return { chat, readRepo, msgRepo, messenger }
+  }
+
+  function readEnvs(messenger: FakeMessenger): Array<{ peerId: string; payload: ReadPayload }> {
+    return messenger.bestEffort.map((item) => ({
+      peerId: item.peerId,
+      payload: item.env.payload as ReadPayload
+    }))
+  }
+
+  it('打开会话时按作者分组补发回执，并本地登记避免重发', () => {
+    const { chat, readRepo, messenger } = setup({
+      pending: [
+        { id: 'm1', senderId: 'node-peer' },
+        { id: 'm2', senderId: 'node-peer' }
+      ]
+    })
+
+    chat.markRead('single:node-peer')
+
+    expect(readEnvs(messenger)).toEqual([{ peerId: 'node-peer', payload: { msgIds: ['m1', 'm2'] } }])
+    expect(readEnvType(messenger)).toEqual(['read'])
+    expect(readRepo.added).toEqual([
+      { msgId: 'm1', readerId: 'node-self' },
+      { msgId: 'm2', readerId: 'node-self' }
+    ])
+  })
+
+  it('群聊回执带 groupId，且只发给仍在群的 rr1 成员', () => {
+    const { chat, messenger } = setup({
+      members: ['node-self', 'node-peer', 'node-quiet'],
+      caps: ['rr1'],
+      pending: [
+        { id: 'g1', senderId: 'node-peer' },
+        { id: 'g2', senderId: 'node-left' }
+      ]
+    })
+
+    chat.markRead('group:g1')
+
+    expect(readEnvs(messenger)).toEqual([{ peerId: 'node-peer', payload: { groupId: 'g1', msgIds: ['g1'] } }])
+  })
+
+  it('对端未声明 rr1 时一律不发也不登记，等下次进入会话补发', () => {
+    const { chat, readRepo, messenger } = setup({ caps: [], pending: [{ id: 'm1', senderId: 'node-peer' }] })
+
+    chat.markRead('single:node-peer')
+
+    expect(messenger.bestEffort).toEqual([])
+    expect(readRepo.added).toEqual([])
+  })
+
+  it('超过单包上限按 50 条一批拆分', () => {
+    const pending = Array.from({ length: LIMITS.readMsgIds + 3 }, (_, i) => ({
+      id: `m${i}`,
+      senderId: 'node-peer'
+    }))
+    const { chat, messenger } = setup({ pending })
+
+    chat.markRead('single:node-peer')
+
+    const batches = readEnvs(messenger)
+    expect(batches.map((b) => b.payload.msgIds.length)).toEqual([LIMITS.readMsgIds, 3])
+  })
+
+  it('自己发的消息与不在群里的自己都不产生回执', () => {
+    // 群聊里回执按作者投递：作者是自己（脏数据）或已退群时一律不发
+    const mine = setup({ pending: [{ id: 'g1', senderId: 'node-self' }] })
+    mine.chat.markRead('group:g1')
+    expect(mine.messenger.bestEffort).toEqual([])
+    expect(mine.readRepo.added).toEqual([])
+
+    const outside = setup({ members: ['node-peer'], pending: [{ id: 'g2', senderId: 'node-peer' }] })
+    outside.chat.markRead('group:g1')
+    expect(outside.messenger.bestEffort).toEqual([])
+    expect(outside.readRepo.added).toEqual([])
+  })
+
+  it('入站回执只登记"我发出的"消息，重复回执幂等', () => {
+    const { chat, readRepo, msgRepo, messenger } = setup()
+    msgRepo.rows.set('mine', makeRow({ id: 'mine', conv_id: 'single:node-peer', sender_id: 'node-self', status: 'sent' }))
+    msgRepo.rows.set(
+      'theirs',
+      makeRow({ id: 'theirs', conv_id: 'single:node-peer', sender_id: 'node-peer', is_mine: 0, status: 'sent' })
+    )
+    const events: MsgReadEvent[] = []
+    chat.on('read', (ev: MsgReadEvent) => events.push(ev))
+
+    messenger.emit('incoming', {
+      v: 1,
+      type: 'read',
+      id: 'read-1',
+      from: 'node-peer',
+      ts: Date.now(),
+      payload: { msgIds: ['mine', 'theirs', 'unknown'] }
+    } satisfies Envelope<ReadPayload>)
+
+    expect(readRepo.added).toEqual([{ msgId: 'mine', readerId: 'node-peer' }])
+    expect(events).toEqual([{ id: 'mine', convId: 'single:node-peer', readBy: ['node-peer'] }])
+
+    messenger.emit('incoming', {
+      v: 1,
+      type: 'read',
+      id: 'read-2',
+      from: 'node-peer',
+      ts: Date.now(),
+      payload: { msgIds: ['mine'] }
+    } satisfies Envelope<ReadPayload>)
+    expect(events).toHaveLength(1)
+  })
+
+  it('入站回执拒绝跨会话、非成员、已撤回与不参与的类型', () => {
+    const { readRepo, msgRepo, messenger } = setup({ members: ['node-peer'] })
+    msgRepo.rows.set('other-conv', makeRow({ id: 'other-conv', conv_id: 'single:node-other', sender_id: 'node-self' }))
+    msgRepo.rows.set('recalled', makeRow({ id: 'recalled', sender_id: 'node-self', status: 'recalled' }))
+    msgRepo.rows.set('sticker', makeRow({ id: 'sticker', sender_id: 'node-self', kind: 'sticker' }))
+
+    messenger.emit('incoming', {
+      v: 1,
+      type: 'read',
+      id: 'read-cross',
+      from: 'node-peer',
+      ts: Date.now(),
+      payload: { msgIds: ['other-conv', 'recalled', 'sticker'] }
+    } satisfies Envelope<ReadPayload>)
+    expect(readRepo.added).toEqual([])
+
+    // 群聊：汇报者必须仍是成员
+    msgRepo.rows.set('g-mine', makeRow({ id: 'g-mine', conv_id: 'group:g1', sender_id: 'node-self' }))
+    messenger.emit('incoming', {
+      v: 1,
+      type: 'read',
+      id: 'read-left',
+      from: 'node-left',
+      ts: Date.now(),
+      payload: { groupId: 'g1', msgIds: ['g-mine'] }
+    } satisfies Envelope<ReadPayload>)
+    expect(readRepo.added).toEqual([])
+
+    // 无 rr1 能力的对端整体丢弃
+    const gated = setup({ caps: [] })
+    gated.msgRepo.rows.set('mine', makeRow({ id: 'mine', sender_id: 'node-self' }))
+    gated.messenger.emit('incoming', {
+      v: 1,
+      type: 'read',
+      id: 'read-nocap',
+      from: 'node-peer',
+      ts: Date.now(),
+      payload: { msgIds: ['mine'] }
+    } satisfies Envelope<ReadPayload>)
+    expect(gated.readRepo.added).toEqual([])
+  })
+
+  it('历史分页只为自己的消息挂已读名单（决议 #322）', () => {
+    const { chat, msgRepo, messenger } = setup()
+    msgRepo.rows.set('mine', makeRow({ id: 'mine', conv_id: 'single:node-peer', sender_id: 'node-self', seq: 1, status: 'sent' }))
+    msgRepo.rows.set(
+      'theirs',
+      makeRow({ id: 'theirs', conv_id: 'single:node-peer', sender_id: 'node-peer', is_mine: 0, seq: 2, status: 'sent' })
+    )
+    // 先经入站链路登记读者，再走历史分页：readBy 由主进程投影，渲染层不自行判定
+    messenger.emit('incoming', {
+      v: 1,
+      type: 'read',
+      id: 'read-hist',
+      from: 'node-peer',
+      ts: Date.now(),
+      payload: { msgIds: ['mine'] }
+    } satisfies Envelope<ReadPayload>)
+
+    const page = chat.pageMessages('single:node-peer', null, 10)
+    expect(page.find((m) => m.id === 'mine')?.readBy).toEqual(['node-peer'])
+    expect(page.find((m) => m.id === 'theirs')?.readBy).toBeUndefined()
+  })
+
+  it('未配置 readRepo 时完全退回旧行为，不影响未读清零', () => {
+    const msgRepo = new FakeMsgRepo()
+    const messenger = new FakeMessenger()
+    const chat = new ChatService({
+      selfId: 'node-self',
+      convRepo: new FakeConvRepo() as unknown as ConvRepo,
+      msgRepo: msgRepo as unknown as MsgRepo,
+      messenger: messenger as unknown as Messenger
+    })
+
+    expect(() => chat.markRead('single:node-peer')).not.toThrow()
+    expect(messenger.bestEffort).toEqual([])
+  })
+
+  it('删除会话与撤回时同步清理已读记录', () => {
+    const { chat, readRepo, msgRepo } = setup()
+    msgRepo.rows.set('mine', makeRow({ id: 'mine', conv_id: 'single:node-peer', sender_id: 'node-self', status: 'sent' }))
+
+    expect(chat.recall('mine')).toBe(true)
+    expect(readRepo.removedMsgs).toEqual(['mine'])
+
+    chat.removeConversation('single:node-peer')
+    expect(readRepo.deletedConvs).toEqual(['single:node-peer'])
+  })
+
+  function readEnvType(messenger: FakeMessenger): string[] {
+    return messenger.bestEffort.map((item) => item.env.type)
+  }
 })
 
 it('屏幕协助每场一张本地卡片：原位更新、重复幂等，不计未读且删除后不复活', async () => {

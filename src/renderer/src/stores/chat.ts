@@ -166,6 +166,10 @@ export const useChatStore = defineStore('chat', {
       window.pantry.onMsgStatus((event) => {
         this.updateConversationMessageStatus(event.convId, event.id, event.status)
       })
+      // 已读回执（决议 #322）：主进程已校验并落库，这里只做投影更新
+      window.pantry.onMsgRead((event) => {
+        this.applyMessageRead(event.convId, event.id, event.readBy)
+      })
       window.pantry.onNudgeReceived((event) => {
         if (this.hiddenConvId) return
         const run = ++nudgeOpenRun
@@ -386,6 +390,15 @@ export const useChatStore = defineStore('chat', {
       if (!list) return
       const target = messageCacheFor(convId, list).byId.get(msgId)
       if (target) target.status = status
+    },
+
+    /** 已读名单增量（决议 #322）：主进程给全量读者 id，渲染层只覆盖自己发出的消息 */
+    applyMessageRead(convId: string, msgId: string, readBy: string[]): void {
+      const list = this.messages[convId]
+      if (!list) return
+      const target = messageCacheFor(convId, list).byId.get(msgId)
+      if (!target || !target.isMine) return
+      target.readBy = readBy
     },
 
     rememberConversationScroll(convId: string, top: number, atBottom: boolean): void {

@@ -35,6 +35,7 @@ import {
   type PresencePayload,
   type Profile,
   type ProfilePayload,
+  type ReadPayload,
   type ScanRangesPayload,
   type SharePayload,
   type UpdateReqPayload
@@ -267,6 +268,17 @@ function validatePayload(type: string, payload: unknown, textLimit = TEXT_UDP_LI
       }
       if (!isStrictBase64(avatar.bytesBase64)) return false
       return Buffer.from(avatar.bytesBase64, 'base64').length <= AVATAR_MAX_BYTES
+    }
+    case MSG_TYPES.read: {
+      // 已读回执（决议 #322）：载荷只允许 groupId + msgIds，id 逐条限长、单包限数。
+      // 该类型走尽力而为单发，坏报文一律整包丢弃，绝不回 ACK（见 messenger.sendBestEffort）。
+      if (!isRecord(payload)) return false
+      const r = payload as Partial<ReadPayload>
+      if (r.groupId !== undefined && !isStr(r.groupId, LIMITS.id)) return false
+      if (!Array.isArray(r.msgIds)) return false
+      if (r.msgIds.length === 0 || r.msgIds.length > LIMITS.readMsgIds) return false
+      if (!r.msgIds.every((id) => isStr(id, LIMITS.id))) return false
+      return Object.keys(payload).every((key) => key === 'groupId' || key === 'msgIds')
     }
     case MSG_TYPES.ack: {
       if (!isRecord(payload)) return false
