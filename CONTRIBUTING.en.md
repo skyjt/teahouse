@@ -51,6 +51,16 @@ npm run dev:client2  # /tmp/pantry-dev2, ports 27878 / 27879
 npm run dev:client3  # /tmp/pantry-dev3, ports 37878 / 37879
 ```
 
+On Windows, use the `.cmd` equivalents, which open one console window per client with the same ports and data directories:
+
+```bat
+npm run dev:win:2
+npm run dev:win:3
+npm run dev:win:client1
+```
+
+`PANTRY_USER_DATA`, `PANTRY_UDP_PORT`, `PANTRY_TCP_PORT` and `PANTRY_PEERS` work on both platforms.
+
 Terminate the launcher with `Ctrl+C`.
 
 ## Hard constraints
