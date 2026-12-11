@@ -118,7 +118,7 @@ src/
 │  │  └─ compat/           # 内网通 / IPMSG 兼容适配器；独立 UDP/TCP/codec/capabilities，不进入主协议 UdpChannel
 │  ├─ store/
 │  │  ├─ db.ts             # 打开/迁移（用户版本号 PRAGMA user_version 递增迁移）
-│  │  ├─ repo/*.ts         # peers / conversations / messages / groups / transfers / stickers / queue / dedup / share-grants
+│  │  ├─ repo/*.ts         # peers / conversations / messages / groups / transfers / stickers / queue / dedup / share-grants / read-receipts
 │  │  └─ fts.ts            # 中文按字预切 + FTS5 查询
 │  ├─ services/
 │  │  ├─ chat.ts           # 发消息编排：写库→网络→状态回推（核心用例层）
@@ -306,7 +306,7 @@ Linux 首版使用现有系统 `gdbus` 读取并监听 DDE 的 `com.deepin.Sessi
 | `nwt:*`（后续实现时在 `shared/ipc.ts` 固化） | 内网通兼容模式：启停、独立网段扫描、兼容节点列表、普通文本发送、兼容能力投影、实验附件 offer；详见 [nwt-compat-design.md](nwt-compat-design.md) |
 | `shot:start` | 触发截图流程 |
 
-事件（main → renderer，`webContents.send`）：`peers:updated`、`msg:new`、`msg:status`（发送中/已送达/排队/失败）、`msg:nudge-received`、`transfer:progress`（节流 ≤4 次/s）、`transfer:done|failed`、`group:updated`、`avatar:ready`、`net:state`（在线/端口冲突/网卡变化）、`net:scan-progress`（主界面全局网段刷新进度，节流推送）、`badge:update`。我的文件柜的根目录 / 默认档 / 例外条数变化**不另设事件**：`SettingsView.fileCabinet` 随既有 `settings:updated` 广播给所有窗口，例外明细由设置页按需 `share:grant-list` 拉取；目录内容一律按需 `share:browse`，从不主动推送。
+事件（main → renderer，`webContents.send`）：`peers:updated`、`msg:new`、`msg:status`（发送中/已送达/排队/失败）、`msg:read`（`{id,convId,readBy}`，某条自己发出的消息新增读者时增量下发，决议 #322）、`msg:nudge-received`、`transfer:progress`（节流 ≤4 次/s）、`transfer:done|failed`、`group:updated`、`avatar:ready`、`net:state`（在线/端口冲突/网卡变化）、`net:scan-progress`（主界面全局网段刷新进度，节流推送）、`badge:update`。我的文件柜的根目录 / 默认档 / 例外条数变化**不另设事件**：`SettingsView.fileCabinet` 随既有 `settings:updated` 广播给所有窗口，例外明细由设置页按需 `share:grant-list` 拉取；目录内容一律按需 `share:browse`，从不主动推送。
 
 ## 5. 数据库设计（SQLite，WAL）
 
@@ -333,6 +333,8 @@ send_queue(msg_id TEXT PK, peer_id, envelope TEXT, created INT, attempts INT)
 dedup(msg_id TEXT PK, recv_ts INT)
 stickers(id TEXT PK, path, w INT, h INT, animated INT, sort INT, added INT)
 share_grants(node_id TEXT PK, mode TEXT, updated_ts INT)   -- v14：共享文件柜按联系人例外，mode: 'off'|'read'|'write'
+message_reads(msg_id TEXT, reader_id TEXT, read_ts INT,     -- v19：已读回执（决议 #322），复合主键天然幂等
+      PRIMARY KEY (msg_id, reader_id))
 ```
 
 - 索引：`messages(conv_id, ts, seq)`、`messages(seq)`、`messages(conv_id, seq)`、`peers(last_seen)`、`send_queue(peer_id)`、`transfers(status)`、`transfers(expires_at, status)`。v10 追加两个 `seq` 索引（决议 #200 / OPT-5），用于全局 `MAX(seq)` 取号、会话内按 `seq` 分页 / 上下文窗口和会话预览，避免历史量增大后退化为全表或全会话扫描。v13 为普通文件 transfer 增加 `expires_at`，并用 `outgoing_file_manifests` 按消息保存一份源文件清单，避免群发时为每个成员重复持久化大目录 manifest。
@@ -344,6 +346,7 @@ share_grants(node_id TEXT PK, mode TEXT, updated_ts INT)   -- v14：共享文件
 - 表格图片消息（决议 #190）同样不新增 SQLite 表或列：仍写 `messages.kind='image'`，`content='[图片]'`，在 `file_ref` JSON 中可选保存 `tableText`（原始 TSV，最多 4096B UTF-8）与 `tableTextTruncated`（发送端截断时为 true）。这些字段不写 FTS、不参与会话预览；导出 HTML/TXT 时可在图片后附“表格文本”。旧记录没有该字段时按普通图片处理。
 - 普通文件领取期限（决议 #263）由 `transfers.expires_at` 持久化，私聊和群聊同为发送时刻 +24 小时；图片、表情和更新传输写 0。出站源文件的 `{fileId,absPath,size}` 清单只写本机 `outgoing_file_manifests`，不进入聊天消息、协议日志或迁移备份；同一群消息的多条点对点 transfer 共用 `msg_id` 对应的一份 manifest。入站 transfer 的受检相对路径计划保存在既有 `files` JSON 里，使期限内重启仍可恢复断点上下文。启动时恢复未过期记录、清理孤立 manifest；逾期或旧记录缺少恢复上下文时安全收口。领取期限只允许到期前开始/恢复，已经建立的当前 TCP 拉取可完成；该尝试失败或重启中断时再按截止时间决定 `failed` 或 `expired`。
 - 共享文件柜（决议 #271–#277）的**按联系人例外**存 v14 新表 `share_grants`，主键为对端 nodeId，`mode` 取 `off|read|write`，只保存与默认档不同的例外行（改回"跟随默认"即删行）。选它而不是塞进 `config.json`：例外与 `peers` 同域，设置页要按显示名 / 在线状态渲染表格，直接 `LEFT JOIN peers` 即可；config 每次全量原子写，不适合承载条数不定的记录。**共享根路径与默认档不进 SQLite**，见 §6 的 `config.fileCabinet`。文件柜的上传下载**复用 `transfers` 表**，只在既有 `files` JSON 里带上 `purpose:'share-get'|'share-put'` 供传输记录区分来源，**不新增列**；这类 transfer 的 `msg_id` 为空、`expires_at` 写 0（不套决议 #263 的领取期限）。"有人上传到我的文件柜"的提示复用 `messages(kind='system')` 写入该联系人的单聊会话，不进 FTS、不新增表。目录列表快照只在 `ShareService` 内存里按 `SHARE_SNAPSHOT_TTL` 存活，**不落库**。
+- 已读回执（决议 #322，v19）只新增一张 `message_reads` 表，由 `store/read-repo.ts` 独占访问：一行 = 一位读者读过一条消息，复合主键 `(msg_id, reader_id)` 让重复回执天然幂等，不存正文、不存姓名、不进 FTS。出站侧 `ChatService.markRead` 在既有置读之后按会话取最近未回执的收方消息（`kind IN text|image|file` 且未撤回），派生对端、跳过自己 / 非成员 / 未声明 `rr1` 的对端，按 `LIMITS.readMsgIds` 分片用 `messenger.sendBestEffort` 单发 `read`，随后本地记账（UDP 丢失不补发，回执本身尽力而为）。入站侧只接受带 `rr1` 的对端，逐条校验「本会话 + 自己发的 + 文本/图片/文件 + 未撤回」后才落库，并按消息聚合出 `readBy` 推 `msg:read` 事件。删除会话与撤回消息分别经 `deleteByConv` / `removeByMsg` 级联清理，不留孤儿行。渲染层只在 `MessageView.readBy` 上做投影，不持有权威状态。
 - 内网通兼容联系人（决议 #194/#195）不得直接混入主协议 `peers` 语义。首版可仅在内存维护 `CompatPeer`；若需要跨重启保留最近发现节点，新增独立 `compat_peers` 表，键为 `compat_id = ipmsg:<host>:<port>:<user>:<hostName>`，只保存昵称、主机名、IP、端口、编码、兼容能力、在线时间与来源，不参与主协议 `node_id`、profileRev、caps、gossip 或补发队列。实验附件 offer 使用独立 `compat_file_offers`，不得复用茶话间 `transfers` 的自动接收、直接发送、媒体撤回和自更新语义。
 - 中文搜索：FTS5 不会切中文词 → **入库时把 `text` 按字拆开以空格连接**写入 fts 表，查询同样按字拆 + `"…"` 短语匹配；文件名/联系人走 `LIKE %…%`（千级数据量足够）。会话内历史搜索固定带 `conv_id` 范围，直接在 `messages` 上按 `kind/content/file_ref/ts` 白名单条件查询：关键词匹配 `content` 与 `file_ref` 展示名，图片/文件/日期筛选只影响本地 SQLite 查询，不产生协议报文或数据库迁移；空关键词允许返回当前会话最近记录，仍受类型、日期与 limit 约束；图片/文件命中返回解析后的 `FileRefView`，渲染层仅用 `transferId` 走既有 `pantry-img://` 安全协议显示缩略图，不暴露本地保存路径。
 - 定时清理（启动 + 每小时）：`dedup` 超 24h、`send_queue` 超 7 天或单 peer 超 200 条（裁剪时回推 UI 标失败）；启动时将残留 `sending` 态消息复位为失败（可点重发），杜绝"永远转圈"。
@@ -402,6 +405,8 @@ share_grants(node_id TEXT PK, mode TEXT, updated_ts INT)   -- v14：共享文件
 - 性能预算（NFR 对照）：通讯录树重聚合 ≤16ms（1000 节点，主进程聚合好再推）；搜索请求防抖 200ms；`transfer:progress` 节流后 UI 才消费。
 
 - **引用与传输读取（决议 #296）**：引用通过所属会话的既有消息 ID Map 查找；索引容器与条目 Map 采用浅响应式，保持消息对象本身的响应式和索引替换通知。页外消息与传输状态各自只合并同 ID 的进行中 Promise，结束即释放，不保留额外历史结果。传输读取回填前再次检查 `byId`，实时推送优先；失败和缺失不阻止后续重试。
+
+- **已读标记与看板（决议 #322 / #323）**：三态判定集中在纯函数 `utils/read-receipt.ts`（`readReceiptView(readBy, audience, isGroup)`），`MessageRow` 只做接线：仅「自己发出 + `status==='sent'` + 文本/图片/文件 + `readAudience > 0`」才挂标记，标记位于 `.status` 之前，部分已读渲染成可聚焦 `<button>` 并 `emit('read-board', msg, event)`。`readAudience` 由 `ChatPane` 从群成员投影——排除自己且只算声明 `rr1` 的对端，旧版本对端不进入分母，分母为 0 时标记整体不出现，回到原有「已送达 / 已发送」文案。`msg:read` 事件经 `chatStore.applyMessageRead` 只原位补到自己发出的那条消息，不重排列表、不重新拉取。看板复用消息菜单的 `clampMenuPosition` 与 `GroupMemberIdentity` 行（216px、最多 8 行 + 「另有 N 人未显示」，点外或 Esc 关闭，姓名可点进私聊），不新增窗口、依赖与 IPC 调用，只新增一个事件。已读人数用普通 ASCII 数字（决议 #323，原 ①②③ 取号字符已移除）：U+2460 / U+3251 / U+32B1 区段的字形在 Win7 微软雅黑与 UOS / 麒麟中文字体里不保证存在，缺字渲染成方框，且各字体取号字符字宽不一会让气泡抖动；"圈起来的计数"改由 `.read-state.partial` 的 22×22 `--radius-pill` + `--primary-weak` 胶囊底表达，`font-variant-numeric: tabular-nums` 保证数字等宽。全部已读的勾是 `PantryIcon` 的 `checkCircle` 自绘 SVG，本来就不依赖字体。
 
 ## 8. 导出 / 导入
 
@@ -468,6 +473,7 @@ Chromium 108 的 [GTK 事件转换](https://raw.githubusercontent.com/chromium/c
 - **vitest 单测**（开发机 Node 跑，不依赖 Electron）：codec 编解码与坏报文模糊样本、补发队列裁剪规则、按字分词、文件名清洗、导入身份映射/去重——纯函数全覆盖。私聊直接发送覆盖 codec 用例（合法 `op:"direct"`、缺 transferId 拒绝）与 FilesService 用例（发送侧卡片请求 direct、接收侧收到 direct 自动 accept 到联系人目录、关闭开关或群聊 transfer 忽略 direct）；默认接收目录覆盖手动「接收」落到联系人子目录、另存为不额外套子目录。媒体撤回需补 codec 用例（`offer.msgId` 白名单 / 非法长度拒绝）、ChatService 用例（图片可撤回、文件 `done` 后不可撤回、群文件部分完成后不可撤回、旧端无 `mrec1` 不展示入口）和 FilesService 用例（撤回进行中传输会 cancel 并清理 `.part`）。
 - **表格粘贴测试（决议 #270）**：`clipboard` 工具单测补收紧口径——issue #19 的列数不一致文本、Tab 缩进代码、单列 TSV、多张表或表外带正文的 HTML 片段一律不判为表格，Excel 式矩形 TSV 与纯表格 HTML 仍判为表格；`table-paste` 单测覆盖提示文案、草稿改动判定与摘除插入段；`ui/table-paste-hint.test.ts` 以源码断言锁住「粘贴不再直接发送」「提示条接线」等关键接线。
 - **表格图片消息测试（决议 #190）**：`clipboard` 工具单测覆盖 HTML table / TSV 识别、普通富文本 emoji 不误判、无图片项时 HTML 渲染失败降级为文本插入、`tableText` 截断与 `tableTextTruncated` 标记；`codec` 单测覆盖 `offer.tableText/tableTextTruncated` 合法往返、非图片 offer 携带拒绝、超长拒绝或截断边界；`FilesService` 用例覆盖发送侧 `fileRef.tableText/tableTextTruncated` 入库、对支持 `tbl1` 的单聊 / 群成员发送字段、不支持成员退化普通图片、接收端 offer 入库保留；`ForwardService` 覆盖转发表格图片时继续传递 `tableText`；`ImageBubble` 组件测试覆盖图片 / 文字滑块切换、文字视图可选择复制与截断提示。
+- **已读回执测试（决议 #322）**：`codec` 覆盖 `read` 合法往返、空 `msgIds` / 超长 / 非白名单字段拒绝；`store/read-receipt-selftest.ts` 在真实 Electron ABI 上验证 v18→v19 升级、`pendingForReader` 只取未回执的收方文本/图片/文件、复合主键幂等与三类级联清理；`services/chat.test.ts` 覆盖出站按 `rr1` / 成员 / 自身过滤与 50 条分片、入站逐条归属校验与撤回清理；`net/messenger.test.ts` 回环用例锁住「`read` 上抛但不回 ACK、不入去重表、不入补发队列」；`utils/read-receipt.test.ts` 覆盖三态、分母为 0 与 ①–⑳/㊱–㊿/超 50 退化；`stores/chat.test.ts` 锁住事件只补到自己发出的消息；`ui/message-read-receipt.test.ts` 以源码断言锁住标记接线、看板浮层样式与 token 使用。
 - **数据库自测**（`npm run test:db`）：esbuild 打包自测脚本后用 `ELECTRON_RUN_AS_NODE=1 electron` 执行——在 **Electron 内置 Node（ABI 110）** 上验证迁移/repo/FTS，与生产运行时完全一致。vitest 跑在开发机新版 Node 上加载不了 Electron ABI 的原生模块，故 DB 层测试必须走这条通道。
 - **协议联调**：两个主进程实例本地回环（127.0.0.1 + 不同端口）跑发现/消息/补发/文件全流程脚本，模拟丢包（随机丢 10% UDP）。
 - **三平台冒烟清单**（人工，发布前必过）：Win7 x64 VM（与生产环境一致）、Debian 10、macOS 26 各过一遍 README 红线场景 + 收发文件 + 截图 + 通知。
@@ -493,6 +499,8 @@ Chromium 108 的 [GTK 事件转换](https://raw.githubusercontent.com/chromium/c
 | v0.53.1       | ARM64 Wayland 内置截图在 Electron 22 原生枚举前安全降级到系统截图粘贴；x64 Wayland、ARM64 X11 与其他平台保持原路径（决议 #289）                                                                                                                                                                                                                                                                               | main/index、capture-wiring test |
 | v0.54.0       | 群简介与群公告（决议 #290）：`GroupMeta` 新增可兼容缺省的 `description`（≤ 200 字符）与 `announce`（≤ 1024 字符）；`GroupPatch` 新增 `set-description` / `set-announce`，群主、管理员或正确密码持有者可执行；codec 入站校验存在字段，service 规范化时保留旧端缺省字段的本地值，并隔离未授权或夹带的远端变更；SQLite v16 迁移追加两列，备份导入导出同步覆盖；renderer `GroupPanel` 通过同一文本弹窗复用管理密码路径并支持清空。协议 v0.51、SQLite v16，版本 **0.53.1 → 0.54.0** | shared/protocol、shared/ipc、net/codec、main/index、main/services/groups、main/services/porter、main/store/group-repo、renderer GroupPanel / GroupTextDialog / PantryIcon |
 | v0.66.0       | 单聊引用回复（决议 #321）：`text` 载荷新增可选 `replyTo`，继续忽略未知可选字段并拒绝群专属字段；接收侧在单聊会话内解析源消息生成 `ReplyMeta`，`messages.reply_to` 复用既有全局列；右键入口不再限定群聊但仍只对对方文本消息开放。协议 v0.52，SQLite v16 不变 | shared/protocol、shared/ipc、net/codec、main/index、main/services/chat、preload、renderer ChatPane / stores/chat |
+| v0.73.0       | 消息已读回执（决议 #322）：新增 `read` 报文与 `rr1` 能力位，尽力而为单发（不回 ACK、不入补发队列）；SQLite v19 `message_reads` 复合主键幂等；自己发出的文本/图片/文件在气泡前显示三态已读标记与「已读看板」；旧端忽略该报文，UI 静默回到原送达状态。协议 v0.53，SQLite v19，版本 **0.72.6 → 0.73.0** | shared/protocol、shared/ipc、net/codec、net/messenger、main/index、main/store/read-repo、main/services/chat、preload、renderer stores/chat / utils/read-receipt / MessageRow / ChatPane / PantryIcon |
+| v0.73.1       | 已读人数改用普通数字（决议 #323）：群聊部分已读的 ①②③ 取号字符改为普通阿拉伯数字 + 茶青弱底胶囊，规避 Win7 / UOS / 麒麟字体缺字方框与字宽抖动；三态语义、看板、配色与降级口径不变。纯渲染层展示改动，协议 / 能力位 / IPC / 迁移均不变，版本 **0.73.0 → 0.73.1** | renderer utils/read-receipt、MessageRow 注释 |
 | 待办 · 暂缓   | 内网通兼容模式（#194–#196 设计；**#199 不排期**）                                                                                                                                                                                                                                                                                                                                                             | 见 nwt-compat-design.md；勿提前写 net/compat |
 | 待办 · 暂缓   | 内网通实验附件互通（依赖上项 + TCP GETFILEDATA 闭环）                                                                                                                                                                                                                                                                                                                                                         | 同上 |
 | v1.0          | 三平台安装包打磨、冒烟全过、文档定稿                                                                                                                                                                                                                                                                                                                                                                          | CI/builder |
@@ -750,3 +758,22 @@ Chromium 108 的 [GTK 事件转换](https://raw.githubusercontent.com/chromium/c
 - 2026-09-18 v1.86 决议 #317：发现自愈、资料排序、主动探活与扫描调度修复；应用 **0.60.2**。
 
 - 2026-10-17 v1.87 决议 #321：单聊引用回复。`msg(kind:"text")` 载荷新增可选 `replyTo`（源消息 ID 字符串），codec 对单聊文本拒绝群专属字段，忽略未知可选字段；接收侧在 `single:<from>` 会话内按 ID 查询源消息生成 `ReplyMeta`，本地 `messages.reply_to`（SQLite v15 起即为全局列）只存源 ID；补发复用 `row.reply_to`；renderer 右键入口不再限定群聊，但仍只对对方 `kind==='text'` 且未撤回的消息开放。协议升 v0.52（信封仍 `v:1`），SQLite v16 不变，无迁移、无新端口、无新依赖，版本 **0.65.0 → 0.66.0**。
+
+### 消息已读回执（决议 #322）
+
+- 协议：新增 `MSG_TYPES.read`（载荷 `{groupId?, msgIds[]}`，单条最多 `LIMITS.readMsgIds = 50`）与能力位 `CAPS.readReceipt = 'rr1'`。`read` **故意不加入** `isReliableControlType`：不回 ACK、不入补发队列、不触发离线判定，走 `messenger.sendBestEffort` 单发。旧端在 codec 处把未知类型标 `known:false` 直接忽略，因此跨版本只是"收不到已读"，不影响任何既有链路。
+- 存储：v19 追加 `message_reads(msg_id, reader_id, read_ts, PRIMARY KEY(msg_id, reader_id))`，由 `store/read-repo.ts` 独占；`pendingForReader` 用 `NOT EXISTS` 反查最近未回执的收方文本/图片/文件消息，避免每次置读全表扫描。旧库升级路径由 `db-selftest` 的 v18→v19 分支覆盖（先在旧库上写入无该表的数据，再重放迁移并核对列序）。
+- 编排：`ChatService` 通过可选 `readRepo` / `peerHasReadCap` 依赖接入，`markRead` 在既有 `convRepo.markRead` 之后扇出回执；出站按对端能力过滤、去重排序、分片发送，**发送即本地记账**（尽力而为，不做二次确认）；入站逐条校验会话归属、发送者是自己、类型与撤回状态后才写入，并聚合 `readBy` 推 `msg:read`。撤回与删除会话分别清理回执行。
+- 展示：三态与文案全部由渲染层纯函数 `utils/read-receipt.ts` 按 `readBy` 与"已声明 `rr1` 的其他成员数"计算，主进程不判断展示；分母为 0 时整体不出现标记，回到原有送达状态。看板复用消息菜单的浮层定位与 `GroupMemberIdentity` 行，不新增窗口、IPC 通道（仅新增一个事件）与依赖。
+- 隐私与日志：回执只携带消息 ID 与读者节点 ID，线上不出现姓名与正文；诊断沿用 `message.state` 事件，`status:'read'` 只记读者**数量**，不记名单（决议 #22）。
+- 验证：`codec`（坏载荷拒绝、白名单）、`read-receipt-selftest`（真实 Electron ABI 迁移与幂等）、`chat.test.ts`（出站过滤 / 分片 / 入站校验 / 级联清理）、`messenger.test.ts`（`read` 上抛但不回 ACK、不入队）、`utils/read-receipt.test.ts`（三态与人数文案，决议 #323 后断言只用 ASCII 数字）、`stores/chat.test.ts`（事件只补到自己的消息）、`ui/message-read-receipt.test.ts`（接线与 token）。真机多机已读时序、Win7 / UOS / 麒麟的实际字体表现仍需真机验收。
+
+- 2026-12-11 v1.88 决议 #322：新增尽力而为的已读回执与 `rr1` 能力位，SQLite v19；应用 **0.72.6 → 0.73.0**。
+
+### 已读人数改用普通数字（决议 #323）
+
+- 变更面：只有 `utils/read-receipt.ts`（删除取号函数，`label` 改出 `String(count)`）与 `MessageRow.vue` 的注释；`.read-state` 的胶囊底、`tabular-nums`、`--primary-weak` / `--primary` 配色保持原样，即"圈起来"的语义此前已由样式承担，取号字符属重复表达。
+- 根因：U+2460 / U+3251 / U+32B1 是**取号字符**，字形由系统字体提供。Win7 的微软雅黑与 UOS / 麒麟自带中文字体不保证收录，缺字显示方框；不同字体的取号字符字宽不一，人数从 1 变 2 时气泡会左右抖。普通 ASCII 数字在所有目标平台字体里必然存在，配合 `tabular-nums` 完全消除该风险。
+- 兼容性：纯展示层，线上 `read` 报文、`rr1` 能力位、`MessageView.readBy`、`msg:read` 事件、SQLite v19 表结构全部不变；新旧版本互发已读数据无需任何适配。
+- 测试：`utils/read-receipt.test.ts` 断言 1–12 人的 `label` 等于 `String(count)` 且匹配 `/^[0-9]+$/`（回归：修复前用取号字符必失败）；`ui/message-read-receipt.test.ts` 继续锁 `.read-state.partial` 的 token 配色与可点接线。
+- 版本：微调 patch +1，应用 **0.73.0 → 0.73.1**；无协议、无迁移、无依赖变化。

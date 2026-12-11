@@ -4,8 +4,8 @@
 
 | Field | Value                                                               |
 |---|---------------------------------------------------------------------|
-| Current protocol | Custom JSON with envelope `v:1`; application v0.58.0 adds view-only screen sessions (#310) |
-| Updated | 2026-09-16, #310 screen control, capabilities and demand-driven JPEG transport implemented |
+| Current protocol | Custom JSON with envelope `v:1`; application v0.73.0 adds best-effort read receipts (`read`) and the `rr1` capability (#322) |
+| Updated | 2026-12-11, #322 read receipts: new message type, capability gate and SQLite v19 storage |
 | Transport | IPv4 UDP control/message plane and TCP data/control fallback        |
 | Authority | [protocol.md](../protocol.md) is the canonical wire-protocol record |
 
@@ -68,6 +68,7 @@ Known capability tokens:
 | `ta1` | Receiver delivery/failure results via reliable `file-ctl` (`CAPS.transferAck`, issue #48) |
 | `shr1` | Shared file-cabinet control and transfer purposes |
 | `upd1` | This installed instance can provide a matching local update package |
+| `rr1` | Message read receipts through the `read` packet (`CAPS.readReceipt`, decision #322) |
 
 Unknown tokens are ignored. `shr1` describes protocol support and does not grant access; the sharing peer evaluates its local permissions for every operation.
 
@@ -111,6 +112,7 @@ UDP messages and framed TCP control messages use one envelope:
 | `share` | unicast | UDP/TCP | File-cabinet list/get/deny control |
 | `group` | unicast | UDP | Group metadata info/need |
 | `avatar` | unicast | UDP/TCP | Content-addressed avatar request/data/miss |
+| `read` | unicast | UDP | Read receipt `{groupId?, msgIds[]}`: best-effort single send, no retry, no ACK wait (§7.5) |
 
 Reliable control types use the same ACK/retry behavior. Large `msg`, `share`, and other eligible envelopes use the existing TCP control-frame fallback.
 
@@ -206,6 +208,16 @@ For reinvitation catch-up (#51), a receiver absent from its local member list ma
 ### 7.4 Custom avatars
 
 Profiles and groups announce a lowercase 64-character SHA-256 hash. Peers advertising `av1` may exchange `avatar` request/data/miss operations. Data is bounded to a validated static 192×192 WebP. Managed storage verifies format, size, and hash before atomic placement. A group avatar may fail over among online group members; `miss` is best-effort to avoid old-client ACK behavior.
+
+### 7.5 Read receipts (decision #322)
+
+- Capability `CAPS.readReceipt = "rr1"`: `read` packets are sent and accepted only when both peers advertise it. Legacy peers mark an unknown `type` as `known:false` and ignore the packet **without ACKing it**, so `read` must use the best-effort single send (same as `avatar miss`, decision #249): one UDP datagram, no retry, no ACK wait, and no presence change. It must never join the reliable control types, which would mark legacy peers offline.
+- Payload `{ groupId?: string, msgIds: string[] }`: an omitted `groupId` means a private conversation. `msgIds` carries the original message envelope IDs newly judged as read — the same IDs used for deduplication. At most `LIMITS.readMsgIds` (50) IDs per packet, deduplicated and sorted, split into further packets in original order. The payload carries IDs only: no text, nicknames, or display strings.
+- Read timing reuses the unread semantics (decision #220): a conversation counts as read only while it is open and the window is visible and focused. Minimized, occluded, or a file-cabinet tab in front does not count. The receipt for messages that actually transitioned from visible to read is emitted in the same local action that clears the unread counter; re-entering the same conversation sends nothing again.
+- Coverage: own ordinary `text`, `image`, and `file` messages. System lines, recalls, PK, nudges, and screen-assist cards never produce receipts. Private and group conversations follow the same rule.
+- Receiver handling: `from` must be a currently known peer. In a private conversation only IDs of not-yet-recorded messages that **this node itself sent** (`sender_id = selfId`) inside that conversation are accepted; in a group, `groupId` must match a local group, `from` must be a current member, and each ID must belong to that group conversation and have been sent by this node. Rows are idempotent on `(msgId, readerId)`, so duplicates and late packets change nothing.
+- The display state is computed locally by the sender; no state travels on the wire. In groups the denominator is the number of other members: nobody read shows the unread marker, some readers show the reader count, which opens the reader list on click, and full readership shows a circled check. A private conversation has a single reader and shows the text "Unread" or "Read". Reader names resolve from local remarks, then nicks, then a Node ID prefix, never from wire text.
+- Privacy and boundaries: no toggle and no symmetric degradation (decision #322). Peers without `rr1` neither receive nor send receipts and keep the existing "delivered" display. Receipts are unicast inside the LAN, excluded from full-text search, never logged as message content (decision #22), and removed together with their conversation.
 
 ## 8. File transfer
 
@@ -386,6 +398,7 @@ Measure 100ms between sampling starts. After consuming a frame, wait only the re
 | Cabinet get selections | 64 |
 | Cabinet request/auth timeout | 8s / 60s |
 | Cabinet upload maximum | 2 GiB |
+| Read receipt batch | 50 message IDs per `read` packet (decision #322) |
 
 ## 10. Security and evolution checklist
 
@@ -434,3 +447,14 @@ Official repository, download, issue and source links remain skyjt/teahouse; for
 ## Decision #321: private-chat reply-to (protocol v0.52, application 0.66.0)
 
 `msg(kind:"text")` gains an optional `replyTo` source-message-ID string with exactly the group rules: only the ID travels on the wire, and the receiving side resolves sender name and summary inside the local `single:<from>` conversation so quote content cannot be spoofed. Private texts reject group-only fields and ignore unknown optional fields. Resends (`resend:true`) reuse the stored `replyTo`. Envelopes stay at `v:1`; no capability, port, table, or migration is added, and older peers ignore the unknown field.
+
+## Decision #322: message read receipts (protocol v0.53, application 0.73.0)
+
+Adds the top-level `read` packet, the `CAPS.readReceipt = "rr1"` capability and the `{groupId?, msgIds[]}` payload (§7.5) so a sender can see who read their own messages. Product decisions came from the user: read timing reuses the unread semantics (conversation open with the window visible and focused, decision #220), coverage is own text/image/file messages, and **no privacy toggle** is provided.
+
+- Transport must be the best-effort single send (decision #249, same as `avatar miss`): legacy peers ignore unknown types without ACKing, so a reliable channel would falsely mark them offline. `read` therefore stays out of the reliable control types, the offline queue and presence accounting.
+- The wire carries original message envelope IDs plus an optional `groupId` only; names and counts are resolved and aggregated locally, following the same anti-spoofing reasoning as reply-to.
+- SQLite migration v19 adds `message_reads(msg_id, reader_id, read_ts, PRIMARY KEY(msg_id, reader_id))`, cleared with the conversation and excluded from full-text search. `MIGRATIONS` is append-only and published entries stay untouched.
+- The three renderer states (nobody read / reader count / circled check) and the private-chat text form are pure projections; the main process keeps the authoritative state. The glyph form of the count is presentation only — decision #323 uses plain Arabic digits — and carries no wire semantics.
+
+Envelopes stay at `v:1`, with no new port or dependency. Protocol advances to v0.53, SQLite to v19, repository version **0.72.6 → 0.73.0**.
