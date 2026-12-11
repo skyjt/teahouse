@@ -38,3 +38,5 @@ CLAUDE.md
 
 /build/nwt-runtime/
 /native/nwt/__pycache__/
+.openidea/
+.agents/
