@@ -1,33 +1,37 @@
 <script setup lang="ts">
 import NwtMark from './NwtMark.vue'
 import { nwtKey, type NwtGroup, type NwtMode, type NwtPeer } from '../../../shared/nwt'
-import { defineAsyncComponent, ref, watch } from 'vue'
+import { defineAsyncComponent } from 'vue'
 import { tr } from '../utils/i18n'
+import type { ContactIdentities } from '../utils/contact-identity'
+import { useContactBatch } from '../utils/use-contact-batch'
+import DirectoryContact from './DirectoryContact.vue'
+import MoreContacts from './MoreContacts.vue'
 import PantryIcon from './PantryIcon.vue'
 
-const props = defineProps<{ canCreate: boolean; peers: NwtPeer[]; groups: NwtGroup[]; online: number; mode?: NwtMode; expanded: boolean; managing: boolean }>()
+const props = defineProps<{ canCreate: boolean; peers: NwtPeer[]; identities: ContactIdentities; groups: NwtGroup[]; online: number; mode?: NwtMode; expanded: boolean; managing: boolean }>()
 const emit = defineEmits<{ open: [key: string]; manage: []; toggle: []; create: [] }>()
-const visiblePeers = ref(40)
-watch(() => props.expanded, expanded => { if (!expanded) visiblePeers.value = 40 })
+const { list, rows, remaining, showMore } = useContactBatch(() => props.peers, () => props.expanded)
 const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
 </script>
 
 <template>
   <li class="compat-directory">
-    <button type="button" class="directory-toggle" :aria-expanded="expanded"
+    <button type="button" class="tree-row group directory-toggle" :aria-expanded="expanded"
       aria-controls="compat-directory-members" @click="emit('toggle')">
-      <NwtMark :size="34" decorative />
-      <span class="directory-heading">
-        <strong>{{ mode === 'ipmsg' ? tr('内网通与飞鸽联系人') : tr('内网通联系人') }}</strong>
-        <span class="count">{{ tr('{0} / {1} 在线', { 0: online, 1: peers.length }) }}</span>
+      <PantryIcon class="arrow" name="chevron-right" :size="14" />
+      <NwtMark :size="17" decorative />
+      <span class="g-label" :title="mode === 'ipmsg' ? tr('内网通与飞鸽联系人') : tr('内网通联系人')">
+        {{ mode === 'ipmsg' ? tr('内网通与飞鸽') : tr('内网通') }}
       </span>
-      <PantryIcon class="chevron" name="chevron-right" :size="16" />
+      <span class="g-count" :title="tr('{0} / {1} 在线', { 0: online, 1: peers.length })"
+        :aria-label="tr('{0} / {1} 在线', { 0: online, 1: peers.length })">{{ online }}/{{ peers.length }}</span>
     </button>
     <div v-show="expanded" id="compat-directory-members">
       <template v-if="expanded">
         <div class="directory-actions">
-          <button type="button" class="manage" :aria-pressed="managing" @click="emit('manage')">
-            <PantryIcon name="settings" :size="15" />{{ tr('发现与管理联系人') }}
+          <button type="button" class="manage" :title="tr('发现与管理联系人')" :aria-label="tr('发现与管理联系人')" :aria-pressed="managing" @click="emit('manage')">
+            <PantryIcon name="settings" :size="15" />{{ tr('管理') }}
           </button>
           <button v-if="canCreate" type="button" class="manage create" @click="emit('create')">
             <PantryIcon name="users" :size="15" />{{ tr('建群') }}
@@ -42,63 +46,37 @@ const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
           </ul>
         </template>
         <h3 v-if="groups.length && peers.length">{{ tr('联系人') }}</h3>
-        <ul v-if="peers.length" class="members">
-          <li v-for="peer in peers.slice(0, visiblePeers)" :key="nwtKey(peer)">
-            <NwtPeerRow :peer="peer" @open="key => emit('open', key)" />
+        <ul v-if="peers.length" ref="list" class="members">
+          <li v-for="peer in rows" :key="nwtKey(peer)">
+            <DirectoryContact :peer="peer" :duplicate="identities.has(peer)" @click="emit('open', nwtKey(peer))" />
           </li>
         </ul>
         <p v-else-if="!groups.length" class="empty">{{ tr('暂未发现兼容联系人') }}</p>
-        <button v-if="peers.length > visiblePeers" class="manage more" type="button" @click="visiblePeers += 40">
-          {{ tr('显示更多联系人（还有 {0} 人）', { 0: peers.length - visiblePeers }) }}
-        </button>
+        <MoreContacts v-if="remaining" :remaining="remaining" @click="showMore" />
       </template>
     </div>
   </li>
 </template>
 
 <style scoped>
-.compat-directory {
-  list-style: none;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  margin: 2px 0 8px;
-}
-.directory-toggle, .manage {
-  display: flex;
+.directory-toggle { gap: 6px; }
+.members { list-style: none; }
+.empty, h3 { font-size: var(--font-xs); color: var(--text-2); margin: 0; padding: 8px 12px; }
+.directory-actions { display: flex; gap: 8px; padding: 0 0 4px 16px; }
+.manage {
+  display: inline-flex;
   align-items: center;
-  width: 100%;
+  gap: 5px;
+  padding: 4px 8px;
+  min-height: 32px;
+  background: transparent;
   border: 0;
-  color: var(--text-1);
+  border-radius: var(--radius-control);
   font: inherit;
-  text-align: start;
+  font-size: var(--font-xs);
+  color: var(--text-2);
   cursor: pointer;
 }
-.directory-toggle {
-  gap: 10px;
-  padding: 8px 10px;
-  min-height: 52px;
-  background: var(--bg-pinned);
-  border-radius: calc(var(--radius-panel) - 1px);
-}
-.directory-toggle[aria-expanded="true"] { border-end-start-radius: 0; border-end-end-radius: 0; }
-.directory-toggle:hover, .manage:hover { background: var(--surface-hover); }
-.directory-toggle:focus-visible, .manage:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
-.directory-heading { display: grid; gap: 1px; min-width: 0; }
-.directory-heading strong { font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
-.count, .empty, h3, .manage { font-size: 12px; color: var(--text-2); }
-.count { font-variant-numeric: tabular-nums; }
-.chevron { flex: none; margin-inline-start: auto; color: var(--text-2); }
-.directory-toggle[aria-expanded="true"] .chevron { transform: rotate(90deg); }
-.members { list-style: none; padding: 2px; }
-.empty, h3 { margin: 0; padding: 8px 12px; }
-.manage {
-  gap: 7px;
-  padding: 8px 12px;
-  min-height: 34px;
-  background: transparent;
-}
-.directory-actions { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
-.directory-actions .create { flex: none; width: auto; white-space: nowrap; color: var(--primary-hover); }
-.more { justify-content: center; color: var(--primary-hover); }
-.manage[aria-pressed="true"] { color: var(--primary-hover); }
+.manage:hover { background: var(--surface-hover); }
+.manage[aria-pressed="true"] { color: var(--primary-hover); background: var(--surface-selected); }
 </style>

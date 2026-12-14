@@ -291,7 +291,8 @@ try {
     button.click()
     return true
   })()`), true)
-  await until(() => settings.evaluate(`(document.body?.innerText ?? '').includes('昵称、头像等会展示在通讯录和聊天窗口')`), 'ordinary profile navigation missing')
+  await until(() => settings.evaluate(`document.querySelector('.settings .page-head h1')?.textContent === '账号资料' &&
+    !!document.querySelector('.settings .avatar-editor')`), 'ordinary profile navigation missing')
   await page.evaluate(`window.pantry.openSettings('network')`)
   await until(() => settings.evaluate(`document.activeElement?.id === 'compat-settings-title'`), 'warm network deep link did not focus compatibility heading')
   assert.equal(await settings.evaluate(`(document.body?.innerText ?? '').includes('手动节点')`), true)

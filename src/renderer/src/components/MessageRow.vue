@@ -5,12 +5,13 @@ import { computed, ref, watch } from 'vue'
 import type { MessageView, ReplyMeta } from '../../../shared/ipc'
 import type { PkGame } from '../../../shared/pk'
 import { splitEmojiText } from '../utils/compat-emoji'
-import { messageStatusHint, shouldShowSeparator, textParts } from '../utils/message-row'
+import { continuesText, messageStatusHint, shouldShowSeparator, textParts } from '../utils/message-row'
 import { separatorTime } from '../utils/time'
 import AvatarMark from './AvatarMark.vue'
 import CompatEmoji from './CompatEmoji.vue'
 import FileCard from './FileCard.vue'
 import ImageBubble from './ImageBubble.vue'
+import MessageReceipt from './MessageReceipt.vue'
 import PantryIcon from './PantryIcon.vue'
 import PkBubble from './PkBubble.vue'
 import ScreenHistoryCard from './ScreenHistoryCard.vue'
@@ -39,7 +40,7 @@ const emit = defineEmits<{
   recall: [msg: MessageView]
   'participate-pk': [game: PkGame]
   resend: [msgId: string]
-  'reply-to': [convId: string, msgId: string]
+  'reply-to': [message: MessageView]
 }>()
 
 const showSeparator = computed(() => shouldShowSeparator(props.msg.ts, props.prevTs))
@@ -50,15 +51,10 @@ const showGroupSender = computed(
     props.msg.kind !== 'system' &&
     props.msg.status !== 'recalled'
 )
-const compactReceipt = computed(() => {
-  const next = props.nextMsg
-  return props.msg.kind === 'text' && props.msg.isMine && props.msg.status === 'sent' &&
-    next?.kind === 'text' && next.isMine && next.status === 'sent' && !shouldShowSeparator(next.ts, props.msg.ts)
-})
-const receiptExpanded = ref(false)
+const continues = computed(() => continuesText(props.msg, props.nextMsg))
 const receiptLabel = computed(() => props.isGroupConv ? tr('已发送') : tr('已送达'))
 const parts = computed(() => textParts(props.msg.text, props.isGroupConv ? props.msg.mentionLinks : undefined))
-const statusHint = computed(() => messageStatusHint(props.msg.kind, props.msg.status))
+const statusHint = computed(() => messageStatusHint(props.msg.kind, props.msg.status, props.isGroupConv))
 
 function openMessageMenu(event: MouseEvent): void {
   emit('contextmenu', event, props.msg)
@@ -136,7 +132,7 @@ const replyMeta = computed((): ReplyMeta => {
     v-else-if="props.msg.status !== 'recalled'"
     :id="`msg-${props.msg.id}`"
     class="row"
-    :class="[props.msg.isMine ? 'mine' : 'peer', { highlight: props.highlighted }]"
+    :class="[props.msg.isMine ? 'mine' : 'peer', { highlight: props.highlighted, continues }]"
   >
     <AvatarMark
       v-if="showGroupSender"
@@ -202,23 +198,21 @@ const replyMeta = computed((): ReplyMeta => {
             </template>
           </span>
         </template>
-        <button v-if="compactReceipt" type="button" class="receipt-check" :title="receiptLabel"
-          :aria-label="receiptLabel" :aria-expanded="receiptExpanded" @click.stop="receiptExpanded = !receiptExpanded">
-          <PantryIcon name="check" :size="12" /><span v-if="receiptExpanded">{{ receiptLabel }}</span>
-        </button>
       </div>
       <button v-if="props.msg.replyTo" type="button" class="reply-quote"
+        :title="replySource && replySource.status !== 'recalled' ? tr('定位原消息') : undefined"
         :disabled="!replySource || replySource.status === 'recalled'"
-        @click.stop="$emit('reply-to', props.msg.convId, props.msg.replyTo)">
+        @click.stop="$emit('reply-to', props.msg)">
         <span class="reply-quote-label">{{ tr('引用') }}</span>
         <span class="reply-quote-sender" v-if="replyMeta.senderName" :title="replyMeta.senderName">{{ tr('{0}：', { 0: replyMeta.senderName }) }}</span>
         <span class="reply-quote-text">{{ replyMeta.text }}</span>
       </button>
-      <span v-if="!compactReceipt && props.msg.isMine && props.msg.status === 'sent' &&
-        !['system', 'file', 'image', 'sticker'].includes(props.msg.kind)" class="delivery-state">{{ receiptLabel }}</span>
     </span>
+    <MessageReceipt v-if="props.msg.isMine && props.msg.status === 'sent' && (props.msg.kind === 'text' || props.msg.kind === 'pk')"
+      :label="receiptLabel" :at="props.msg.ts" :acknowledged="!props.isGroupConv" />
     <!-- 附件的 offer ACK 仅表示已通知；完成结果由 FileCard / ImageBubble 展示。 -->
-    <span v-if="props.msg.isMine && props.msg.kind !== 'system' && props.msg.status !== 'sent'" class="status">
+    <span v-if="props.msg.isMine && props.msg.kind !== 'system' && props.msg.status !== 'sent' &&
+      props.msg.status !== 'unconfirmed'" class="status">
       <PantryIcon v-if="props.msg.status === 'sending'" class="spin" name="loader" :size="13" />
       <PantryIcon
         v-else-if="props.msg.status === 'canceled'"
@@ -236,7 +230,7 @@ const replyMeta = computed((): ReplyMeta => {
         <PantryIcon name="clock" :size="13" />
       </button>
       <button type="button"
-        v-else
+        v-else-if="props.msg.status === 'failed'"
         class="fail"
         :aria-label="tr('发送失败，点击重发')"
         :title="tr('发送失败，点击重发')"
@@ -248,10 +242,11 @@ const replyMeta = computed((): ReplyMeta => {
   </div>
   <div v-if="props.msg.isMine && statusHint" class="hint" :class="props.msg.status">
     {{ statusHint }}
+    <button v-if="props.msg.status === 'unconfirmed'" type="button" class="text-link"
+      @click="emit('resend', props.msg.id)">{{ tr('手动重发') }}</button>
   </div>
 </template>
 
-<style scoped src="../styles/message-surface.css"></style>
 <style scoped>
 .system-action {
   display: block;
@@ -336,29 +331,6 @@ const replyMeta = computed((): ReplyMeta => {
   display: grid;
   place-items: center;
 }
-.receipt-check {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  min-width: 24px;
-  min-height: 24px;
-  margin-inline-start: 2px;
-  vertical-align: middle;
-  border: 0;
-  border-radius: var(--radius-control);
-  color: var(--text-2);
-  background: transparent;
-  font-size: var(--font-xs);
-  cursor: pointer;
-  user-select: none;
-}
-.delivery-state {
-  margin-top: 2px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-3);
-}
 .status .canceled {
   color: var(--text-3);
 }
@@ -393,6 +365,12 @@ const replyMeta = computed((): ReplyMeta => {
 .hint.failed {
   color: var(--danger);
 }
+.hint.unconfirmed {
+  margin-right: 0;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.hint .text-link { min-height: 24px; margin-inline-start: 6px; }
 @media (prefers-reduced-motion: reduce) {
   .spin {
     animation: none;

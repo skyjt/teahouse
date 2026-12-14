@@ -1,7 +1,9 @@
 import type DatabaseT from 'better-sqlite3'
+import { toFtsTokens } from './fts'
+import { fileNameSqlV20 } from './search-text'
 
 // 库表迁移：PRAGMA user_version 递增（tech-design §5）。
-// 只追加新迁移，永不修改已发布的旧迁移。本文件只引类型，不引驱动运行时。
+// 只追加新迁移，永不修改已发布的旧迁移。数据库驱动只引类型，不引运行时。
 
 export const MIGRATIONS: ReadonlyArray<string> = [
   // v1：发现层 + 消息层地基
@@ -238,6 +240,12 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   // 本机接收位置独立于可导入导出的消息内容，旧记录可手动定位。
   `
   ALTER TABLE nwt_messages ADD COLUMN local_path TEXT;
+  `,
+  // v20：最近记录按时间翻页。仅在附件索引中保存可见名称，避免逐条解析 JSON。
+  `
+  CREATE INDEX idx_messages_recent ON messages(ts, seq) WHERE status <> 'recalled';
+  CREATE INDEX idx_messages_files ON messages(ts, seq, id, ${fileNameSqlV20})
+    WHERE kind IN ('file', 'image') AND status <> 'recalled';
   `
 ]
 
@@ -247,6 +255,17 @@ export function applyMigrations(db: DatabaseT.Database): void {
     db.exec('BEGIN')
     try {
       db.exec(MIGRATIONS[v])
+      if (v + 1 === 20 && current > 0) {
+        // 早期写入若在正文与全文索引之间中断，按缺失 id 补录中文候选，不重分词已索引正文。
+        db.function('fts_tokens_v20', text => toFtsTokens(String(text)))
+        db.exec(`
+          INSERT INTO messages_fts(msg_id, text)
+          SELECT id, fts_tokens_v20(content) FROM messages
+          WHERE id IN (SELECT id FROM messages EXCEPT SELECT msg_id FROM messages_fts ORDER BY 1)
+            AND kind IN ('text', 'pk') AND status <> 'recalled'
+            AND content GLOB '*[㐀-䶿一-鿿豈-﫿]*'
+        `)
+      }
       db.pragma(`user_version = ${v + 1}`)
       db.exec('COMMIT')
     } catch (err) {

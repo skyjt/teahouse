@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { teahouseDarkThemeOverrides, teahouseLightThemeOverrides } from './naive-theme'
+import { themeOverrides } from './naive-theme'
 
 const appSource = readFileSync(new URL('../App.vue', import.meta.url), 'utf8')
 const settingsSource = readFileSync(new URL('../SettingsApp.vue', import.meta.url), 'utf8')
 
 const tokens = readFileSync(new URL('../styles/tokens.css', import.meta.url), 'utf8')
+const palettes = readFileSync(new URL('../styles/appearance.css', import.meta.url), 'utf8')
+const teahouseLightThemeOverrides = themeOverrides()
+const teahouseDarkThemeOverrides = themeOverrides('dark')
 
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map(start => {
@@ -16,7 +19,7 @@ function luminance(hex: string): number {
 }
 
 describe('Naive UI 茶话间主题', () => {
-  it('保持雾蓝主色、紧凑控件和简洁圆角标尺', () => {
+  it('默认雾蓝，保持紧凑控件和简洁圆角标尺', () => {
     expect(teahouseLightThemeOverrides.common?.primaryColor).toBe('#416d9f')
     expect(teahouseDarkThemeOverrides.common?.primaryColor).toBe('#86ade0')
     expect(teahouseLightThemeOverrides.common?.borderRadius).toBe('12px')
@@ -25,13 +28,32 @@ describe('Naive UI 茶话间主题', () => {
     expect(teahouseLightThemeOverrides.Input?.heightMedium).toBe('34px')
   })
 
-  it.each([teahouseLightThemeOverrides, teahouseDarkThemeOverrides])('输入提示文字与底色达到 4.5:1', theme => {
-    const foreground = theme.common!.placeholderColor!
-    const background = theme.common!.inputColor!
-    expect(tokens).toContain(`--text-placeholder: ${foreground}`)
-    const [dark, light] = [luminance(foreground), luminance(background)].sort((a, b) => a - b)
-    expect((light + 0.05) / (dark + 0.05)).toBeGreaterThanOrEqual(4.5)
-  })
+  for (const mode of ['light', 'dark'] as const) {
+    it.each(['tea', 'blue', 'graphite'] as const)(mode + ' %s 主题同步，主按钮和输入提示对比度达到 4.5:1', accent => {
+      const common = themeOverrides(mode, accent).common!
+      const dark = mode === 'dark'
+      const base = tokens.split(dark ? "html[data-theme='dark'] {" : ':root {')[1].split('}')[0]
+      const selector = `html${dark ? '[data-theme="dark"]' : ':not([data-theme="dark"])'}[data-accent="${accent}"] {`
+      const override = accent === 'blue' ? '' : palettes.split(selector)[1].split('}')[0]
+      const css = Object.fromEntries(Array.from((base + override).matchAll(/--([\w-]+): ([^;]+);/g), m => [m[1], m[2]]))
+      const foreground = css['on-primary'] === '#fff' ? '#ffffff' : css['on-primary']
+      expect(css).toMatchObject({
+        primary: common.primaryColor, 'primary-hover': common.primaryColorHover,
+        'text-1': common.textColor1, 'text-2': common.textColor2, 'text-3': common.textColor3,
+        'text-placeholder': common.placeholderColor,
+        'control-edge': common.borderColor, line: common.dividerColor,
+        'surface-hover': common.hoverColor, 'surface-pressed': common.pressedColor
+      })
+      const hex = (color: string) => color === '#fff' ? '#ffffff' : color
+      expect(common.bodyColor).toBe(hex(css['bg-window']))
+      expect(common.inputColor).toBe(hex(css['bg-input']))
+      expect(common.cardColor).toBe(hex(css['material-strong']))
+      for (const [fg, bg] of [[foreground, common.primaryColor!], [common.placeholderColor!, common.inputColor!]]) {
+        const [low, high] = [luminance(fg), luminance(bg)].sort((a, b) => a - b)
+        expect((high + 0.05) / (low + 0.05)).toBeGreaterThanOrEqual(4.5)
+      }
+    })
+  }
 
   it('主窗口 Provider 不生成会打断高度链的布局节点', () => {
     expect(appSource).toMatch(/<NConfigProvider\s+abstract\b/)

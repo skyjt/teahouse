@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 import queue
+import select
 import socket
 import struct
 import subprocess
@@ -19,6 +20,7 @@ import unittest
 import uuid
 import zlib
 from collections import OrderedDict
+from contextlib import closing
 from itertools import permutations
 from unittest.mock import Mock, patch
 from pathlib import Path
@@ -31,7 +33,7 @@ from presence import PresenceChecks
 from native_transport import Transport
 from groups import Groups
 from images import MAX_IMAGE, ConnectFailure, ImageFailure, Images, download
-from files import Files, MAX_DIRECT_BYTES, direct_directory, publish_direct, packet, frame, serve_stream
+from files import Files, MAX_DIRECT_BYTES, direct_directory, publish_direct, packet, frame, receive_chunks, serve_stream
 from wire import FACE_IDS, STOCK_FACES, doc, fields, parse_doc, probe, profile, read_content, text_doc
 from wire_codec import decode_payload, encode_payload
 
@@ -514,6 +516,95 @@ class NativeTest(unittest.TestCase):
                 })
                 signal.reset_mock()
 
+    def test_file_publication_and_cancellation_order(self):
+        for case in ("normal", "before", "pending", "after", "close", "write-error", "local-cancel"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as d:
+                self.check_file_publication(Path(d).resolve(), case)
+
+    def check_file_publication(self, folder, case):
+        ip, uid = "127.0.0.1", "a" * 32
+        sent, recv = Mock(return_value=True), Mock(return_value=True)
+        src = folder / "原稿.txt"
+        src.write_bytes(b"content" * 12000)
+        dest = folder / "接收"
+        dest.mkdir()
+        path = dest / src.name
+        save_new = case in ("before", "pending")
+        if save_new:
+            path.write_bytes(b"existing")
+        with closing(Files(ip, Mock(), sent)) as source, closing(Files(ip, Mock(), recv)) as target:
+            # One slot lets us wait for each real worker's cleanup without processing queued results.
+            source.limit = threading.BoundedSemaphore(1)
+            target.limit = threading.BoundedSemaphore(1)
+            self.assertEqual(source.offer(uid, ip, src), "ok")
+            offer = ElementTree.fromstring(sent.call_args.args[2])
+            target.incoming(uid, ip, source.port, offer)
+            key = target.emit.call_args.kwargs["key"]
+            cancel = ElementTree.fromstring(doc("X_OPERATE_SEND_FILE", fields(TASK_ID=offer.findtext("TASK_ID"), OP=1)))
+
+            def chunks(*args):
+                yield from receive_chunks(*args)
+                if case == "before":
+                    # All bytes received, but the temporary file has not been published yet.
+                    target.operate(uid, 1010, cancel, ip)
+
+            with patch("files.receive_chunks", chunks):
+                choice = dest if case == "write-error" else path
+                self.assertEqual(target.action(key, "saveNew" if save_new else "save", str(choice)), "ok")
+                self.assertTrue(select.select([source.server], [], [], 5)[0])
+                source.tick()
+                for worker in (source, target):
+                    self.assertTrue(worker.limit.acquire(timeout=5))
+                    worker.limit.release()
+
+            if case == "pending":
+                target.operate(uid, 1010, cancel, ip)
+            if case == "close":
+                ep = Endpoint.__new__(Endpoint)
+                ep.files, ep.images, ep.net, ep.discovery = target, Mock(), Mock(), Mock()
+                ep.by_uid = {uid: 0}
+                ep.send_slot = lambda slot, cmd, body: recv(uid, cmd, body)
+                target.signal = ep.send_to
+                ep.close()
+            else:
+                target.tick()
+                if case == "after":
+                    target.operate(uid, 1010, cancel, ip)
+                target.tick()
+            events = [c.kwargs for c in target.emit.call_args_list if c.args == ("fileState",)]
+            outcome = {"before": "cancelled", "write-error": "failed"}.get(case, "saved")
+            self.assertEqual([e["state"] for e in events], ["saving", outcome])
+            self.assertEqual(events[-1]["key"], key)
+            if save_new:
+                self.assertEqual(path.read_bytes(), b"existing")
+            self.assertFalse(list(dest.glob(".teahouse-nwt-*")))
+            if outcome == "saved":
+                saved = dest / "原稿 (1).txt" if save_new else path
+                self.assertEqual(events[-1]["savedName"], saved.name)
+                self.assertEqual(events[-1]["savedPath"], str(saved))
+                self.assertEqual(saved.read_bytes(), src.read_bytes())
+                commands = [1011, 1012, 1017] if case == "close" else [1011, 1012]
+                self.assertEqual([c.args[1] for c in recv.call_args_list], commands)
+                receipt = ElementTree.fromstring(recv.call_args_list[1].args[2])
+                self.assertEqual(receipt.findtext("TASK_ID"), offer.findtext("TASK_ID"))
+                self.assertEqual(receipt.findtext("RECVD_SIZE"), offer.findtext("SIZE"))
+            else:
+                self.assertNotIn("savedPath", events[-1])
+                self.assertEqual(list(dest.iterdir()), [path] if save_new else [])
+                self.assertNotIn(1012, [c.args[1] for c in recv.call_args_list])
+                if outcome == "failed":
+                    failure = ElementTree.fromstring(recv.call_args.args[2])
+                    self.assertEqual(failure.findtext("OP"), "1")
+                    source.operate(uid, 1011, failure, ip)
+                    self.assertEqual(target.action(key, "decline"), "ok")
+            self.assertFalse(target.tasks)
+            if case == "local-cancel":
+                self.assertEqual(source.action(source.emit.call_args.kwargs["key"], "cancel"), "disabled")
+                sent.assert_called_once()
+            source.tick()
+            self.assertEqual(source.emit.call_args.kwargs["state"], "cancelled" if outcome == "failed" else "served")
+            self.assertFalse(source.tasks)
+
     def test_classic_direct_files_require_matching_sender_action_and_never_replace(self):
         ip, uid = "127.0.0.1", "a" * 32
         sent, recv = Mock(return_value=True), Mock(return_value=True)
@@ -632,6 +723,71 @@ class NativeTest(unittest.TestCase):
             if os.name == "posix":
                 (folder / "alias").symlink_to(folder, target_is_directory=True)
                 self.assertEqual(configure(str(folder / "alias")), "0")
+
+    def test_web_links_in_private_and_group_messages(self):
+        url = "https://example.org/项目?a=1&b=two%20words#进度"
+        sender = dict(uid="a" * 32, ip="127.0.0.2", name="Sender")
+        for cmd, tag in ((1004, "X_SEND_MSG"), (3011, "X_QGROUP_SEND_MSG")):
+            for item in (
+                {"txt": {"t": "url", "v": url}},
+                {"txt": {"t": "link", "v": url}},
+                {"url": {"t": "normal", "v": url}},
+                {"link": {"href": url, "v": "项目地址"}},
+                {"url": url},
+            ):
+                with self.subTest(cmd=cmd, item=item):
+                    rich = json.dumps(dict(app="shiyeline", type="1", dt=[item]), ensure_ascii=False)
+                    wire = encode_payload(cmd, doc(tag, fields(MSG_ID=19, QGROUP_ID="b" * 32, MSG=rich)))
+                    ep = Endpoint.__new__(Endpoint)
+                    ep.seen, ep.receipts = OrderedDict(), OrderedDict()
+                    ep.groups, ep.images = Mock(), Mock()
+                    ep.send_slot, ep.feedback = Mock(), Mock()
+                    with patch("endpoint.emit") as emit:
+                        ep.on_data(0, sender, wire)
+                        emit.assert_called_once()
+                        self.assertEqual(emit.call_args.kwargs["text"], url)
+                        self.assertIsNone(emit.call_args.kwargs["parts"])
+                    ep.feedback.assert_not_called()
+                    ep.images.offer.assert_not_called()
+                    self.assertEqual(list(ep.receipts.values()), [(url, True)] if cmd == 1004 else [])
+
+    def test_link_boundaries_and_unavailable_content(self):
+        def parts(entries):
+            msg = json.dumps(dict(app="shiyeline", type="0", dt=entries))
+            return read_content(parse_doc(1004, doc("X_SEND_MSG", fields(MSG=msg)).encode()))[1]
+
+        url = "http://10.0.0.8:8080/doc?id=1&mode=2"
+        other = "https://example.org/plan"
+        link = {"txt": {"t": "url", "v": url}}
+        digest = "b" * 32
+        self.assertEqual(parts([{"txt": {"t": "normal", "v": other + "/"}}, link]),
+                         [{"kind": "text", "text": other + "/ " + url}])
+        self.assertEqual(parts([link, {"txt": {"t": "normal", "v": "，请查收"}}]),
+                         [{"kind": "text", "text": url + "，请查收"}])
+        self.assertEqual(parts([
+            {"txt": {"t": "normal", "v": "Docs"}}, link, {"link": {"v": other}},
+            {"txt": {"t": "normal", "v": "请查收"}},
+            {"img": {"t": "feihu", "v": "8|" + digest}},
+            {"txt": {"t": "normal", "v": "地址："}}, link,
+        ]), [
+            {"kind": "text", "text": "Docs " + url + " " + other + " 请查收"},
+            {"kind": "image", "fileId": 8, "key": digest},
+            {"kind": "text", "text": "地址：" + url},
+        ])
+        for invalid in ("file:///tmp/a", "javascript:alert(1)", "http://", "https://[", "http://a:bad/",
+                        "https://example.org/\nnext", '<a href="https://example.org/">doc</a>', None, 5):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(parts([{"txt": {"t": "link", "v": invalid}}]),
+                                 [{"kind": "unavailable", "image": False}])
+        self.assertEqual(parts([{"img": {"t": "feihu", "v": url}}, {"unknown": {"url": url}}, link]), [
+            {"kind": "unavailable", "image": True},
+            {"kind": "unavailable", "image": False},
+            {"kind": "text", "text": url},
+        ])
+        # A partial URL could point to a different address.
+        prefix = "x" * 4080
+        self.assertEqual(parts([{"txt": {"t": "normal", "v": prefix}}, link]),
+                         [{"kind": "text", "text": prefix}, {"kind": "unavailable"}])
 
     def test_receipt_and_mixed_content(self):
         message = "中文 and English <&> 🍵😀😍👍🍎\n"
@@ -1143,7 +1299,11 @@ def send_desktop_fixtures(folder):
                 if sender.files.offer(peer["uid"], peer["ip"], path) != "ok":
                     raise RuntimeError("Could not offer the private chat document")
                 sender.send_to(peer["uid"], 1007, doc("X_SEND_FLASH_SCREEN", fields(TYPE=1)))
-                sender.send_to(peer["uid"], 1004, text_doc("项目地址 https://example.org/team", "7790"))
+                rich = dict(app="shiyeline", type="0", ver="6.0", dt=[
+                    {"txt": {"t": "normal", "v": "项目地址 "}},
+                    {"txt": {"t": "url", "v": "https://example.org/team"}},
+                ])
+                sender.send_to(peer["uid"], 1004, doc("X_SEND_MSG", fields(MSG_ID="7790", MSG=json.dumps(rich))))
             # Accept only the local fixtures written by the packaged desktop check.
             for key, item in list(sender.files.tasks.items()):
                 if (item["direction"] == "in" and item["state"] == "offered"

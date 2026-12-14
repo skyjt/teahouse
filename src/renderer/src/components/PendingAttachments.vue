@@ -1,58 +1,117 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { PendingAttachment } from '../utils/pending-attachments'
+import { isPlainEscape } from '../utils/escape'
 import { formatBytes } from '../utils/format'
 import { tr } from '../utils/i18n'
+import AttachmentPreview from './AttachmentPreview.vue'
+import FileName from './FileName.vue'
 import FileTypeIcon from './FileTypeIcon.vue'
 import PantryIcon from './PantryIcon.vue'
 
-defineProps<{ items: PendingAttachment[]; busy: boolean; failed: boolean; available: boolean }>()
-defineEmits<{ remove: [id: number]; cancel: [] }>()
-const broken = ref<Record<number, boolean>>({})
+const props = defineProps<{ items: PendingAttachment[]; busy: boolean; failed: boolean }>()
+const selecting = defineModel<boolean>('selecting', { required: true })
+const emit = defineEmits<{ remove: [id: number]; removeMany: [ids: number[]]; cancel: [] }>()
+const broken = ref(new Set<number>())
+const selected = ref(new Set<number>())
+const allSelected = computed(() => selected.value.size === props.items.length)
+const totalSize = computed(() => formatBytes(props.items.reduce((sum, item) => sum + item.size, 0)))
+const selectButton = ref<HTMLButtonElement>()
+const selectAll = ref<HTMLInputElement>()
+const list = ref<HTMLUListElement>()
+const previewId = ref<number>()
+const images = computed(() => props.items.filter(item => item.preview && !broken.value.has(item.id)))
+
+function toggleAll(): void {
+  selected.value = allSelected.value ? new Set() : new Set(props.items.map(item => item.id))
+}
+
+watch(selecting, active => {
+  selected.value.clear()
+  if (active) selectAll.value?.focus()
+  else (selectButton.value ?? list.value?.querySelector('button'))?.focus()
+}, { flush: 'post' })
+
+function onEscape(event: KeyboardEvent): void {
+  if (!selecting.value || !isPlainEscape(event)) return
+  event.preventDefault()
+  selecting.value = false
+}
+
+function removeSelected(): void {
+  if (allSelected.value) emit('cancel')
+  else emit('removeMany', [...selected.value])
+}
 </script>
 
 <template>
-  <section class="attachments" :aria-label="tr('待发送附件')" :aria-busy="busy">
-    <div class="attachment-heading">
-      <div class="attachment-title">{{ tr('待发送附件') }} <span class="attachment-count">{{ items.length }}</span></div>
-      <button class="cancel-attachments" :disabled="busy" @click="$emit('cancel')">{{ tr('取消全部') }}</button>
+  <section class="attachments" :aria-label="tr('待发送附件')" :aria-busy="busy" @keydown.esc="onEscape">
+    <div v-if="items.length > 1" class="attachment-heading">
+      <template v-if="selecting">
+        <label class="select-all">
+          <input ref="selectAll" type="checkbox" :checked="allSelected"
+            :indeterminate="selected.size > 0 && !allSelected" @change="toggleAll" />
+          {{ tr('全选') }}
+        </label>
+        <button type="button" class="remove-selected" :disabled="!selected.size || busy" @click="removeSelected">
+          {{ tr('移除（{0}）', { 0: selected.size }) }}
+        </button>
+        <button type="button" @click="selecting = false">{{ tr('取消') }}</button>
+      </template>
+      <template v-else>
+        <span class="attachment-count">{{ tr('{0} 个附件', { 0: items.length }) }} · {{ totalSize }}</span>
+        <button ref="selectButton" type="button" class="select-attachments" :disabled="busy" @click="selecting = true">{{ tr('多选') }}</button>
+        <button type="button" class="cancel-attachments" :disabled="busy" @click="emit('cancel')">{{ tr('清空') }}</button>
+      </template>
     </div>
-    <ul class="attachment-list">
-      <li v-for="item in items" :key="item.id" class="attachment-card">
-        <div class="attachment-preview">
-          <img v-if="item.preview && !broken[item.id]" :src="item.preview" :alt="item.name" decoding="async" @error="broken[item.id] = true" />
+    <ul ref="list" class="attachment-list">
+      <li v-for="item in items" :key="item.id" class="attachment-card" :class="{ selected: selecting && selected.has(item.id) }">
+        <component :is="selecting ? 'label' : 'div'" class="attachment-content">
+          <input v-if="selecting" v-model="selected" type="checkbox" :value="item.id" :aria-label="item.name" />
+          <button v-if="item.preview && !broken.has(item.id) && !selecting" type="button" class="attachment-preview"
+            :disabled="busy" :aria-label="tr('预览图片') + ' · ' + item.name" @click="previewId = item.id">
+            <img :src="item.preview" alt="" decoding="async" @error="broken.add(item.id)" />
+          </button>
+          <img v-else-if="item.preview && !broken.has(item.id)" class="attachment-preview"
+            :src="item.preview" alt="" decoding="async" @error="broken.add(item.id)" />
           <FileTypeIcon v-else :name="item.name" :size="36" />
-        </div>
-        <div class="attachment-info">
-          <span class="attachment-name" :title="item.name">{{ item.name }}</span>
-          <span class="attachment-size">{{ formatBytes(item.size) }}</span>
-        </div>
-        <button class="remove-attachment" :disabled="busy" :aria-label="tr('移除附件：{0}', { 0: item.name })" :title="tr('移除附件：{0}', { 0: item.name })" @click="$emit('remove', item.id)">
+          <span class="attachment-info">
+            <FileName class="attachment-name" :name="item.name" />
+            <span class="attachment-size">{{ formatBytes(item.size) }}</span>
+          </span>
+        </component>
+        <button v-if="!selecting" type="button" class="remove-attachment" :disabled="busy"
+          :aria-label="tr('移除附件：{0}', { 0: item.name })" :title="tr('移除附件：{0}', { 0: item.name })" @click="emit('remove', item.id)">
           <PantryIcon name="x" :size="14" />
         </button>
       </li>
     </ul>
-    <p class="attachment-status" :class="{ failed }" role="status">{{ failed ? tr('未发送的附件已保留，请重试或移除') : busy ? tr('正在发送，请稍候…') : !available ? tr('对方离线，附件暂不能发送') : tr('确认后发送 · 可继续粘贴') }}</p>
+    <p v-if="failed" class="attachment-status" role="status">{{ tr('未发送的附件已保留，请重试或移除') }}</p>
+    <AttachmentPreview v-if="previewId !== undefined" :images="images" :initial-id="previewId" @close="previewId = undefined" />
   </section>
 </template>
 
 <style scoped>
-.attachments { margin: 4px 0 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--bg-list); }
-.attachment-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.attachment-title { display: flex; align-items: center; gap: 7px; font-size: var(--font-sm); font-weight: 600; color: var(--text-1); }
-.attachment-count { padding: 1px 7px; border-radius: var(--radius-pill); background: var(--primary-weak); color: var(--primary); font-size: var(--font-xs); font-variant-numeric: tabular-nums; }
-.cancel-attachments { border: 0; background: transparent; color: var(--text-2); font-size: var(--font-xs); padding: 5px 4px; cursor: pointer; border-radius: var(--radius-control); }
-.attachment-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); gap: 8px; list-style: none; padding: 0; margin: 0; max-height: 176px; overflow-y: auto; overscroll-behavior: contain; }
-.attachment-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 5px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--material-strong); }
-.attachment-preview { width: 56px; height: 48px; flex: 0 0 56px; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: var(--radius-control); background: var(--bg-list); }
-.attachment-preview img { width: 100%; height: 100%; object-fit: contain; }
-.attachment-info { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
-.attachment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-sm); color: var(--text-1); }
-.attachment-size { font-size: var(--font-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
-.remove-attachment { display: flex; align-items: center; justify-content: center; flex: 0 0 28px; width: 28px; height: 28px; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text-3); cursor: pointer; }
-.remove-attachment:hover:enabled, .cancel-attachments:hover:enabled { background: var(--surface-hover); color: var(--text-1); }
-button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-button:disabled { opacity: .5; cursor: default; }
-.attachment-status { margin: 8px 0 0; color: var(--text-2); font-size: var(--font-xs); }
-.attachment-status.failed { color: var(--danger); }
+.attachments { margin: 4px 0; font-size: var(--font-sm); font-variant-numeric: tabular-nums; }
+.attachment-heading, .select-all, .attachment-card, .attachment-content { display: flex; align-items: center; gap: 8px; }
+.attachment-heading { margin-bottom: 6px; }
+.attachment-count, .select-all { margin-right: auto; color: var(--text-2); }
+button { border: 0; background: transparent; color: var(--text-2); font-size: inherit; padding: 0; cursor: pointer; border-radius: var(--radius-control); }
+.attachment-heading button { padding: 4px 6px; }
+.select-attachments, .remove-selected:enabled { color: var(--primary); }
+input { accent-color: var(--primary); margin: 0; width: 15px; height: 15px; flex: none; cursor: pointer; }
+label { cursor: pointer; }
+.attachment-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 208px), 1fr)); gap: 7px; list-style: none; padding: 0; margin: 0; overflow-y: auto; overscroll-behavior: contain; }
+.attachment-card { min-width: 0; padding: 0 6px 0 8px; border-radius: var(--radius-control); background: var(--bg-list); }
+.attachment-card:only-child { max-width: 380px; }
+.attachment-card.selected { background: var(--primary-weak); box-shadow: inset 0 0 0 1px var(--primary-border); }
+.attachment-content { min-width: 0; flex: 1; height: 56px; }
+.attachment-preview, .attachment-preview img { width: 42px; height: 42px; flex: none; object-fit: contain; display: block; border-radius: 5px; }
+button.attachment-preview:enabled { cursor: zoom-in; }
+.attachment-info { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; color: var(--text-1); }
+.attachment-size { font-size: var(--font-xs); color: var(--text-2); }
+.remove-attachment { display: grid; place-items: center; flex: 0 0 28px; height: 28px; color: var(--text-3); }
+button:hover:enabled { background: var(--surface-hover); color: var(--text-1); }
+button:disabled { opacity: .55; cursor: default; }
+.attachment-status { margin: 6px 0 0; color: var(--danger); font-size: var(--font-xs); }
 </style>

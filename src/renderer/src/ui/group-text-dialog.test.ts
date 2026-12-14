@@ -34,6 +34,8 @@ describe('群简介与公告文本弹窗', () => {
 
   it('具备 Teleport、无障碍标题、Escape、初始焦点和关闭焦点恢复', () => {
     expect(dialogSource).toContain('<Teleport to="body">')
+    expect(dialogSource).toContain('class="mask dialog-mask"')
+    expect(dialogSource).toContain('class="dialog dialog-panel"')
     expect(dialogSource).toContain('role="dialog"')
     expect(dialogSource).toContain('aria-modal="true"')
     expect(dialogSource).toContain('aria-labelledby="group-text-dialog-title"')

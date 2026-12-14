@@ -10,7 +10,8 @@ import {
   shouldCloseGroupCreatorFromMask,
   snapshotGroupMemberIds
 } from '../utils/group-creator'
-import GroupMemberPicker from './GroupMemberPicker.vue'
+import RecipientPicker from './RecipientPicker.vue'
+import { containTab } from '../utils/recipient-dialog'
 import { isPlainEscape } from '../utils/escape'
 
 // 发起讨论组（ui-design §7.1）：搜索选人 → 下一步设置组名 / 管理密码 / 密码提示。
@@ -73,20 +74,9 @@ watch(step, async (current) => {
   dialogEl.value?.querySelector<HTMLInputElement>(selector)?.focus()
 })
 
-function containTab(event: KeyboardEvent): void {
-  const controls = Array.from(dialogEl.value?.querySelectorAll<HTMLElement>(
-    'button:not(:disabled), input:not(:disabled), summary, [tabindex="0"]'
-  ) ?? []).filter((el) => el.getClientRects().length && !el.closest('details:not([open]) > :not(summary)'))
-  const first = controls[0]
-  const last = controls[controls.length - 1]
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault()
-    last?.focus()
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault()
-    first?.focus()
-  }
-}
+watch(fallbackName, (current, previous) => {
+  if (name.value === previous) name.value = current
+})
 
 function displayName(peer: PeerView): string {
   return peer.remark || peer.nick
@@ -161,13 +151,12 @@ onUnmounted(() => {
     @pointerdown="rememberMaskPointerDown"
     @click.self="requestMaskClose"
   >
-    <div class="dialog">
+    <div class="dialog dialog-panel recipient-panel" :class="{ settings: step === 'settings' }">
       <header class="head">
         <h3>{{ tr('发起讨论组') }}</h3>
-        <div class="steps">
-          <span :class="{ active: step === 'members' }">{{ tr('选人') }}</span>
-          <span :class="{ active: step === 'settings' }">{{ tr('设置') }}</span>
-        </div>
+        <span :title="step === 'members' ? tr('选人') : tr('设置')">
+          {{ step === 'members' ? 1 : 2 }} / 2
+        </span>
       </header>
 
       <section v-if="step === 'settings'" class="page">
@@ -217,22 +206,20 @@ onUnmounted(() => {
           </div>
           <p class="hint">{{ tr('管理密码不会保存明文；提示只用于帮成员回忆密码。') }}</p>
         </details>
-        <p v-if="passwordError || createError" class="error" aria-live="polite">{{ passwordError || createError }}</p>
       </section>
 
-      <GroupMemberPicker
+      <RecipientPicker
         v-model:selected-ids="pickedIds"
-        :class="{ 'member-picker-page': step === 'members' }"
+        :people="peersStore.peers"
         :max-pick="maxPickOthers"
         :show-list="step === 'members'"
-        autofocus
+        :disabled="creating"
         :search-aria-label="tr('搜索讨论组成员')"
-        :selection-limit-label="tr('+你，最多 {0}', { 0: GROUP_MAX_MEMBERS })"
       />
 
       <div class="foot">
+        <span v-if="step === 'settings'" class="status error" aria-live="polite">{{ passwordError || createError }}</span>
         <NButton
-          size="small"
           secondary
           :disabled="creating"
           @click="backOrClose"
@@ -242,14 +229,12 @@ onUnmounted(() => {
         <NButton
           v-if="step === 'members'"
           type="primary"
-          size="small"
           :disabled="!canNext"
           @click="nextStep"
         >{{ tr('下一步') }}</NButton>
         <NButton
           v-else
           type="primary"
-          size="small"
           :disabled="!canCreate"
           :loading="creating"
           @click="create"
@@ -278,44 +263,12 @@ onUnmounted(() => {
 }
 .mask::backdrop { background: transparent; }
 .admin-options summary { cursor: pointer; margin: 8px 0 12px; }
-.dialog {
-  width: min(460px, 94vw);
-  max-height: 94vh;
-  overflow: auto;
+.settings { height: auto; }
+.page {
+  min-height: 0;
+  flex: 0 1 auto;
+  overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--bg-window);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-overlay);
-  padding: 18px 20px;
-  box-shadow: var(--shadow-float);
-}
-.head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-h3 {
-  font-size: 15px;
-  flex: 1;
-}
-.steps {
-  display: flex;
-  gap: 6px;
-  color: var(--text-3);
-  font-size: 12px;
-}
-.steps span {
-  border-radius: 4px;
-  padding: 2px 7px;
-}
-.steps .active {
-  color: var(--primary);
-  background: var(--primary-weak);
-}
-.page,
-.member-picker-page {
-  min-height: 318px;
 }
 .field {
   display: flex;
@@ -328,22 +281,9 @@ h3 {
 .form-input {
   width: 100%;
 }
-.hint,
-.error {
+.hint {
   font-size: 12px;
   line-height: 1.5;
-}
-.hint {
   color: var(--text-3);
-}
-.error {
-  color: var(--danger);
-}
-.foot {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
 }
 </style>

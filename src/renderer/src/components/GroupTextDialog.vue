@@ -85,9 +85,9 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div class="mask" role="presentation" @mousedown.self="requestClose">
+    <div class="mask dialog-mask" role="presentation" @mousedown.self="requestClose">
       <section
-        class="dialog"
+        class="dialog dialog-panel"
         role="dialog"
         aria-modal="true"
         aria-labelledby="group-text-dialog-title"
@@ -124,8 +124,8 @@ onBeforeUnmount(() => {
           <div v-if="error" class="feedback" aria-live="polite">{{ error }}</div>
         </div>
         <div class="footer">
-          <button class="ghost" :disabled="busy" @click="requestClose">{{ tr('取消') }}</button>
-          <button class="primary" :disabled="!canSave" @click="save">
+          <button class="ghost dialog-cancel" :disabled="busy" @click="requestClose">{{ tr('取消') }}</button>
+          <button class="primary dialog-confirm" :disabled="!canSave" @click="save">
             {{ busy ? tr('保存中…') : tr('保存') }}
           </button>
         </div>
@@ -135,27 +135,14 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.mask {
-  position: fixed;
-  inset: 0;
-  background: var(--scrim);
-  display: grid;
-  place-items: center;
-  z-index: 1200;
-  animation: mask-in var(--motion-feedback) ease-out;
-}
 .dialog {
   width: min(460px, calc(100vw - 32px));
   background: var(--bg-window);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-float);
   display: flex;
   flex-direction: column;
   max-height: calc(100vh - 32px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  animation: dialog-in var(--motion-enter) var(--ease-out);
 }
 .header {
   display: flex;
@@ -184,7 +171,8 @@ onBeforeUnmount(() => {
   background: var(--bg-list);
   color: var(--text-1);
 }
-.close-btn:disabled {
+.close-btn:disabled,
+.ghost:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -194,10 +182,10 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
 }
-.hint {
+.hint,
+.char-count {
   font-size: var(--font-xs);
   color: var(--text-3);
-  margin: 0;
 }
 .textarea {
   width: 100%;
@@ -221,8 +209,6 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 .char-count {
-  font-size: var(--font-xs);
-  color: var(--text-3);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -238,38 +224,12 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--line);
 }
 .ghost {
-  border: 1px solid var(--line);
-  background: transparent;
-  border-radius: var(--radius-control);
-  font-size: var(--font-sm);
   padding: 6px 16px;
-  cursor: pointer;
-  color: var(--text-2);
-}
-.ghost:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 .primary {
-  border: none;
-  background: var(--primary);
   color: var(--bg-window);
-  font-size: var(--font-sm);
-  padding: 6px 18px;
-  border-radius: var(--radius-control);
-  cursor: pointer;
 }
 .primary:disabled {
-  opacity: 0.4;
   cursor: default;
-}
-@keyframes mask-in {
-  from { opacity: 0; }
-}
-@keyframes dialog-in {
-  from { opacity: 0; transform: translateY(4px); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .mask, .dialog { animation: none; }
 }
 </style>

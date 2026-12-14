@@ -1,5 +1,5 @@
 import type DatabaseT from 'better-sqlite3'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Profile } from '../../shared/protocol'
 import { PeerRegistry } from '../net/peer-registry'
 import { SearchService } from './search'
@@ -32,6 +32,34 @@ function profile(nodeId: string, nick: string, overrides: Partial<Profile> = {})
 }
 
 describe('SearchService 全局联系人搜索', () => {
+  it('主窗口只请求历史时跳过通讯录，默认查询仍返回联系人', () => {
+    const registry = new PeerRegistry('node-self')
+    registry.touch('nick', '127.0.0.1', 10001, profile('nick', '张三'))
+    const list = vi.spyOn(registry, 'list')
+    const search = new SearchService(emptyDb(), registry)
+    expect(search.query('zs', 'history')).toEqual({ peers: [], messageGroups: [], files: [] })
+    expect(list).not.toHaveBeenCalled()
+    expect(search.query('zs').peers.map(p => p.nodeId)).toEqual(['nick'])
+  })
+
+  it('先按昵称与备注匹配质量排序，再截取 20 个联系人，组织信息只匹配原文', () => {
+    const registry = new PeerRegistry('node-self')
+    for (let i = 1; i <= 22; i++) {
+      const id = `org-${i}`
+      registry.touch(id, `127.0.0.${i}`, 10000 + i, profile(id, `同事${i}`, { dept: 'ZS Team' }))
+    }
+    registry.touch('nick', '127.0.0.23', 10023, profile('nick', '张三'))
+    registry.touch('remark', '127.0.0.24', 10024, profile('remark', '小王'))
+    registry.touch('org', '127.0.0.25', 10025, profile('org', '小周', { company: '招商银行' }))
+    const search = new SearchService(emptyDb(), registry, id => id === 'remark' ? '赵四' : '')
+    const results = search.query(' zS ').peers
+    expect(results).toHaveLength(20)
+    expect(results.slice(0, 2).map(p => p.nodeId).sort()).toEqual(['nick', 'remark'])
+    expect(search.query('招商').peers.map(p => p.nodeId)).toEqual(['org'])
+    expect(search.query('zsyh').peers).toEqual([])
+    expect(search.query('张三').peers.map(p => p.nodeId)).toEqual(['nick'])
+  })
+
   it('忽略共享主机名，并保留昵称、备注、组织与 IP 匹配', () => {
     const registry = new PeerRegistry('node-self')
     registry.touch('node-nick', '127.0.0.1', 10001, profile('node-nick', 'juntian1'))

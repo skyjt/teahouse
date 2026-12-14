@@ -19,6 +19,20 @@ describe('传输懒读取去重与实时状态优先', () => {
   beforeEach(() => setActivePinia(createPinia()))
   afterEach(() => vi.unstubAllGlobals())
 
+  it('操作结果与异常返回文件卡，保留另存为的选择', async () => {
+    const acceptTransfer = vi.fn().mockResolvedValue(false)
+    const reject = vi.fn().mockRejectedValue(new Error('IPC failed'))
+    vi.stubGlobal('window', { pantry: {
+      acceptTransfer, cancelTransfer: reject, directTransfer: reject, declineTransfer: reject, revealTransfer: reject
+    } })
+    const store = useTransfersStore()
+    await expect(store.accept('t1', true)).resolves.toBe(false)
+    expect(acceptTransfer).toHaveBeenCalledWith('t1', true)
+    for (const action of ['cancel', 'direct', 'decline', 'reveal'] as const) {
+      await expect(store[action]('t1')).rejects.toThrow('IPC failed')
+    }
+  })
+
   it('50 处同时展示仅查询一次，已有状态继续命中缓存', async () => {
     const pending = deferred()
     const getTransfer = vi.fn().mockReturnValue(pending.promise)

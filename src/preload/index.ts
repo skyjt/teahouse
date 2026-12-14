@@ -80,6 +80,8 @@ const api: PantryApi = {
   respondNwtGroup: (gid, accept) => ipcRenderer.invoke(IpcChannels.nwtGroupAnswer, gid, accept),
   createNwtGroup: (name, invitees, groupId) => ipcRenderer.invoke(IpcChannels.nwtGroupCreate, name, invitees, groupId),
   getNwtHistory: (mode, key, before) => ipcRenderer.invoke(IpcChannels.nwtHistory, mode, key, before),
+  searchNwtHistory: (mode, options) => ipcRenderer.invoke(IpcChannels.nwtHistorySearch, mode, options),
+  getNwtMessageContext: (mode, key, msgId) => ipcRenderer.invoke(IpcChannels.nwtMessageContext, mode, key, msgId),
   setNwtChatSetting: (mode, key, setting, enabled) => ipcRenderer.invoke(IpcChannels.nwtChatSetting, mode, key, setting, enabled),
   openNwtChat: (mode, key, fromGroup, messageId) => ipcRenderer.invoke(IpcChannels.nwtOpenChat, mode, key, fromGroup, messageId),
   getNwt: (known) => ipcRenderer.invoke(IpcChannels.nwtView, known),
@@ -122,7 +124,8 @@ const api: PantryApi = {
   listConversations: (): Promise<ConversationView[]> => ipcRenderer.invoke(IpcChannels.convList),
   openConversation: (targetId: string, type?: ConversationView['type']): Promise<ConversationView | null> =>
     ipcRenderer.invoke(IpcChannels.convOpen, targetId, type),
-  markRead: (convId: string): Promise<void> => ipcRenderer.invoke(IpcChannels.convMarkRead, convId),
+  markRead: (convId: string, lastSeq?: number): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.convMarkRead, convId, lastSeq),
   pinConversation: (convId: string, pinned: boolean): Promise<void> =>
     ipcRenderer.invoke(IpcChannels.convPin, convId, pinned),
   muteConversation: (convId: string, muted: boolean): Promise<void> =>
@@ -219,8 +222,8 @@ const api: PantryApi = {
     ipcRenderer.invoke(IpcChannels.imgThumbnailHas, transferId),
   cacheImageThumbnail: (transferId: string, bytes: ArrayBuffer): Promise<boolean> =>
     ipcRenderer.invoke(IpcChannels.imgThumbnailCache, transferId, bytes),
-  search: (query: string): Promise<SearchResult> =>
-    ipcRenderer.invoke(IpcChannels.searchQuery, query),
+  search: (query, scope): Promise<SearchResult> =>
+    ipcRenderer.invoke(IpcChannels.searchQuery, query, scope),
   searchSenders: (convId: string | null): Promise<string[]> =>
     ipcRenderer.invoke(IpcChannels.msgSearchSenders, convId),
   searchMessages: (options: ConversationSearchOptions): Promise<ConversationMessageHit[]> =>

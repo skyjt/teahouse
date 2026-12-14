@@ -19,6 +19,9 @@ const emit = defineEmits<{ chat: [peerId: string] }>()
 const menu = ref<{ open: boolean; x: number; y: number }>({ open: false, x: 0, y: 0 })
 const menuEl = ref<HTMLElement | null>(null)
 const available = computed(() => !!cabinet.snapshotId && !cabinet.loading && !cabinet.failReason)
+const uploadHint = computed(() => tr('上传的文件会按你的名字归入对方文件柜。'))
+const downloadHint = computed(() => tr('下载默认落到「文件保存位置」下的「文件柜-对方名称」，也可以「另存为」自选目录。'))
+const browseHint = computed(() => tr('单击选中，双击进文件夹'))
 
 const peerTitle = computed(() =>
   cabinet.activePeer ? tr('{0}的文件柜', { 0: cabinetPeerName(cabinet.activePeer) }) : tr('文件柜')
@@ -161,7 +164,7 @@ onUnmounted(() => {
   <section
     class="cabinet-pane"
     :class="{ 'drag-active': dragActive && cabinet.canUpload, 'drag-deny': dragActive && !cabinet.canUpload }"
-    :data-drop-hint="cabinet.canUpload ? tr('松开以上传文件') : tr('对方没有开放上传')"
+    :data-drop-hint="cabinet.canUpload ? tr('松开以上传文件') + '\n' + uploadHint : tr('对方没有开放上传')"
     @dragover="onDragOver"
     @dragleave="onDragLeave"
     @drop.prevent="onDrop"
@@ -253,9 +256,9 @@ onUnmounted(() => {
             </button>
           </template>
         </div>
-        <div v-if="cabinet.canUpload" class="actions" :title="tr('上传的文件会按你的名字归入对方文件柜。')">
-          <NButton size="small" quaternary :disabled="cabinet.uploading" @click="cabinet.upload(true)">{{ tr('上传文件夹') }}</NButton>
-          <NButton size="small" secondary :disabled="cabinet.uploading" @click="cabinet.upload(false)">{{ tr('上传文件') }}</NButton>
+        <div v-if="cabinet.canUpload" class="actions tool-wrap" :data-tip="uploadHint">
+          <NButton size="small" quaternary :aria-description="uploadHint" :disabled="cabinet.uploading" @click="cabinet.upload(true)">{{ tr('上传文件夹') }}</NButton>
+          <NButton size="small" secondary :aria-description="uploadHint" :disabled="cabinet.uploading" @click="cabinet.upload(false)">{{ tr('上传文件') }}</NButton>
         </div>
       </div>
 
@@ -270,7 +273,6 @@ onUnmounted(() => {
       <div v-else-if="cabinet.entries.length === 0" class="state">
         <span class="state-icon"><PantryIcon name="folder" :size="21" /></span>
         <strong>{{ tr('这个文件夹是空的') }}</strong>
-        <small v-if="cabinet.canUpload">{{ tr('可以把文件拖进来，会放到 TA 柜子里以你命名的文件夹。') }}</small>
       </div>
       <template v-else>
         <div v-if="cabinet.viewMode === 'list'" class="cols">
@@ -289,6 +291,7 @@ onUnmounted(() => {
           role="listbox"
           aria-multiselectable="true"
           :aria-label="tr('文件列表')"
+          :aria-description="browseHint"
           @scroll="onScroll"
           @keydown="onKeydown"
         >
@@ -312,7 +315,7 @@ onUnmounted(() => {
               @change="cabinet.togglePick(entry.name)"
             />
             <FileTypeIcon class="row-icon" :name="entry.name" :dir="entry.isDir" :size="24" />
-            <span class="row-name" :title="entry.name">{{ entry.name }}</span>
+            <span class="row-name" :title="entry.isDir ? entry.name + '\n' + browseHint : entry.name">{{ entry.name }}</span>
             <span class="row-size">{{ entry.isDir ? '—' : formatBytes(entry.size) }}</span>
             <span class="row-time">{{ formatCabinetTime(entry.mtime) }}</span>
           </div>
@@ -331,6 +334,7 @@ onUnmounted(() => {
           role="listbox"
           aria-multiselectable="true"
           :aria-label="tr('文件网格')"
+          :aria-description="browseHint"
           @scroll="onScroll"
           @keydown="onKeydown"
         >
@@ -341,7 +345,7 @@ onUnmounted(() => {
             :class="{ picked: cabinet.picked.has(entry.name) }"
             role="option"
             :aria-selected="cabinet.picked.has(entry.name)"
-            :title="entry.name"
+            :title="entry.isDir ? entry.name + '\n' + browseHint : entry.name"
             @click="onRowClick(index, $event)"
             @dblclick="cabinet.openRow(index)"
             @contextmenu.prevent="openMenu(index, $event)"
@@ -382,23 +386,15 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <footer v-if="available" class="foot">
-        <div class="foot-row">
-          <span class="foot-sum">
-            <template v-if="cabinet.pickedCount > 0">{{ tr('已选') }}<b>{{ cabinet.pickedCount }}</b>{{ tr('项') }}<template v-if="cabinet.pickedSize > 0">
-                · {{ formatBytes(cabinet.pickedSize) }}</template>
-            </template>
-            <template v-else-if="!cabinet.failReason">{{ tr('单击选中，双击进文件夹') }}</template>
-          </span>
-          <span v-if="cabinet.pickedCount" class="actions">
-            <NButton size="small" secondary :disabled="cabinet.downloading" @click="cabinet.download(true)">{{ tr('另存为…') }}</NButton>
-            <NButton size="small" type="primary" :disabled="cabinet.downloading" @click="cabinet.download(false)">{{ tr('下载 {0} 项', { 0: cabinet.pickedCount }) }}</NButton>
-          </span>
-        </div>
-        <p v-if="cabinet.canUpload || cabinet.pickedCount" class="foot-hint">
-          <template v-if="cabinet.canUpload && !cabinet.pickedCount">{{ tr('上传的文件会按你的名字归入对方文件柜。') }}</template>
-          <template v-else>{{ tr('下载默认落到「文件保存位置」下的「文件柜-对方名称」，也可以「另存为」自选目录。') }}</template>
-        </p>
+      <footer v-if="available && cabinet.entries.length" class="foot" :class="{ idle: !cabinet.pickedCount }">
+        <span class="foot-sum" role="status">
+          {{ tr('已选 {0} 项', { 0: cabinet.pickedCount }) }}
+          <template v-if="cabinet.pickedSize > 0"> · {{ formatBytes(cabinet.pickedSize) }}</template>
+        </span>
+        <span class="actions tool-wrap" :data-tip="downloadHint">
+          <NButton size="small" secondary :aria-description="downloadHint" :disabled="cabinet.downloading" @click="cabinet.download(true)">{{ tr('另存为…') }}</NButton>
+          <NButton size="small" type="primary" :aria-description="downloadHint" :disabled="cabinet.downloading" @click="cabinet.download(false)">{{ tr('下载 {0} 项', { 0: cabinet.pickedCount }) }}</NButton>
+        </span>
       </footer>
 
       <!-- 右键菜单：只有取，没有删改（决议 #272/#283） -->
@@ -442,6 +438,9 @@ onUnmounted(() => {
   z-index: 5;
   display: grid;
   place-items: center;
+  padding: 16px;
+  text-align: center;
+  white-space: pre-line;
   border: 2px dashed var(--primary);
   border-radius: var(--radius-panel);
   background: var(--primary-weak);
@@ -736,7 +735,7 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 1.35;
   text-align: center;
-  word-break: break-all;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -861,16 +860,10 @@ onUnmounted(() => {
 .foot {
   flex: none;
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px 11px 16px;
-  border-top: 1px solid var(--line);
-}
-
-.foot-row {
-  display: flex;
   align-items: center;
   gap: 10px;
+  padding: 10px 12px 11px 16px;
+  border-top: 1px solid var(--line);
 }
 
 .foot-sum {
@@ -880,9 +873,8 @@ onUnmounted(() => {
   color: var(--text-2);
 }
 
-.foot-sum b {
-  color: var(--text-1);
-}
+/* 保留底栏高度，避免第一次点击后按钮移到末行的双击位置。 */
+.foot.idle { visibility: hidden; }
 
 .actions {
   flex: none;
@@ -890,10 +882,11 @@ onUnmounted(() => {
   gap: 6px;
 }
 
-.foot-hint {
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--text-3);
+.actions::after {
+  left: auto;
+  right: 0;
+  max-width: 240px;
+  transform: none;
 }
 
 /* ——— 右键菜单与 toast ——— */

@@ -8,24 +8,32 @@ import {
   stepMentionIndex
 } from './mention-picker'
 
-const names: Record<string, string> = {
-  'node-a': '产品明哥 小明',
-  'node-b': '设计华姐 小华',
-  'node-c': 'Zhang San'
+const names: Record<string, string[]> = {
+  'node-a': ['产品明哥', '小明'],
+  'node-b': ['设计华姐', '小华'],
+  'node-c': ['Zhang San']
 }
 
-function searchTextOf(id: string): string {
-  return names[id] ?? ''
+function namesOf(id: string): string[] {
+  return names[id] ?? []
 }
 
 describe('@ 成员面板纯逻辑', () => {
   it('空查询返回全量，按显示名与昵称做大小写不敏感的包含匹配', () => {
     const ids = ['node-a', 'node-b', 'node-c']
-    expect(filterMentionCandidates(ids, searchTextOf, '')).toEqual(ids)
-    expect(filterMentionCandidates(ids, searchTextOf, '小明')).toEqual(['node-a'])
-    expect(filterMentionCandidates(ids, searchTextOf, 'zhang')).toEqual(['node-c'])
-    expect(filterMentionCandidates(ids, searchTextOf, 'ZHANG')).toEqual(['node-c'])
-    expect(filterMentionCandidates(ids, searchTextOf, '不存在')).toEqual([])
+    expect(filterMentionCandidates(ids, namesOf, '')).toEqual(ids)
+    expect(filterMentionCandidates(ids, namesOf, '小明')).toEqual(['node-a'])
+    expect(filterMentionCandidates(ids, namesOf, 'zhang')).toEqual(['node-c'])
+    expect(filterMentionCandidates(ids, namesOf, 'ZHANG')).toEqual(['node-c'])
+    expect(filterMentionCandidates(ids, namesOf, '不存在')).toEqual([])
+  })
+
+  it('优先选中首字母完整匹配的成员，不能跨备注和昵称拼接或误触 @所有人', () => {
+    const ids = ['node-a', 'node-b']
+    expect(filterMentionCandidates(ids, namesOf, 'SJHJ')).toEqual(['node-b'])
+    expect(filterMentionCandidates(ids, namesOf, 'gx')).toEqual([])
+    expect(filterMentionCandidates(['小明同学', '小明'], id => [id], 'xm')).toEqual(['小明', '小明同学'])
+    expect(matchesMentionAll('syr')).toBe(false)
   })
 
   it('高亮索引环绕步进，列表为空时固定为 0', () => {

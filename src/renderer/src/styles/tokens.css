@@ -55,10 +55,10 @@ head { display: none; }
   --line: #dce3eb;
   --online: #36788a;
   --online-weak: #edf5f8;
-  --offline: #b6bec9;
+  --offline: #a5b3af;
   --danger: #ac394a;
   --danger-surface: #fcf0ef;
-  --badge: #bd4452;
+  --badge: #c73d4f;
   --on-badge: #fff;
   --rail-bg: #243b57;
   --rail-end: #1d3048;
@@ -68,14 +68,13 @@ head { display: none; }
   --rail-focus: #b8d4fa;
   --bg-pinned: #f0f3f8;
   --material-bar: #fff;
-  --material-panel: #f5f7fa;
+  --material-panel: #fff;
   --material-strong: #ffffff;
   --surface-hover: #e8eef4;
   --surface-selected: #dce9f6;
   --surface-pressed: #cfdeef;
   --shadow-soft: 0 2px 6px #1d2d440f;
   --shadow-float: 0 4px 18px #1d2d441f;
-  --highlight-edge: inset 0 0 0 0 transparent;
 }
 
 html[data-theme='dark'] {
@@ -103,11 +102,11 @@ html[data-theme='dark'] {
   --line: #334154;
   --online: #76bdd0;
   --online-weak: #233c49;
-  --offline: #657285;
+  --offline: #70847e;
   --danger: #ffa8a0;
   --danger-surface: #392c32;
   --badge: #ec838b;
-  --on-badge: #202b40;
+  --on-badge: #261a1c;
   --rail-bg: #17283c;
   --rail-end: #112033;
   --rail-text: #dce7f6;
@@ -209,28 +208,6 @@ button:focus-visible, select:focus-visible, summary:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
-
-.pane-empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 16px;
-  text-align: center;
-}
-.pane-empty > :is(h2, strong) { font-size: var(--font-lg); line-height: 1.4; }
-.pane-empty p { color: var(--text-2); font-size: var(--font-sm); line-height: 1.6; max-width: 38ch; margin: 0 0 4px; }
-.pane-empty-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 12px; background: var(--primary-weak); color: var(--primary); }
-
-.recipient-list { overflow-y: auto; overscroll-behavior: contain; }
-@media (hover: hover) {
-  .recipient-option:where(:not(.disabled)):hover { background: var(--surface-hover); }
-}
-.recipient-option:has(input:checked) { background: var(--surface-selected); }
-.recipient-option:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: -2px; }
-.recipient-option input { accent-color: var(--primary); }
 
 .icon-control {
   flex: none;

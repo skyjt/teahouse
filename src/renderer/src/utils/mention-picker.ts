@@ -1,4 +1,6 @@
 /** @ 成员面板的纯逻辑：过滤、键盘高亮步进、令牌范围判定（决议 #318）。 */
+import { personMatchRank } from '../../../shared/person-search'
+import { rankedPeople } from './person-filter'
 
 /** @所有人 的候选匹配词：查询命中其一才在面板出现，避免默认高亮误发全员提醒（决议 #318） */
 const MENTION_ALL_QUERIES = ['所有人', '全体', 'all', 'everyone']
@@ -33,15 +35,15 @@ export function detectMentionInsertion(prev: string, next: string, caret: number
   return removed === prev ? caret - 1 : null
 }
 
-/** 按搜索文本（显示名 + 昵称）过滤成员；空查询返回全量。 */
+/** 分别匹配备注和昵称，避免把备注末字和昵称首字拼成一个候选。 */
 export function filterMentionCandidates(
   memberIds: readonly string[],
-  searchTextOf: (id: string) => string,
+  namesOf: (id: string) => readonly string[],
   query: string
 ): string[] {
-  const keyword = query.trim().toLowerCase()
+  const keyword = query.trim()
   if (!keyword) return [...memberIds]
-  return memberIds.filter((id) => searchTextOf(id).toLowerCase().includes(keyword))
+  return rankedPeople(memberIds, id => personMatchRank(keyword, namesOf(id)))
 }
 
 /** 高亮项环绕步进；列表为空时固定为 0。 */

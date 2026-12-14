@@ -244,7 +244,11 @@ Configuration remains in atomically written JSON, including identity, network po
 
 Database tests run through Electron's embedded Node via `ELECTRON_RUN_AS_NODE=1` because the native SQLite binary targets Electron ABI 110. Vitest runs pure repository logic that does not load the native module.
 
-Decision #297 reduces global message search to one MATCH aggregation: text/PK rows contribute counts and ordering timestamps; all matching kinds contribute the maximum seq. Fetch summaries through `idx_messages_conv_seq`, falling back to the original lookup for non-unique seq values. Tokenization, file LIKE, limits, ordering, and conversation search remain unchanged; no schema migration is added.
+Version 0.74.0 adds schema migration 20. Two partial indexes cover recent records and the displayed names of attachments. Both exclude recalled messages. The migration fills missing Chinese FTS entries. Each insert, recall or deletion updates messages and their index in one transaction.
+
+All Chats first tries to fill a page from the most recent 512 eligible rows. When that fails, selective Chinese phrases narrow the candidates through FTS5. Searches with more than 2,048 candidates or no eligible phrase scan the text directly. Every term must match the original text or the displayed attachment name. Text and attachment hits share one descending time, sequence and ID cursor. Neither probe caps the results or the counts in the global overview.
+
+The main window filters its current contact snapshot and requests only history over IPC. Callers that omit the scope still receive regular contacts. Neiwangtong reuses unchanged contact and message snapshots so that unrelated chat updates can skip sorting and history reads.
 
 ## 7. Data directories and authorization
 
@@ -278,20 +282,28 @@ Decision #296 makes the existing message-index container and per-conversation ID
 
 ## 9. Export and import
 
-`.pantry-bak` is a ZIP-compatible migration archive:
+A `.pantry-bak` export retains the record snapshot and checks media metadata before confirmation. After confirmation it writes a temporary ZIP beside the destination, using a 256 KiB buffer for files and reading one Neiwangtong image at a time. It skips existing invalid optional avatars and records the actual count. A missing or replaced source aborts export. The writer checks every entry’s CRC32 and syncs the file before replacing the destination. Export is synchronous. Import still reads the entire archive, so each archive is limited to 2 GiB minus one byte and at most 65,535 entries.
 
 ```text
 manifest.json
 messages.jsonl
-peers.json
-groups.json
-stickers.json
+conversations.jsonl
+peers.jsonl
+groups.jsonl
+stickers.jsonl
+transfers.jsonl
 media/transfers/...
 media/stickers/...
 media/avatars/...
 ```
 
 Import rewrites prior local `is_mine` senders to the current Node ID, merges newer peer metadata, and uses message IDs for deduplication. Only media present in the archive is restored into managed locations. Ordinary transferred files remain filename/history references and are not copied into the archive.
+
+Import checks the uncompressed size and CRC32 of every entry against the ZIP central directory before writing any database rows, avatars or media. Repeated imports reuse media by transfer or sticker ID and repair missing files for completed image and sticker transfers or custom stickers. A transaction failure triggers cleanup of files created by that import. Avatar restoration follows a successful commit.
+
+Outgoing private text retains its sent, failed, recalled or canceled status. Backups omit the retry queue. Queued and in-flight texts appear as “Delivery unconfirmed” until the user chooses to resend them with their original IDs. Import never sends these messages automatically.
+
+If the disk database fails to open, the app can still use its in-memory fallback. An ACK then confirms a write for this session only. The main window prompts the user to export a backup before quitting.
 
 Readable export supports self-contained HTML and plain text. The custom archive reader/writer uses store/deflate and adds no runtime dependency.
 

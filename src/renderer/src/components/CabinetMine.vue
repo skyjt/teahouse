@@ -5,6 +5,7 @@ import type { OwnShareListing } from '../../../shared/ipc'
 import { isShareMode, SHARE_DIR_MAX_ENTRIES, SHARE_LIST_PAGE, type ShareEntry, type ShareMode } from '../../../shared/protocol'
 import { SHARE_MODE_OPTIONS, useCabinetStore } from '../stores/cabinet'
 import { formatBytes, formatCabinetTime } from '../utils/format'
+import { filterPersonOption } from '../utils/person-filter'
 import { tr } from '../utils/i18n'
 import AvatarMark from './AvatarMark.vue'
 import FileTypeIcon from './FileTypeIcon.vue'
@@ -176,7 +177,7 @@ function setMode(event: Event, nodeId?: string): void {
         <NButton size="small" quaternary @click="cabinet.removeGrant(g.nodeId)">{{ tr('跟随默认') }}</NButton>
       </div>
       <div v-if="cabinet.grantCandidates.length" class="add-person">
-        <NSelect v-model:value="grantId" filterable clearable size="small" :options="cabinet.grantCandidates" :placeholder="tr('选择同事')" />
+        <NSelect v-model:value="grantId" filterable :filter="filterPersonOption" clearable size="small" :options="cabinet.grantCandidates" :placeholder="tr('选择同事')" />
         <select v-model="grantMode" :aria-label="tr('所选同事的权限')">
           <option v-for="o in SHARE_MODE_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>

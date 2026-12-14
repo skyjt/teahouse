@@ -8,27 +8,15 @@ import type {
   SearchResult
 } from '../../shared/ipc'
 import type { PeerRegistry } from '../net/peer-registry'
+import { peerMatchRank } from '../../shared/person-search'
 import { searchTerms } from '../../shared/search-terms'
+import { excerpt, fileNameSqlV20 as fileNameSql, matchTerms } from '../store/search-text'
 import { toFtsQuery } from '../store/fts'
 import { parsePkRef, pkPreview } from '../../shared/pk'
 import { messagePreview } from '../store/msg-repo'
 
-// 旧附件有时只把文件名写进正文，新附件也可能只写进 file_ref.name。
-const fileNameSql = `COALESCE(
-  NULLIF(CASE WHEN json_valid(file_ref) THEN
-    CASE WHEN json_type(file_ref, '$.name') = 'text' THEN json_extract(file_ref, '$.name') END
-  END, ''),
-  CASE WHEN substr(content, 1, 4) IN ('[文件]', '[图片]') THEN ltrim(substr(content, 5)) ELSE content END
-)`
 const visibleTextSql = `CASE WHEN kind IN ('file', 'image') THEN ${fileNameSql} ELSE content END`
 type Params = Record<string, string | number>
-
-function matchTerms(column: string, terms: string[], params: Params): string {
-  return terms.map((term, i) => {
-    params['term' + i] = `%${escapeLike(term)}%`
-    return `${column} LIKE @term${i} ESCAPE '\\'`
-  }).join(' AND ')
-}
 
 export class SearchService {
   private readonly statementCache = new Map<string, DatabaseT.Statement>()
@@ -39,26 +27,28 @@ export class SearchService {
     private readonly remarkOf: (nodeId: string) => string = () => ''
   ) {}
 
-  query(raw: string): SearchResult {
+  query(raw: string, scope?: 'history'): SearchResult {
     const q = raw.trim()
     if (!q) return { peers: [], messageGroups: [], files: [] }
 
     // 联系人：全量（含离线），按备注/昵称/公司/部门/团队/IP 命中。
     // 主机名不参与全局搜索：同一台机器上的联调身份会共享主机名，容易产生无关结果（决议 #250）。
-    const needle = q.toLowerCase()
-    const peers = this.registry
+    const peers = scope === 'history' ? [] : this.registry
       .list()
-      .filter((r) => {
+      .map((r) => {
         const p = r.profile
-        return [p.nick, this.remarkOf(p.nodeId), p.company, p.dept, p.team, r.ip].some(
-          (s) => s.toLowerCase().includes(needle)
-        )
+        const remark = this.remarkOf(p.nodeId)
+        const rank = peerMatchRank(q, p, remark, r.ip)
+        return { r, remark, rank }
       })
+      .filter(({ rank }) => rank > 0)
+      // 截断前先匹配姓名，同分沿用通讯录的在线状态和昵称顺序。
+      .sort((a, b) => b.rank - a.rank)
       .slice(0, 20)
-      .map((r) => ({
+      .map(({ r, remark }) => ({
         nodeId: r.profile.nodeId,
         nick: r.profile.nick,
-        remark: this.remarkOf(r.profile.nodeId),
+        remark,
         company: r.profile.company,
         dept: r.profile.dept,
         team: r.profile.team,
@@ -76,15 +66,13 @@ export class SearchService {
     const terms = searchTerms(q)
     const params: Params = {}
     const messageMatch = matchTerms('content', terms, params)
-    // 连续汉字短语走 FTS 缩小候选范围，仍以可见原文核对标点和其他关键词。
-    const fts = terms.filter(term => /^[㐀-䶿一-鿿豈-﫿]+$/u.test(term)).map(toFtsQuery).join(' AND ')
+    const source = this.messageSource(terms, params)
     const groups = this.statement(`
       SELECT conv_id AS convId, COUNT(*) AS n, MAX(ts) AS latestTs
-      FROM messages m ${fts ? 'JOIN messages_fts f ON m.id = f.msg_id' : ''}
-      WHERE ${fts ? 'messages_fts MATCH @fts AND' : ''} kind IN ('text', 'pk')
-        AND status <> 'recalled' AND ${messageMatch}
+      FROM ${source} WHERE ${messageMatch}
+        AND kind IN ('text', 'pk') AND status <> 'recalled'
       GROUP BY conv_id ORDER BY latestTs DESC, conv_id LIMIT 10
-    `).all(fts ? { ...params, fts } : params) as Array<{ convId: string; n: number; latestTs: number }>
+    `).all(params) as Array<{ convId: string; n: number; latestTs: number }>
     const latest = this.statement(`
       SELECT id, kind, content, file_ref, ts, seq FROM messages
       WHERE conv_id = @convId AND ts = @latestTs AND kind IN ('text', 'pk')
@@ -156,13 +144,23 @@ export class SearchService {
     if (options.convId !== null && (!convId || convId.length > 128)) return []
     if (fromTs !== undefined && toTs !== undefined && fromTs > toTs) return []
 
-    const clauses = ["status <> 'recalled'"]
-    if (kind === 'image') clauses.push("kind = 'image'")
-    else if (kind === 'file') clauses.push("kind = 'file'")
-    else if (kind === 'message') clauses.push("kind IN ('text', 'pk')")
-    else clauses.push("kind IN ('text', 'image', 'file', 'pk')")
-
+    const range = ["status <> 'recalled'"]
     const params: Record<string, string | number> = { limit }
+    if (options.before) {
+      range.push('(ts, seq, id) < (@beforeTs, @beforeSeq, @beforeId)')
+      params.beforeTs = options.before.ts
+      params.beforeSeq = options.before.seq
+      params.beforeId = options.before.msgId
+    }
+    if (fromTs !== undefined) {
+      range.push('ts >= @fromTs')
+      params.fromTs = fromTs
+    }
+    if (toTs !== undefined) {
+      range.push('ts <= @toTs')
+      params.toTs = toTs
+    }
+    const clauses = [...range]
     if (convId) {
       clauses.push('conv_id = @convId')
       params.convId = convId
@@ -172,32 +170,37 @@ export class SearchService {
       clauses.push('sender_id = @senderId')
       params.senderId = options.senderId
     }
-    if (options.before) {
-      clauses.push('(ts, seq, id) < (@beforeTs, @beforeSeq, @beforeId)')
-      params.beforeTs = options.before.ts
-      params.beforeSeq = options.before.seq
-      params.beforeId = options.before.msgId
-    }
-    if (fromTs !== undefined) {
-      clauses.push('ts >= @fromTs')
-      params.fromTs = fromTs
-    }
-    if (toTs !== undefined) {
-      clauses.push('ts <= @toTs')
-      params.toTs = toTs
-    }
-    if (terms.length) clauses.push(matchTerms(visibleTextSql, terms, params))
+    const where = clauses.join(' AND ')
+    const select = `SELECT id, conv_id AS convId, sender_id AS senderId, is_mine AS isMine,
+                           kind, content, file_ref AS fileRef, ts, seq`
+    const order = 'ORDER BY ts DESC, seq DESC, id DESC'
+    const messages = "kind IN ('text', 'pk')"
+    const attachments = "kind IN ('file', 'image')"
+    const filesOnly = kind === 'image' || kind === 'file'
+    const types = filesOnly ? `${attachments} AND kind = '${kind}'`
+      : kind === 'message' ? messages : "kind IN ('text', 'image', 'file', 'pk')"
+    const column = filesOnly ? fileNameSql : kind === 'message' ? 'content' : visibleTextSql
+    const match = terms.length ? ` AND ${matchTerms(column, terms, params)}` : ''
+    const page = (source: string) => this.statement(
+      `${select} FROM ${source} WHERE ${where} AND ${types}${match} ${order} LIMIT @limit`
+    ).all(params)
 
-    const sql = `
-      SELECT id, conv_id AS convId, sender_id AS senderId, is_mine AS isMine,
-             kind, content, file_ref AS fileRef, ts, seq
-      FROM messages
-      WHERE ${clauses.join(' AND ')}
-      ORDER BY ts DESC, seq DESC, id DESC
-      LIMIT @limit
-    `
-    const stmt = this.statement(sql)
-    const rows = stmt.all(params) as Array<{
+    let results: unknown[]
+    if (convId || !terms.length || filesOnly || fromTs !== undefined || toTs !== undefined) {
+      results = page('messages')
+    } else {
+      // 只在最近一段中找齐整页才可提前返回。稀疏命中时避免沿时间索引回表扫完整个库。
+      results = page(`(SELECT * FROM messages WHERE ${range.join(' AND ')} ${order} LIMIT 512)`)
+      if (results.length < limit) {
+        // 附件独立匹配可见文件名，合并后统一分页。
+        const text = `${select} FROM ${this.messageSource(terms, params)}
+          WHERE ${matchTerms('content', terms, params)} AND ${messages} AND ${where}`
+        const files = kind === 'message' ? '' : `UNION ALL ${select} FROM messages
+          WHERE ${attachments} AND ${where} AND ${matchTerms(fileNameSql, terms, params)}`
+        results = this.statement(`${text} ${files} ${order} LIMIT @limit`).all(params)
+      }
+    }
+    const rows = results as Array<{
       id: string
       convId: string
       senderId: string
@@ -227,6 +230,17 @@ export class SearchService {
     })
   }
 
+  // 仅用连续汉字缩小候选，结果仍须逐词核对原文。高频词逐行按 id 回表更慢，
+  // 只探测前 2049 个候选决定是否改用顺序扫描，不截断实际匹配或计数。
+  private messageSource(terms: string[], params: Params): string {
+    const fts = terms.filter(term => /^[㐀-䶿一-鿿豈-﫿]+$/u.test(term)).map(toFtsQuery).join(' AND ')
+    if (!fts || this.statement(
+      'SELECT 1 FROM messages_fts WHERE messages_fts MATCH @fts LIMIT 1 OFFSET 2048'
+    ).get({ fts })) return 'messages NOT INDEXED'
+    params.fts = fts
+    return '(SELECT * FROM messages WHERE id IN (SELECT msg_id FROM messages_fts WHERE messages_fts MATCH @fts))'
+  }
+
   private statement(sql: string): DatabaseT.Statement {
     const cached = this.statementCache.get(sql)
     if (cached) return cached
@@ -240,10 +254,6 @@ export class SearchService {
   }
 }
 
-function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, (c) => `\\${c}`)
-}
-
 function titleOf(kind: 'text' | 'file' | 'image' | 'pk', content: string, fileRef: string | null): string {
   if (kind === 'text') return '文本消息'
   if (kind === 'pk') {
@@ -253,15 +263,6 @@ function titleOf(kind: 'text' | 'file' | 'image' | 'pk', content: string, fileRe
   const name = nameFromFileRef(fileRef)
   if (name) return name
   return content.replace(/^\[(文件|图片)\] ?/, '') || (kind === 'image' ? '图片' : '文件')
-}
-
-function excerpt(text: string, terms: string[]): string {
-  const lower = text.toLowerCase()
-  const positions = terms.map(term => lower.indexOf(term.toLowerCase())).filter(at => at >= 0)
-  const first = positions.length ? Math.min(...positions) : 0
-  const start = first <= 20 || text.length <= 36 ? 0 : first - 12
-  const end = start + Math.max(96, ...terms.map(term => term.length + 24))
-  return (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '')
 }
 
 function nameFromFileRef(fileRef: string | null): string {

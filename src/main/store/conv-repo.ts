@@ -7,6 +7,7 @@ export interface ConvRow {
   type: string
   peer_or_group_id: string
   last_ts: number
+  last_seq?: number | null
   unread: number
   pinned: number
   muted: number
@@ -39,6 +40,7 @@ export function convRowToView(row: ConvRow): ConversationView {
     type: row.type === 'group' ? 'group' : 'single',
     peerId: row.peer_or_group_id,
     lastTs: row.last_ts,
+    lastSeq: row.last_seq ?? undefined,
     unread: row.unread,
     pinned: row.pinned !== 0,
     muted: row.muted !== 0,
@@ -73,24 +75,24 @@ export class ConvRepo {
     this.bumpStmt = db.prepare('UPDATE conversations SET last_ts = MAX(last_ts, ?) WHERE id = ?')
     this.incUnreadStmt = db.prepare('UPDATE conversations SET unread = unread + 1 WHERE id = ?')
     this.markMentionedStmt = db.prepare('UPDATE conversations SET mentioned = 1 WHERE id = ?')
-    this.markReadStmt = db.prepare('UPDATE conversations SET unread = 0, mentioned = 0 WHERE id = ?')
+    // 置读请求在 IPC 中排队时可能又收到消息。只有仍在会话末尾才一起清除未读与提及。
+    this.markReadStmt = db.prepare(`
+      UPDATE conversations SET unread = 0, mentioned = 0
+      WHERE id = @convId AND (unread <> 0 OR mentioned <> 0)
+        AND (@lastSeq IS NULL OR @lastSeq = (SELECT MAX(seq) FROM messages WHERE conv_id = @convId))
+    `)
     this.pinStmt = db.prepare('UPDATE conversations SET pinned = ? WHERE id = ?')
     this.muteStmt = db.prepare('UPDATE conversations SET muted = ? WHERE id = ?')
     this.removeStmt = db.prepare('DELETE FROM conversations WHERE id = ?')
-    // preview 取该会话最新一条消息正文（会话列表摘要）
-    this.listStmt = db.prepare(`
-      SELECT c.*, m.content AS preview, m.kind AS preview_kind, m.file_ref AS preview_ref
+    // 会话列表与打开单个会话使用同一条尾消息的序号、摘要。
+    const withPreview = `
+      SELECT c.*, m.seq AS last_seq, m.content AS preview, m.kind AS preview_kind, m.file_ref AS preview_ref
       FROM conversations c LEFT JOIN messages m ON m.id = (
         SELECT latest.id FROM messages latest WHERE latest.conv_id = c.id ORDER BY latest.seq DESC LIMIT 1
       )
-      ORDER BY c.pinned DESC, c.last_ts DESC
-    `)
-    this.getStmt = db.prepare(`
-      SELECT c.*, m.content AS preview, m.kind AS preview_kind, m.file_ref AS preview_ref
-      FROM conversations c LEFT JOIN messages m ON m.id = (
-        SELECT latest.id FROM messages latest WHERE latest.conv_id = c.id ORDER BY latest.seq DESC LIMIT 1
-      ) WHERE c.id = ?
-    `)
+    `
+    this.listStmt = db.prepare(`${withPreview} ORDER BY c.pinned DESC, c.last_ts DESC`)
+    this.getStmt = db.prepare(`${withPreview} WHERE c.id = ?`)
   }
 
   ensureSingle(peerId: string): string {
@@ -117,8 +119,8 @@ export class ConvRepo {
     this.markMentionedStmt.run(convId)
   }
 
-  markRead(convId: string): void {
-    this.markReadStmt.run(convId)
+  markRead(convId: string, lastSeq?: number): boolean {
+    return this.markReadStmt.run({ convId, lastSeq: lastSeq ?? null }).changes > 0
   }
 
   setPinned(convId: string, pinned: boolean): void {

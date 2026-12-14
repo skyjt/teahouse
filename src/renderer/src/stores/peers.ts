@@ -1,5 +1,6 @@
 import { tr } from '../utils/i18n'
 import { defineStore } from 'pinia'
+import { markRaw } from 'vue'
 import type { PeerView } from '../../../shared/ipc'
 
 // 主进程数据的只读投影（tech-design §7 状态流）
@@ -17,13 +18,16 @@ export const usePeersStore = defineStore('peers', {
       return count
     },
     /** 统一显示名：备注优先于昵称（F-DISC-9） */
-    nameOf: (state) => {
-      const map = new Map<string, string>()
-      for (const p of state.peers) map.set(p.nodeId, p.remark || p.nick)
-      return (nodeId: string): string => map.get(nodeId) ?? tr('未知节点')
+    nameOf(): (nodeId: string) => string {
+      const lookup = this.byId
+      return nodeId => {
+        const peer = lookup(nodeId)
+        return peer ? peer.remark || peer.nick : tr('未知节点')
+      }
     },
     byId: (state) => {
-      const map = new Map(state.peers.map((p) => [p.nodeId, p]))
+      const map = new Map<string, PeerView>()
+      for (const p of state.peers) map.set(p.nodeId, p)
       return (nodeId: string) => map.get(nodeId)
     }
   },
@@ -31,10 +35,13 @@ export const usePeersStore = defineStore('peers', {
     async init(): Promise<void> {
       if (this.initialized) return
       this.initialized = true
-      this.peers = await window.pantry.getPeers()
+      // IPC 每次替换整份只读快照，不为每个人的每个字段创建响应式依赖。
+      const initial = this.peers
       window.pantry.onPeersUpdated((peers) => {
-        this.peers = peers
+        this.peers = markRaw(peers)
       })
+      const peers = await window.pantry.getPeers()
+      if (this.peers === initial) this.peers = markRaw(peers)
     }
   }
 })

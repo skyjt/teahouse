@@ -206,6 +206,9 @@ const pixels = computed(() => typeof props.size === 'number' ? props.size : icon
     <g v-else-if="name === 'check'">
       <path d="m4 12.1 5.2 5.1L20 6.6" />
     </g>
+    <g v-else-if="name === 'check-double'">
+      <path d="m1.5 12 4.7 4.7 10-10M11.5 15l1.7 1.7 9.3-10" />
+    </g>
     <g v-else-if="name === 'clock'">
       <circle cx="12" cy="12" r="7.4" />
       <path d="M12 7.8v4.6l3 1.8" />
@@ -285,9 +288,5 @@ const pixels = computed(() => typeof props.size === 'number' ? props.size : icon
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-.fill-only {
-  fill: currentColor;
-  stroke: none;
 }
 </style>

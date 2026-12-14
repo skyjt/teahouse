@@ -227,6 +227,21 @@ class Files:
             sock.close()
         if t["stream"]:
             t["stream"].close()
+        if state == "saved":
+            # Classic needs a displayable status to close the sender's transfer row.
+            self.signal(
+                t["uid"],
+                1012,
+                doc(
+                    "X_PROGRESS_RECV_FILE",
+                    fields(
+                        TASK_ID=t["task"],
+                        TOTAL_SIZE=t["size"],
+                        RECVD_SIZE=t["size"],
+                        SPEED="已完成",
+                    ),
+                ),
+            )
         self.state(t, state)
 
     def op(self, t, receiver, op):
@@ -378,7 +393,7 @@ class Files:
                     return "network"
                 self.end(t, "declined")
                 return "ok"
-            if action == "cancel" and t["direction"] == "out":
+            if action == "cancel" and t["direction"] == "out" and t["state"] == "waiting":
                 if not self.op(t, False, 1):
                     return "network"
                 self.end(t, "cancelled")
@@ -391,7 +406,7 @@ class Files:
         op = root.findtext("OP", "")
         with self.lock:
             t = self.tasks.get("native-file/%s/%s/%s" % (direction, uid, task))
-            if not t or t["ip"] != ip:
+            if not t or t["ip"] != ip or t["state"] == "saved":
                 return
             if cmd == 1010 and root.tag == "X_OPERATE_SEND_FILE" and op == "2":
                 # Classic 3.4.3055 sends this follow-up only after the sender clicks 主动发送.
@@ -465,7 +480,10 @@ class Files:
                 if s.st_size != t["size"] or s.st_mtime_ns != t["mtime"]:
                     raise OSError("source changed")
             serve_stream(sock, f, fid, t["size"], max(0, int(s.st_mtime)))
-            self.events.put((t, "served"))
+            with self.lock:
+                if self.tasks.get(t["key"]) is t:
+                    t["state"] = "served"
+                    self.events.put((t, "served"))
         except (OSError, ValueError, OverflowError, struct.error):
             if t:
                 self.events.put((t, "failed"))
@@ -517,7 +535,10 @@ class Files:
                         if (t.get("direct") and self.direct_dir != dest.parent) or not os.path.samestat(dest.parent.lstat(), directory_identity):
                             raise OSError("receive location or permission changed")
                         t["savedPath"] = str(dest.with_name(publish_direct(temp, dest, dir_fd)))
-                self.events.put((t, "saved"))
+                    # Commit under the same lock as publication. A late sender cancel
+                    # can arrive before tick() reports this path and the receipt.
+                    t["state"] = "saved"
+                    self.events.put((t, "saved"))
         except (OSError, ValueError, struct.error, OverflowError):
             self.events.put((t, "failed"))
         finally:
@@ -541,21 +562,6 @@ class Files:
                     self.op(t, True, 1)
                     self.state(t, "failed")
                 else:
-                    if state == "saved":
-                        # Classic needs a displayable status to close the sender's transfer row.
-                        self.signal(
-                            t["uid"],
-                            1012,
-                            doc(
-                                "X_PROGRESS_RECV_FILE",
-                                fields(
-                                    TASK_ID=t["task"],
-                                    TOTAL_SIZE=t["size"],
-                                    RECVD_SIZE=t["size"],
-                                    SPEED="已完成",
-                                ),
-                            ),
-                        )
                     self.end(t, state)
             for t in list(self.tasks.values()):
                 if t["expires"] < time.monotonic() and not t["sock"] and t["state"] != "saving":
@@ -581,6 +587,6 @@ class Files:
             self.pictures.clear()
             self.server.close()
             for t in list(self.tasks.values()):
-                self.end(t, "expired")
+                self.end(t, t["state"] if t["state"] in ("saved", "served") else "expired")
             for sock in self.workers:
                 sock.close()

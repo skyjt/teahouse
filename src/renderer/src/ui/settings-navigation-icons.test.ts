@@ -8,6 +8,7 @@ const sharedIconSource = readFileSync(new URL('../components/PantryIcon.vue', im
 const iconNames = [
   'settings-profile',
   'settings-general',
+  'settings-appearance',
   'settings-notify',
   'settings-storage',
   'settings-network',
@@ -16,12 +17,12 @@ const iconNames = [
 ]
 
 describe('设置分组导航图标', () => {
-  it('七个设置分组都有固定语义图标', () => {
+  it('外观位于通用后，所有设置分组都有固定语义图标', () => {
     for (const name of iconNames) {
       expect(settingsSource).toContain(`icon: '${name}'`)
       expect(iconSource).toContain(`name === '${name}'`)
     }
-    expect(settingsSource.match(/icon: 'settings-/g)).toHaveLength(7)
+    expect(Array.from(settingsSource.matchAll(/icon: '(settings-[^']+)'/g), match => match[1])).toEqual(iconNames)
     expect(settingsSource).toContain(
       '<SettingsNavIcon class="nav-icon" :name="item.icon" :size="22" />'
     )
@@ -36,6 +37,13 @@ describe('设置分组导航图标', () => {
     expect(navButtonRule).toContain('align-items: center')
     expect(navButtonRule).toContain('gap: 9px')
     expect(navIconRule).not.toContain('color:')
-    expect(settingsSource).toMatch(/\.nav button\.on \{[\s\S]*?color: var\(--primary\)/)
+    expect(settingsSource).toMatch(/\.nav button\.on \{[^}]*color: var\(--primary-hover\)/)
+  })
+
+  it('导航只让当前分组参与 Tab，切换后新页从顶部开始', () => {
+    expect(settingsSource).toContain(':tabindex="section === item.id ? 0 : -1"')
+    expect(settingsSource).toContain('@keydown="navigateSection"')
+    expect(settingsSource).toMatch(/watch\(section,[^}]*body\.value\.scrollTop = 0/)
+    expect(settingsSource).toContain('<main ref="body" class="body">')
   })
 })

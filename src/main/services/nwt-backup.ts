@@ -14,7 +14,7 @@ import {
 } from '../../shared/nwt'
 import type { AppDatabase } from '../store/db'
 import { NwtHistory } from '../store/nwt-history'
-import type { ZipEntry } from '../util/zip-store'
+import type { ZipSource } from '../util/zip-store'
 
 interface ContactDump {
   mode: NwtMode
@@ -111,18 +111,41 @@ function mediaDigests(dump: Dump): Set<string> {
   return digests
 }
 
-export function appendNwtBackup(db: AppDatabase, dump: Dump, entries: ZipEntry[]): number {
+export function appendNwtBackup(db: AppDatabase, dump: Dump, entries: ZipSource[]): number {
   if (!dump.contacts.length && !dump.messages.length) return 0
-  const select = db.prepare('SELECT bytes FROM nwt_media WHERE digest=?')
+  const sizeOf = db.prepare('SELECT length(bytes) FROM nwt_media WHERE digest=?').pluck()
+  const media = db.prepare('SELECT bytes FROM nwt_media WHERE digest=?').pluck()
   let count = 0
   for (const digest of mediaDigests(dump)) {
-    const row = select.get(digest) as { bytes: Buffer } | undefined
-    if (row) {
-      entries.push({ name: dataName(digest), data: row.bytes })
-      count++
-    }
+    const size = sizeOf.get(digest)
+    if (size === undefined) continue
+    entries.push({
+      name: dataName(digest),
+      *chunks() {
+        const bytes = media.get(digest) as Buffer | undefined
+        if (!bytes || bytes.length !== size || createHash('md5').update(bytes).digest('hex') !== digest) {
+          throw new Error('backup-source-changed')
+        }
+        yield bytes
+      }
+    })
+    count++
   }
-  entries.push({ name: archiveName, data: Buffer.from(JSON.stringify(dump)) })
+  entries.push({
+    name: archiveName,
+    *chunks() {
+      yield Buffer.from('{"contacts":' + JSON.stringify(dump.contacts) + ',"messages":[')
+      let text = ''
+      for (const [i, row] of dump.messages.entries()) {
+        text += (i ? ',' : '') + JSON.stringify(row)
+        if (text.length >= 65536) {
+          yield Buffer.from(text)
+          text = ''
+        }
+      }
+      yield Buffer.from(text + ']}')
+    }
+  })
   return count
 }
 

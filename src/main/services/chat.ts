@@ -20,7 +20,7 @@ import type {
   NudgeResult
 } from '../../shared/ipc'
 import { makeEnvelope } from '../net/codec'
-import type { Messenger } from '../net/messenger'
+import type { AfterCommit, Messenger } from '../net/messenger'
 import { ConvRepo, convRowToView, type ConvRow } from '../store/conv-repo'
 import { GroupRepo } from '../store/group-repo'
 import { MsgRepo, msgRowToView, type MsgRow } from '../store/msg-repo'
@@ -73,7 +73,8 @@ export class ChatService extends EventEmitter {
   constructor(private readonly deps: ChatDeps) {
     super()
 
-    deps.messenger.on('incoming', (env: Envelope) => this.onIncoming(env))
+    deps.messenger.on('incoming', (env: Envelope, _source, afterCommit?: AfterCommit) =>
+      this.onIncoming(env, afterCommit))
     deps.messenger.on('status', (msgId: string, status: 'sent') => {
       // 补发成功（queued → sent）
       this.applyStatus(msgId, status)
@@ -130,9 +131,8 @@ export class ChatService extends EventEmitter {
     this.emitConvs()
   }
 
-  markRead(convId: string): void {
-    this.deps.convRepo.markRead(convId)
-    this.emitConvs()
+  markRead(convId: string, lastSeq?: number): void {
+    if (this.deps.convRepo.markRead(convId, lastSeq)) this.emitConvs()
   }
 
   setPinned(convId: string, pinned: boolean): void {
@@ -237,11 +237,12 @@ export class ChatService extends EventEmitter {
     return row ? toMsgView(row) : null
   }
 
-  /** 手动重发（失败/排队中的自己的消息）：沿用原 id，对端凭 id 去重 */
+  /** 手动重发失败、排队或迁移时送达未确认的消息，沿用原 id。 */
   resend(msgId: string): boolean {
     const row = this.deps.msgRepo.get(msgId)
     if (!row || row.is_mine === 0) return false
-    if (row.status !== 'failed' && row.status !== 'queued') return false
+    if (row.status !== 'failed' && row.status !== 'queued' &&
+        !(row.kind === 'text' && row.status === 'unconfirmed')) return false
     const peerId = row.conv_id.startsWith('single:') ? row.conv_id.slice(7) : ''
     if (!peerId) return false
 
@@ -315,13 +316,13 @@ export class ChatService extends EventEmitter {
 
   /** 周期清理：被裁剪出队的单聊消息标记为失败（群消息按成员排队，单成员裁剪不改全局状态） */
   prune(): void {
-    for (const { msgId } of this.deps.messenger.prune()) {
+    for (const { msgId, peerId } of this.deps.messenger.prune()) {
       const row = this.deps.msgRepo.get(msgId)
-      if (row && row.conv_id.startsWith('single:')) this.applyStatus(msgId, 'failed')
+      if (row?.status === 'queued' && row.conv_id === `single:${peerId}`) this.applyStatus(msgId, 'failed')
     }
   }
 
-  private onIncoming(env: Envelope): void {
+  private onIncoming(env: Envelope, afterCommit: AfterCommit = effect => effect()): void {
     if (env.type !== MSG_TYPES.msg) return // file-ctl 等其他可靠类型由对应服务处理
     const payload = env.payload as MsgPayload
     if (payload.kind === 'recall') {
@@ -338,7 +339,7 @@ export class ChatService extends EventEmitter {
       return
     }
     if (payload.kind === 'group-text') {
-      this.deferPendingRecall(env.id)
+      afterCommit(() => this.deferPendingRecall(env.id))
       return
     }
     if (payload.kind !== 'text') return
@@ -361,9 +362,11 @@ export class ChatService extends EventEmitter {
     this.deps.convRepo.bump(convId, ts)
     this.deps.convRepo.incUnread(convId)
     const row = this.deps.msgRepo.get(env.id)
-    if (row) this.emit('message', toMsgView(row))
-    this.emitConvs()
-    this.deferPendingRecall(env.id)
+    afterCommit(() => {
+      this.emitConvs()
+      this.deferPendingRecall(env.id)
+      if (row) this.emit('message', toMsgView(row))
+    })
   }
 
   private onIncomingPk(env: Envelope<MsgPayload>): void {
@@ -539,7 +542,7 @@ export class ChatService extends EventEmitter {
 
   private applyStatus(msgId: string, status: MessageView['status']): void {
     const row = this.deps.msgRepo.get(msgId)
-    if (!row) return
+    if (!row || row.status === status) return
     if (row.status === 'recalled' && status !== 'recalled') return
     this.deps.msgRepo.updateStatus(msgId, status)
     const event: MsgStatusEvent = { id: msgId, convId: row.conv_id, status }

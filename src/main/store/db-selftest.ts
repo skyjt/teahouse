@@ -1,18 +1,20 @@
 import { verifyNwtHistory } from './nwt-history-selftest'
+import { verifyTextDelivery } from './text-delivery-selftest'
+import { verifyBackupExport } from './backup-export-selftest'
 // 数据库自测：经 ELECTRON_RUN_AS_NODE 在 Electron 内置 Node 16.17 上执行，
 // 验证 better-sqlite3 对 Electron 22 ABI 真实可用（npm run test:db）。
 // 用 node:assert 而非 vitest —— vitest 跑在开发机新版 Node 上，加载不了 Electron ABI 的原生模块。
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { openDatabase } from './db'
 import { MIGRATIONS, applyMigrations } from './migrations'
 import { PeersRepo } from './peers-repo'
-import { ConvRepo } from './conv-repo'
+import { ConvRepo, convRowToView } from './conv-repo'
 import { MsgRepo, msgRowToView } from './msg-repo'
 import { parseScreenRecord, type ScreenRecord } from '../../shared/remote-view'
 import { QueueRepo } from './queue-repo'
@@ -26,6 +28,7 @@ import { SearchService } from '../services/search'
 import { PorterService } from '../services/porter'
 import { PeerRegistry } from '../net/peer-registry'
 import { verifyGlobalSearch } from './search-selftest'
+import { verifySearchUpgrade } from './search-upgrade-selftest'
 import { verifyGroupReinvite } from './group-reinvite-selftest'
 import { verifyImageNavigationQueries } from './image-navigation-selftest'
 import type { PeerRecord } from '../net/peer-registry'
@@ -76,9 +79,12 @@ const db = openDatabase(join(dir, 'chat.db'))
 try {
   console.log(`[db-selftest] runtime node=${process.versions.node} abi=${process.versions.modules}`)
   verifyGlobalSearch()
+  verifySearchUpgrade()
   verifyGroupReinvite(dir)
   verifyImageNavigationQueries()
   verifyNwtHistory(dir)
+  verifyTextDelivery(dir)
+  verifyBackupExport(dir)
 
   // 协助卡片复用系统消息，验证真实 SQLite 持久性与异常退出自愈。
   const screenDbPath = join(dir, 'screen.db')
@@ -97,6 +103,7 @@ try {
   const originalSeq = screenMessages.get('done')!.seq
   assert.equal(msgRowToView(screenMessages.get('done')!).screenRef?.durationMs, 65000)
   assert.equal(screenConvs.list()[0].preview_kind, 'system')
+  assert.equal(convRowToView(screenConvs.list()[0]).lastSeq, screenMessages.get('bad')!.seq, '同一毫秒内多条消息以本地序号定位末条')
   assert.equal(screenConvs.list()[0].unread, 0)
   assert.equal((screenDb.prepare('SELECT COUNT(*) n FROM messages_fts').get() as { n: number }).n, 0, '卡片不进入文本搜索索引')
   const screenBackup = join(dir, 'screen.pantry-bak'), screenText = join(dir, 'screen.txt')
@@ -361,11 +368,15 @@ try {
     .prepare('SELECT msg_id FROM messages_fts WHERE messages_fts MATCH ?')
     .all(toFtsQuery('第一条')) as unknown[]
   assert.equal(recalledHits.length, 0, '撤回后原正文不得继续被 FTS 搜到')
-  convRepo.markRead(convId)
+  assert.equal(convRepo.markRead(convId, msgRepo.get('m-2')!.seq), true, '其他会话的新消息不影响当前会话置读')
+  assert.equal(convRepo.get(convId)?.unread, 0)
+  convRepo.incUnread(convId)
+  assert.equal(convRepo.markRead(convId), true, '兼容未指定末条序号的调用')
   assert.equal(convRepo.get(convId)?.unread, 0)
 
   // 5b. 移除聊天：deleteByConv 删除会话全部消息 + 全文索引（决议 #125）
   const delConvId = convRepo.ensureSingle('node-del')
+  assert.equal(convRowToView(convRepo.get(delConvId)!).lastSeq, undefined, '空会话没有末条消息序号')
   msgRepo.insert({
     id: 'm-del-1',
     convId: delConvId,
@@ -381,7 +392,32 @@ try {
     .prepare('SELECT msg_id FROM messages_fts WHERE messages_fts MATCH ?')
     .all(toFtsQuery('机密')) as unknown[]
   assert.equal(delHitsBefore.length, 1, '删除前正文应能被 FTS 搜到')
+  convRepo.bump(delConvId, 3000)
+  convRepo.incUnread(delConvId)
+  const visibleSeq = convRowToView(convRepo.get(delConvId)!).lastSeq
+  msgRepo.insert({
+    id: 'm-del-2', convId: delConvId, senderId: 'node-del', isMine: false,
+    kind: 'text', content: '时钟回退后的消息', ts: 2900, status: 'sent'
+  })
+  convRepo.bump(delConvId, 2900)
+  convRepo.incUnread(delConvId)
+  convRepo.markMentioned(delConvId)
+  const latestSeq = msgRepo.get('m-del-2')!.seq
+  for (const row of [convRepo.get(delConvId), convRepo.list().find(c => c.id === delConvId)]) {
+    const latest = convRowToView(row!)
+    assert.equal(latest.lastTs, 3000)
+    assert.equal(latest.preview, '时钟回退后的消息')
+    assert.equal(latest.lastSeq, latestSeq, '时钟回退后，序号仍应与最后插入的消息一致')
+  }
+  assert.equal(convRepo.markRead(delConvId, visibleSeq), false, '迟到的置读请求不能清除新消息')
+  assert.equal(convRepo.get(delConvId)?.unread, 2)
+  assert.equal(convRepo.get(delConvId)?.mentioned, 1)
+  assert.equal(convRepo.markRead(delConvId, latestSeq), true)
+  assert.equal(convRepo.get(delConvId)?.unread, 0)
+  assert.equal(convRepo.get(delConvId)?.mentioned, 0)
+  assert.equal(convRepo.markRead(delConvId, latestSeq), false, '重复置读无需刷新会话列表')
   msgRepo.deleteByConv(delConvId)
+  assert.equal(convRowToView(convRepo.get(delConvId)!).lastSeq, undefined, '清空聊天后没有过期序号')
   assert.equal(msgRepo.page(delConvId, null, 10).length, 0, 'deleteByConv 后消息应清空')
   const delHitsAfter = db
     .prepare('SELECT msg_id FROM messages_fts WHERE messages_fts MATCH ?')
@@ -721,6 +757,31 @@ try {
   })
   stickerRepo.insert('s-media', stickerPath, 64, 64, false)
 
+  const deliveryCases = [
+    ['sent', 'sent'],
+    ['failed', 'failed'],
+    ['queued', 'unconfirmed'],
+    ['sending', 'unconfirmed'],
+    ['unconfirmed', 'unconfirmed'],
+    ['recalled', 'recalled'],
+    ['canceled', 'canceled']
+  ] as const
+  for (const [status] of deliveryCases) {
+    msgRepo.insert({
+      id: `delivery-${status}`, convId, senderId: 'node-self', isMine: true, kind: 'text',
+      content: status === 'recalled' ? '' : '报价 900.00', ts: 5100, status
+    })
+  }
+  queueRepo.enqueue('delivery-queued', 'node-bob', '{}', Date.now())
+  msgRepo.insert({
+    id: 'delivery-group', convId: 'group:g-1', senderId: 'node-self', isMine: true,
+    kind: 'text', content: '群消息', ts: 5200, status: 'queued'
+  })
+  msgRepo.insert({
+    id: 'delivery-file', convId, senderId: 'node-self', isMine: true,
+    kind: 'file', content: '[文件] 报价单', ts: 5300, status: 'failed'
+  })
+
   const backupPath = join(dir, 'pantry.pantry-bak')
   const exportAvatarDir = join(dir, 'avatars-export')
   mkdirSync(exportAvatarDir, { recursive: true })
@@ -779,6 +840,35 @@ try {
   )
   const db2 = openDatabase(join(dir, 'imported.db'))
   try {
+    const restoredDir = join(dir, 'restored')
+    const restoredAvatarDir = join(dir, 'avatars-restored')
+    const importer = new PorterService(db2, 'node-new', '新我', restoredDir, [], restoredAvatarDir)
+    mkdirSync(restoredDir)
+    writeFileSync(join(restoredDir, 'existing.webp'), 'keep')
+
+    // 备份正文仍能被 JSON 解析，长度也没变，校验失败应发生在写库和恢复媒体之前。
+    const damaged = readFileSync(backupPath)
+    const amount = damaged.indexOf('900.00')
+    assert.ok(amount >= 0)
+    damaged[amount] ^= 1
+    const damagedPath = join(dir, 'damaged.pantry-bak')
+    writeFileSync(damagedPath, damaged)
+    assert.throws(() => importer.importBackup(damagedPath), /bad-zip:crc/)
+    assert.equal(db2.prepare('SELECT 1 FROM messages').get(), undefined)
+    assert.deepEqual(readdirSync(restoredDir), ['existing.webp'])
+    assert.equal(existsSync(restoredAvatarDir), false)
+
+    // 导入顺序为传输、表情、消息。在写入首条消息时中断，模拟媒体已落盘后的数据库失败。
+    db2.exec(`CREATE TEMP TRIGGER fail_import BEFORE INSERT ON messages
+      BEGIN SELECT RAISE(ABORT, 'stop-import'); END`)
+    assert.throws(() => importer.importBackup(backupPath), /stop-import/)
+    db2.exec('DROP TRIGGER fail_import')
+    assert.equal(db2.prepare('SELECT 1 FROM transfers').get(), undefined)
+    assert.equal(db2.prepare('SELECT 1 FROM stickers').get(), undefined)
+    assert.deepEqual(readdirSync(restoredDir), ['existing.webp'])
+    assert.equal(readFileSync(join(restoredDir, 'existing.webp'), 'utf8'), 'keep')
+    assert.equal(existsSync(restoredAvatarDir), false)
+
     const originalPrepare = db2.prepare.bind(db2)
     let maxSeqPrepareCount = 0
     const instrumentedDb = new Proxy(db2 as object, {
@@ -793,12 +883,11 @@ try {
         return typeof value === 'function' ? value.bind(target) : value
       }
     }) as typeof db2
-    const restoredAvatarDir = join(dir, 'avatars-restored')
     const result = new PorterService(
       instrumentedDb,
       'node-new',
       '新我',
-      join(dir, 'restored'),
+      restoredDir,
       [],
       restoredAvatarDir
     ).importBackup(backupPath)
@@ -806,6 +895,12 @@ try {
     assert.equal(result.profileAvatarHash, avatarHash, '备份中的本机头像引用应恢复')
     assert.ok(result.imported >= 1, '备份导入应至少带入新增图片消息')
     const restoredMessages = new MsgRepo(db2)
+    for (const [status, expected] of deliveryCases) {
+      assert.equal(restoredMessages.get(`delivery-${status}`)?.status, expected, `私聊文本导入状态：${status}`)
+    }
+    assert.deepEqual(new QueueRepo(db2).listByPeer('node-bob'), [], '换机不能自动补发历史消息')
+    assert.equal(restoredMessages.get('delivery-group')?.status, 'sent', '群聊沿用原有导入规则')
+    assert.equal(restoredMessages.get('delivery-file')?.status, 'sent', '附件仍以传输状态为准')
     assert.equal(restoredMessages.get('m-2')?.reply_to, 'm-1', '单聊备份保留引用')
     assert.equal(restoredMessages.get('m-reply')?.reply_to, 'g-source', '群聊备份保留引用')
     const importedMsg = db2.prepare('SELECT * FROM messages WHERE id = ?').get('m-img') as {
@@ -824,6 +919,29 @@ try {
       path: string
     }
     assert.equal(existsSync(importedSticker.path), true, '恢复后的表情媒体文件应存在')
+    const filesAfterImport = readdirSync(restoredDir).sort()
+    restoredMessages.updateStatus('delivery-queued', 'sent')
+    const repeated = importer.importBackup(backupPath)
+    assert.equal(repeated.imported, 0)
+    assert.equal(repeated.skipped, result.imported)
+    assert.deepEqual(readdirSync(restoredDir).sort(), filesAfterImport, '重复导入不产生多余的图片和表情文件')
+    assert.equal(readFileSync(restoredPath, 'utf8'), 'image-bytes')
+    assert.equal(readFileSync(importedSticker.path, 'utf8'), 'sticker-bytes')
+    assert.equal(restoredMessages.get('delivery-queued')?.status, 'sent', '重复导入不回退新设备上的送达状态')
+    // 介质丢失时，重新导入只补缺失文件，保留本机的元数据。
+    rmSync(restoredPath)
+    rmSync(importedSticker.path)
+    db2.prepare('UPDATE stickers SET sort = 99 WHERE id = ?').run('s-media')
+    assert.equal(importer.importBackup(backupPath).imported, 0)
+    const repairedFiles = db2.prepare('SELECT files FROM transfers WHERE transfer_id = ?').pluck().get('t-img') as string
+    const repairedSticker = db2.prepare('SELECT path, sort FROM stickers WHERE id = ?').get('s-media') as {
+      path: string
+      sort: number
+    }
+    assert.equal(readFileSync(JSON.parse(repairedFiles).savedPath, 'utf8'), 'image-bytes')
+    assert.equal(readFileSync(repairedSticker.path, 'utf8'), 'sticker-bytes')
+    assert.equal(repairedSticker.sort, 99)
+    assert.equal(readdirSync(restoredDir).length, filesAfterImport.length)
     const importedGroup = new GroupRepo(db2).get('g-1')
     assert.equal(importedGroup?.name, '新名')
     assert.equal(importedGroup?.creatorIp, '10.0.0.8')
@@ -845,6 +963,18 @@ try {
     assert.ok(importedLargeGroup?.members.includes('node-new'), '旧机器的我应映射进大群成员表')
   } finally {
     db2.close()
+  }
+
+  const reopened = openDatabase(join(dir, 'imported.db'))
+  try {
+    const messages = new MsgRepo(reopened)
+    messages.resetStaleSending()
+    for (const [status, expected] of deliveryCases) {
+      assert.equal(messages.get(`delivery-${status}`)?.status, status === 'queued' ? 'sent' : expected)
+    }
+    assert.deepEqual(new QueueRepo(reopened).listByPeer('node-bob'), [])
+  } finally {
+    reopened.close()
   }
 
   const externalPath = join(dir, 'external-secret.webp')

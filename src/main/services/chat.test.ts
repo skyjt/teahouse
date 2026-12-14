@@ -1,7 +1,7 @@
 import type { ScreenRecord, ScreenState } from '../../shared/remote-view'
 import { screenRecordText } from '../../i18n/messages'
 import { EventEmitter } from 'node:events'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Envelope, GroupMeta, MsgPayload } from '../../shared/protocol'
 import type { ConversationView } from '../../shared/ipc'
 import { ChatService } from './chat'
@@ -97,9 +97,7 @@ class FakeConvRepo {
     return `single:${peerId}`
   }
 
-  markRead(): void {
-    // no-op
-  }
+  markRead = vi.fn(() => false)
 
   bump(convId: string, ts: number): void {
     this.bumped.push({ convId, ts })
@@ -143,6 +141,28 @@ function makeRow(overrides: Partial<MsgRow> = {}): MsgRow {
 }
 
 describe('ChatService 会话设置', () => {
+  it('原样传递末条消息序号，仅在置读生效后刷新会话列表', async () => {
+    const convRepo = new FakeConvRepo()
+    const chat = new ChatService({
+      selfId: 'node-self',
+      convRepo: convRepo as unknown as ConvRepo,
+      msgRepo: new FakeMsgRepo() as unknown as MsgRepo,
+      messenger: new FakeMessenger() as unknown as Messenger
+    })
+    const updated = vi.fn()
+    chat.on('convs', updated)
+    chat.markRead('single:node-peer', 11)
+    await Promise.resolve()
+    expect(convRepo.markRead).toHaveBeenCalledWith('single:node-peer', 11)
+    expect(updated).not.toHaveBeenCalled()
+
+    convRepo.markRead.mockReturnValueOnce(true)
+    chat.markRead('single:node-peer', 12)
+    await Promise.resolve()
+    expect(convRepo.markRead).toHaveBeenLastCalledWith('single:node-peer', 12)
+    expect(updated).toHaveBeenCalledOnce()
+  })
+
   it('同一同步批次内合并会话列表事件', async () => {
     const chat = new ChatService({
       selfId: 'node-self',
@@ -173,6 +193,45 @@ describe('ChatService 会话设置', () => {
 
     expect(chat.isMuted('single:node-peer')).toBe(true)
     expect(chat.isMuted('single:node-other')).toBe(false)
+  })
+})
+
+describe('ChatService 文本补发', () => {
+  it('备份中送达未确认的私聊文本只在手动重发时投递，沿用原 ID 和引用', () => {
+    const msgRepo = new FakeMsgRepo()
+    const messenger = new FakeMessenger()
+    const row = makeRow({ status: 'unconfirmed', reply_to: 'reply-id' })
+    msgRepo.rows.set(row.id, row)
+    const chat = new ChatService({
+      selfId: 'node-self',
+      convRepo: new FakeConvRepo() as unknown as ConvRepo,
+      msgRepo: msgRepo as unknown as MsgRepo,
+      messenger: messenger as unknown as Messenger
+    })
+    expect(messenger.sent).toHaveLength(0)
+    expect(chat.resend(row.id)).toBe(true)
+    expect(chat.resend(row.id)).toBe(false)
+    expect(messenger.sent).toHaveLength(1)
+    expect(messenger.sent[0]).toMatchObject({
+      peerId: 'node-peer',
+      env: { id: row.id, ts: row.ts, payload: { kind: 'text', replyTo: 'reply-id', resend: true } }
+    })
+  })
+
+  it('过期清理只将仍在队列中的私聊置为失败，不能覆盖既有回执或撤回', () => {
+    const msgRepo = new FakeMsgRepo()
+    const messenger = new FakeMessenger()
+    const states = ['queued', 'sent', 'sending', 'recalled', 'unconfirmed']
+    for (const status of states) msgRepo.rows.set(status, makeRow({ id: status, status }))
+    messenger.prune = () => states.map(msgId => ({ msgId, peerId: 'node-peer' }))
+    const chat = new ChatService({
+      selfId: 'node-self',
+      convRepo: new FakeConvRepo() as unknown as ConvRepo,
+      msgRepo: msgRepo as unknown as MsgRepo,
+      messenger: messenger as unknown as Messenger
+    })
+    chat.prune()
+    expect(states.map(id => msgRepo.get(id)?.status)).toEqual(['failed', 'sent', 'sending', 'recalled', 'unconfirmed'])
   })
 })
 

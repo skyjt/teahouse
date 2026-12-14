@@ -97,7 +97,19 @@ async function run() {
   const seen = new Set()
   const messenger = new fixture.Messenger({ udp, registry, selfId: peerId,
     queue: { enqueue() {}, listByPeer() { return [] }, remove() {}, prune() {} },
-    dedup: { has: id => seen.has(id), add: id => seen.add(id), prune() {} } })
+    dedup: {
+      has: id => seen.has(id), add: id => seen.add(id), prune() {},
+      commitText(id, _timestamp, persist) {
+        if (seen.has(id)) return
+        persist()
+        seen.add(id)
+      }
+    } })
+  const received = []
+  messenger.on('incoming', ({ type, payload }) => {
+    if (type === fixture.MSG_TYPES.msg && payload.kind === 'text') received.push('text')
+    if (type === fixture.MSG_TYPES.fileCtl && payload.op === 'offer') received.push(payload.purpose || 'file')
+  })
   const server = new fixture.TransferServer(peerTcp, { resolve: () => null,
     receiveMessage: (env, ip) => messenger.acceptTcpEnvelope(env, ip) }, '127.0.0.1')
   await server.start(); await udp.start(); discovery.start()
@@ -133,9 +145,9 @@ async function run() {
   // 所有图片来自本地合成素材；不读用户桌面/剪贴板或真实文件。
   await text('这是今天整理的资料，帮我看看这版。')
   await paste([{ name: '茶话间图标.png', image: true }])
-  assert.equal(await count(), 1)
+  await until(async () => await count() === 1, '首次按需加载附件列表')
   assert.equal((await records()).length, 0, '粘贴不得创建消息')
-  assert.equal(await js('document.querySelector(".attachment-preview img").naturalWidth > 0'), true)
+  await until(() => js('document.querySelector(".attachment-preview img")?.naturalWidth > 0'), '缩略图解码')
   await screenshot('01-image-preview')
   const pdfPath = path.join(directory, '项目方案.pdf'); fs.writeFileSync(pdfPath, Buffer.alloc(2048))
   await paste([{ name: '项目方案.pdf', path: pdfPath, size: 2048 }])
@@ -162,14 +174,38 @@ async function run() {
   await pause(300)
   const sent = await records()
   assert.equal(sent.length, 3, '文字与两附件各发一次')
+  await until(() => received.length === 3, '回环同事收到正文与两个附件邀请')
+  assert.deepEqual(received.slice().sort(), ['file', 'image', 'text'])
+  // 文本提交回执与附件邀请分开。聚焦时展开详情，不挪动消息或滚动位置。
+  await until(() => js("document.querySelector('.row.mine .text-receipt')?.getAttribute('aria-label')?.endsWith('已送达')"), '回环文本已送达')
+  const receipt = await js(`(() => {
+    const log = document.querySelector('.msgs')
+    const el = log.querySelector('.text-receipt')
+    const detail = el.querySelector('.receipt-detail')
+    const box = () => [log.scrollHeight, log.scrollTop, el.closest('.row').getBoundingClientRect().height]
+    const before = box()
+    el.focus({preventScroll:true})
+    const result = { label:el.getAttribute('aria-label'), detail:detail.textContent,
+      visible:getComputedStyle(detail).opacity === '1', before, after:box() }
+    el.blur()
+    return result
+  })()`)
+  assert.match(receipt.label, /^\d{2}:\d{2} · 已送达$/)
+  assert.equal(receipt.detail, receipt.label)
+  assert.equal(receipt.visible, true)
+  assert.deepEqual(receipt.before, receipt.after)
   await click('.send'); await pause(100)
   assert.equal((await records()).length, 3, '已发送附件不能重复发送')
   main.setSize(1120, 800)
   await screenshot('06-sent-result')
-  // 会话切换清理待发送项；返回原会话也不恢复被取消的附件。
+  // 草稿以会话为单位保留，明确移除后不会恢复。
   await paste([{ name: '不应跨会话发送.png', image: true }])
   await choose('另一会话'); assert.equal(await count(), 0)
-  await choose('林小满'); assert.equal(await count(), 0)
+  await choose('林小满')
+  await until(async () => await count() === 1, '切回原会话恢复附件')
+  await click('.remove-attachment')
+  await choose('另一会话'); await choose('林小满')
+  assert.equal(await count(), 0)
   assert.equal((await records()).length, 3)
   // Escape 取消，组合输入的 Enter 不发送，正常 Enter 遵守现有发送键配置。
   await paste([{ name: '键盘确认.png', image: true }])
@@ -180,6 +216,7 @@ async function run() {
   await paste([{ name: '键盘确认.png', image: true }])
   await js("document.querySelector('textarea.input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))")
   await until(async () => (await records()).length === 4, '键盘确认发送')
+  await until(() => received.length === 4, '回环同事收到键盘确认的图片邀请')
   // 仅替换测试实例的剪贴板读取 IPC；生产事件/代次保护照常执行，不访问系统剪贴板。
   ipcMain.removeHandler('clipboard:read-image')
   let releaseRead
@@ -195,18 +232,47 @@ async function run() {
   await paste([{ name: '浏览器图片.png', image: true }])
   releaseRead(imageBytes()); await pause(80)
   assert.equal(await count(), 1, '浏览器 paste 与原生兜底只能入队一次')
-  await click('.cancel-attachments')
+  await click('.remove-attachment')
   releaseRead = null
   await emptyPaste(); await until(() => releaseRead, '第三次原生读取')
   releaseRead(imageBytes()); await until(async () => await count() === 1, '原生图片待发送')
   assert.equal((await records()).length, 4, '原生兜底不得自动发送')
-  await click('.cancel-attachments')
+  await click('.remove-attachment')
   // 多附件滚动只占有限高度，显式操作保持可见。
   await paste(Array.from({ length: 8 }, (_, i) => ({ name: `多附件${i + 1}.png`, image: true })))
   assert.equal(await count(), 8)
   assert.equal(await js("document.querySelector('.attachment-list').getBoundingClientRect().height <= 176"), true)
   await screenshot('07-many-attachments')
+  await click('.attachment-preview')
+  await until(() => js("document.querySelector('.attachment-viewer')?.open"), '预览待发图片')
+  const press = keyCode => {
+    main.webContents.sendInputEvent({ type: 'keyDown', keyCode })
+    main.webContents.sendInputEvent({ type: 'keyUp', keyCode })
+  }
+  press('Right')
+  await until(() => js("document.querySelector('.attachment-viewer img')?.alt === '多附件2.png'"), '切换预览')
+  press('Escape')
+  await until(() => js("!document.querySelector('.attachment-viewer')"), '只关闭预览')
+  assert.equal(await count(), 8)
+  await click('.select-attachments')
+  assert.equal(await js('document.querySelector(".send").disabled'), true)
+  await js("document.querySelector('textarea.input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))")
+  assert.equal(await count(), 8)
+  await click('.select-all input')
+  press('Escape')
+  await until(() => js("!!document.querySelector('.select-attachments')"), '只退出多选')
+  assert.equal(await count(), 8)
+  await click('.select-attachments')
+  assert.equal(await js('document.querySelector(".remove-selected").disabled'), true)
+  await click('.attachment-card:nth-child(2) input')
+  await click('.attachment-card:nth-child(6) input')
+  await click('.remove-selected')
+  assert.deepEqual(await js("Array.from(document.querySelectorAll('.attachment-name'), name => name.getAttribute('aria-label'))"),
+    [1, 3, 4, 5, 7, 8].map(i => `多附件${i}.png`))
   await click('.cancel-attachments')
+  assert.equal(await count(), 0)
+  assert.equal((await records()).length, 4, '预览、移除和清空都不发送')
+  assert.deepEqual(received.slice().sort(), ['file', 'image', 'image', 'text'])
   assert.deepEqual(errors, [], '渲染控制台不得出现错误')
   fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ electron: process.versions.electron, screenshots: 7, messages: 4, errors }, null, 2))
   console.log('PASTE_SELFTEST_OK', JSON.stringify({ electron: process.versions.electron, messages: 4, output }))

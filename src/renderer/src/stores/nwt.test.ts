@@ -1,10 +1,113 @@
 import { createPinia, setActivePinia } from 'pinia'
+import { computed } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { isNwtGroup, type NwtView } from '../../../shared/nwt'
 import { useNwtStore } from './nwt'
 
 beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => vi.unstubAllGlobals())
+
+it('聊天摘要或未读变化不重排通讯录、不重做搜索，但联系人和群成员更新即时可见', async () => {
+  const uid = 'a'.repeat(32), key = 'nwt:' + uid, group = 'b'.repeat(32)
+  const peer = { uid, ip: '192.0.2.8', name: '张三', group: '', client: 'nwt' as const, online: true, seen: 1 }
+  const contact = { ...peer, online: false }
+  const record = { id: 'm1', conversation: key, ip: peer.ip, at: 1, state: 'received' as const, text: '第一条' }
+  const snapshot: NwtView = {
+    mode: 'native', running: true, error: '', targets: ['192.0.2.9'], messages: [],
+    peers: [peer], peersRevision: 1, historyRevision: 1,
+    history: [{ contact, revision: 1, opened: 0, unread: 0 }],
+    groups: [{ id: group, kind: 'group', owner: uid, members: [{ id: uid, name: '李明' }],
+      name: '小组', state: 'joined', online: true, seen: 1 }]
+  }
+  vi.stubGlobal('window', { pantry: { getNwt: async () => structuredClone(snapshot), readNwt: vi.fn() } })
+  const store = useNwtStore()
+  await store.reload()
+  const contacts = store.contacts, index = store.byKey, directory = store.directoryPeers
+  const search = vi.fn(() => store.match('lm').map(p => p.name))
+  const results = computed(search)
+  expect(results.value).toEqual(['小组'])
+  snapshot.peersDelta = true
+  snapshot.peers = []
+  snapshot.messages = [record]
+  snapshot.historyRevision = 2
+  snapshot.history = [{ contact, revision: 2, opened: 0, unread: 1, last: record, lastReceivedId: record.id, pinned: true }]
+  await store.reload()
+  expect(store.contacts).toBe(contacts)
+  expect(store.byKey).toBe(index)
+  expect(store.directoryPeers).toBe(directory)
+  expect(store.recent.find(r => r.id === 'compat:' + key)).toMatchObject({ last: record, unread: 1, pinned: true })
+  expect(store.totalUnread).toBe(1)
+  store.markRead(key)
+  expect(store.totalUnread).toBe(0)
+  expect(results.value).toEqual(['小组'])
+  expect(search).toHaveBeenCalledTimes(1)
+
+  snapshot.groups![0].members[0].name = '王五'
+  snapshot.peers = [{ ...peer, name: '李明', online: false, supportsFile: true }]
+  snapshot.peersRevision = 2
+  await store.reload()
+  expect(results.value).toEqual(['李明'])
+  expect(store.byKey.get(key)).toMatchObject({ online: false, supportsFile: true })
+  expect(store.onlinePeers).toBe(0)
+  expect(store.match('ww').map(p => p.name)).toEqual(['小组'])
+})
+
+it('上下线只调整在线分组，同名项的顺序和数字姓名排序不变', () => {
+  const peers = ['工位10', '工位2', '工位2', '工位1'].map((name, i) => ({
+    name, ip: '192.0.2.' + (i + 1), group: '', client: 'ipmsg' as const, online: false, seen: 1
+  }))
+  const store = useNwtStore()
+  const order = () => store.directoryPeers.map(p => p.ip.slice(-1)).join('')
+  store.view = { ...store.view, peers: structuredClone(peers) }
+  expect(order()).toBe('4231')
+  peers[0].online = peers[2].online = true
+  store.view = { ...store.view, peers: structuredClone(peers) }
+  expect(order()).toBe('3142')
+  peers[1].online = true
+  store.view = { ...store.view, peers: structuredClone(peers) }
+  expect(order()).toBe('2314')
+  peers[1].name = '工位20'
+  store.view = { ...store.view, peers: structuredClone(peers) }
+  expect(order()).toBe('3124')
+})
+
+it('离线存档名、离开过的群和手动地址会随快照更新，旧的搜索结果不能残留', () => {
+  const peer = { ip: '192.0.2.4', name: '王五', online: false, seen: 1, group: '', client: 'ipmsg' as const }
+  const group = { id: 'g', name: '退出群', owner: 'x', members: [], state: 'left' as const,
+    kind: 'group' as const, online: false, seen: 1 }
+  const store = useNwtStore()
+  const snapshot: NwtView = { mode: 'ipmsg', running: false, error: '', peers: [], messages: [], targets: [],
+    history: [{ contact: peer, opened: 0, revision: 1, unread: 0 }, { contact: group, opened: 0, revision: 1, unread: 0 }] }
+  store.view = structuredClone(snapshot)
+  expect(store.match('ww')).toHaveLength(1)
+  expect(store.byKey.has('group:g')).toBe(false)
+  peer.name = '张三'
+  snapshot.history![1].opened = 20
+  snapshot.targets.push('192.0.2.8')
+  store.view = structuredClone(snapshot)
+  expect(store.match('ww')).toEqual([])
+  expect(store.byKey.get(peer.ip)?.name).toBe('张三')
+  expect(store.byKey.get('group:g')).toEqual(group)
+  expect(store.byKey.has('192.0.2.8')).toBe(true)
+  expect(store.directoryGroups).toEqual([])
+})
+
+it('按个人和群成员的姓名首字母查找，保留内网通群名、部门及 IP 原文检索', () => {
+  const store = useNwtStore()
+  const uid = 'a'.repeat(32)
+  store.view = {
+    mode: 'native', running: true, error: '', targets: [], messages: [],
+    peers: [{ uid, ip: '192.0.2.35', client: 'nwt', name: '张三', group: '财务部', online: false, seen: 1 }],
+    groups: [{ kind: 'group', id: 'b'.repeat(32), name: '销售群', owner: uid, state: 'joined',
+      members: [{ id: uid, name: '张三' }, { id: 'c'.repeat(32), name: '李明' }], online: true, seen: 1 }]
+  }
+  expect(store.match(' Zs ').map(p => p.name).sort()).toEqual(['张三', '销售群'])
+  expect(store.match('lm').map(p => p.name)).toEqual(['销售群'])
+  expect(store.match('xsq')).toEqual([])
+  expect(store.match('销售').map(p => p.name)).toEqual(['销售群'])
+  expect(store.match('cwb')).toEqual([])
+  expect(store.match('.35').map(p => p.name)).toEqual(['张三'])
+})
 
 it('shows the detected client in contacts, search and recents with independent unread counts', async () => {
   const ip = '192.0.2.11'

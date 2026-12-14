@@ -5,6 +5,7 @@ const panelSource = readFileSync(
   new URL('../components/FileCabinetPanel.vue', import.meta.url),
   'utf8'
 ).replace(/\r\n?/g, '\n')
+const paneSource = readFileSync(new URL('../components/CabinetPane.vue', import.meta.url), 'utf8')
 
 const chatSource = readFileSync(
   new URL('../components/ChatPane.vue', import.meta.url),
@@ -56,8 +57,19 @@ describe('文件柜面板细节一致性（决议 #281）', () => {
     expect(panelSource).toContain('{{ pickAllLabel }}')
   })
 
-  it('长文件名截断后可用原生提示看到全称', () => {
-    expect(panelSource).toContain('class="row-name" :title="entry.name"')
+  it.each([paneSource, panelSource])('长文件名可查看全称，文件夹提示双击进入', (source) => {
+    expect(source).toMatch(/class="row-name" :title="entry\.isDir \? entry\.name \+ [^"]+ : entry\.name"/)
+    expect(source).toContain('双击进文件夹')
+  })
+
+  it.each([paneSource, panelSource])('仅选中后展示底栏，上传下载去向可悬停、聚焦和读屏查看', (source) => {
+    expect(source).toMatch(/<footer [^>]+idle: !(?:cabinet\.)?pickedCount/)
+    expect(source).toMatch(/\.idle \{ visibility: hidden;/)
+    expect(source).toContain("tr('已选 {0} 项'")
+    for (const hint of ['uploadHint', 'downloadHint']) {
+      expect(source).toMatch(new RegExp(`class="actions[^"]*tool-wrap" :data-tip="${hint}"`))
+      expect(source.match(new RegExp(`:aria-description="${hint}"`, 'g'))).toHaveLength(2)
+    }
   })
 
   it('拖拽高亮只在真正离开面板时熄灭', () => {

@@ -50,6 +50,9 @@
 }
 
 .subtitle {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   line-height: 1.4;
   color: var(--text-3);
@@ -57,12 +60,13 @@
   white-space: nowrap;
 }
 
-.state-word {
-  color: var(--text-3);
-}
-
-.state-word.on {
-  color: var(--online);
+.body-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
 }
 
 .msgs {
@@ -73,34 +77,67 @@
   overflow-y: auto;
   padding: 16px clamp(16px, 2.4vw, 36px) 18px;
 }
+.msgs:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+
+/* 包含消息外边距，使 ResizeObserver 读取到完整内容高度。 */
+.msgs-content { display: flow-root; }
 
 .toolbar {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-bottom: 6px;
-  padding-bottom: 5px;
-  border-bottom: 1px solid var(--line);
+  margin: 0 -6px 4px;
   position: relative;
 }
 
+.tool-divider {
+  height: 16px;
+  margin: 0 6px;
+  border-left: 1px solid var(--control-edge);
+}
+
 .input-area {
-  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  max-height: calc(100% - 144px);
   margin: 0 clamp(10px, 1.35vw, 20px) 12px;
   padding: 8px 14px 10px;
   border: 1px solid var(--control-edge);
   border-radius: var(--radius-panel);
   background: var(--bg-input);
-  box-shadow: none;
   position: relative;
   z-index: 3;
 }
 
+.body-wrap:has(.chat-navigation.active) ~ .input-area { max-height: calc(100% - 188px); }
 .input-area:focus-within { border-color: var(--primary); }
 
+/* 高度调到最大后再粘贴多份附件，优先让编辑区暂时收缩，保留发送按钮。 */
+.input-area > :not(.input-shell) { flex-shrink: 0; }
+.input-area :deep(.attachment-list) { max-height: clamp(60px, 100vh - 512px, 176px); }
 .input-shell {
   position: relative;
-  border-radius: var(--radius-panel);
+  min-height: 48px;
+}
+
+.input {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: transparent;
+  user-select: text;
+}
+
+/* 首行在微软雅黑下保留顶部空隙。文本和 emoji 镜像需完全对齐（决议 #61）。 */
+.input, .input-mirror {
+  padding: 5px 0 0;
+  color: var(--text-1);
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .input-bar {
@@ -112,24 +149,26 @@
 }
 
 .send {
-  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
   border: none;
   background: var(--primary);
   color: var(--on-primary);
   font-size: 13px;
-  min-width: 76px;
+  min-width: 84px;
   height: 32px;
   padding: 0 16px;
   border-radius: var(--radius-control);
   font-weight: 600;
   cursor: pointer;
-  box-shadow: none;
   transition: transform 90ms ease-out;
 }
 
 .send:hover:not(:disabled) {
   background: var(--primary-hover);
-  box-shadow: none;
 }
 
 .send:active:not(:disabled) {
@@ -142,11 +181,14 @@
   cursor: default;
 }
 
-.send-hint {
+.tool-hint {
   color: var(--text-2);
   font-size: 12px;
-  text-align: right;
 }
+.send-wrap { flex: none; }
+.send-wrap::after { left: auto; right: 0; transform: none; max-width: min(310px, 44vw); }
+.send-wrap:not(:has(:focus-visible)):not(:hover)::before,
+.send-wrap:not(:has(:focus-visible)):not(:hover)::after { opacity: 0; transition-delay: 0s; }
 
 .input-resizer {
   height: 8px;
@@ -155,6 +197,7 @@
   touch-action: none;
   user-select: none;
 }
+.input-resizer:focus-visible { outline: 2px solid var(--primary); outline-offset: -1px; }
 @media (max-height: 550px) {
   .input-area {
     margin: 0 6px 5px;

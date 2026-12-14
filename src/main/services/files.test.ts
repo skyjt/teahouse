@@ -473,6 +473,24 @@ describe('issue #48 传输结果与监听失败', () => {
     expect(service.transferView(transferId)).toMatchObject({ status: 'done', deliveryConfirmed: true })
   })
 
+  it.each(['done', 'declined', 'failed'] as const)('卡片取消请求晚于 %s 时保留传输和消息结果', async (status) => {
+    const { service, path, ctl, messenger, msgRepo } = setup()
+    const msg = (await service.offerPaths('node-bob', [path]))!
+    const transferId = msg.fileRef!.transferId
+    await waitTick()
+    if (status === 'done') ctl({ op: 'result', transferId, status: 'delivered' })
+    else if (status === 'declined') ctl({ op: 'decline', transferId })
+    else ctl({ op: 'result', transferId, status: 'failed', reason: 'write-error' })
+    const before = service.transferView(transferId)
+    expect(before?.status).toBe(status)
+    const messageStatus = msgRepo.get(msg.id)?.status
+    const sent = messenger.sent.length
+    await service.cancel(transferId)
+    expect(service.transferView(transferId)).toEqual(before)
+    expect(msgRepo.get(msg.id)?.status).toBe(messageStatus)
+    expect(messenger.sent).toHaveLength(sent)
+  })
+
   it('发送方主动取消后不接受任何迟到结果', async () => {
     const { service, path, ctl, server } = setup()
     const msg = (await service.offerPaths('node-bob', [path]))!

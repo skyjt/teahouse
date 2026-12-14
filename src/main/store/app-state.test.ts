@@ -16,6 +16,22 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
+describe('本机外观偏好', () => {
+  it('颜色与间距可独立保存，旧配置及非法值回退，不影响原有夜间模式和字体倍率', () => {
+    const state = makeState()
+    expect(state.config).toMatchObject({ theme: 'light', fontScale: 100, accentColor: 'blue', messageDensity: 'standard' })
+    saveAppSettings(state, { theme: 'dark', fontScale: 125, accentColor: 'tea', messageDensity: 'compact' })
+    const reload = () => loadAppState(directories[0], '0.0.0-test').config
+    expect(reload()).toMatchObject({ theme: 'dark', fontScale: 125, accentColor: 'tea', messageDensity: 'compact' })
+    saveAppSettings(state, { accentColor: 'graphite' })
+    expect(reload()).toMatchObject({ accentColor: 'graphite', messageDensity: 'compact' })
+    writeFileSync(state.configPath, JSON.stringify({ ...state.config, accentColor: 'unknown', messageDensity: undefined }))
+    expect(reload()).toMatchObject({ theme: 'dark', fontScale: 125, accentColor: 'blue', messageDensity: 'standard' })
+    writeFileSync(state.configPath, JSON.stringify({ ...state.config, accentColor: undefined }))
+    expect(reload()).toMatchObject({ theme: 'dark', fontScale: 125, accentColor: 'blue', messageDensity: 'compact' })
+  })
+})
+
 describe('内网通兼容选择持久化', () => {
   it('新配置保持未选择；非法值按未选择迁移，显式 false/true 原样保留', () => {
     const state = makeState()

@@ -86,20 +86,20 @@ export const useTransfersStore = defineStore('transfers', {
       if (view && !this.byId[transferId]) this.byId[transferId] = view
       this.pruneCompleted(transferId)
     },
-    accept(transferId: string, saveAs = false): void {
-      void window.pantry.acceptTransfer(transferId, saveAs)
+    accept(transferId: string, saveAs = false): Promise<boolean> {
+      return window.pantry.acceptTransfer(transferId, saveAs)
     },
-    decline(transferId: string): void {
-      void window.pantry.declineTransfer(transferId)
+    decline(transferId: string): Promise<void> {
+      return window.pantry.declineTransfer(transferId)
     },
-    cancel(transferId: string): void {
-      void window.pantry.cancelTransfer(transferId)
+    cancel(transferId: string): Promise<void> {
+      return window.pantry.cancelTransfer(transferId)
     },
-    direct(transferId: string): void {
-      void window.pantry.directTransfer(transferId)
+    direct(transferId: string): Promise<boolean> {
+      return window.pantry.directTransfer(transferId)
     },
-    reveal(transferId: string): void {
-      void window.pantry.revealTransfer(transferId)
+    reveal(transferId: string): Promise<void> {
+      return window.pantry.revealTransfer(transferId)
     }
   }
 })

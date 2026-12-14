@@ -1,16 +1,15 @@
 .chat-file-card {
-  width: 360px;
+  width: 376px;
   max-width: 100%;
   min-height: 62px;
   background: var(--bubble-peer);
   border: 1px solid var(--bubble-peer-edge);
   border-radius: var(--radius-panel);
-  padding: 10px 12px;
+  padding: 12px 14px;
   display: flex;
-  /* 三栏共享同一垂直中心线（决议 #129）：图标、文件名/大小、右侧操作/状态高低一致，
-     无论右侧是单徽标还是 3 个堆叠按钮都不再出现左上右中的错位 */
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 10px 12px;
 }
 .chat-file-card .icon {
   color: var(--primary);
@@ -22,7 +21,7 @@
   place-items: center;
 }
 .chat-file-card .info {
-  flex: 1;
+  flex: 1 0 min(124px, 100% - 52px);
   min-width: 0;
 }
 .chat-file-card .name-line {
@@ -41,18 +40,26 @@
 .chat-file-card .meta {
   font-size: 12px;
   color: var(--text-2);
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+}
+.chat-file-card .failure-reason {
+  margin-top: 4px;
+  color: var(--danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .chat-file-card .tail {
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
+  margin-left: auto;
+  max-width: 100%;
 }
+.chat-file-card .tail:empty { display: none; }
 .chat-file-card .action-row {
   display: flex;
   align-items: center;
@@ -63,8 +70,7 @@
   color: var(--primary);
   font-size: 13px;
   font-weight: 500;
-  gap: 4px;
-  padding: 0 2px;
+  padding: 0 4px;
 }
 .chat-file-card .act, .chat-file-card .icon-act {
   display: inline-flex;
@@ -78,7 +84,7 @@
   transition: background-color var(--motion-feedback) ease, border-color var(--motion-feedback) ease;
 }
 .chat-file-card .act {
-  min-height: 26px;
+  min-height: 28px;
   padding: 0 9px;
   font-size: 12px;
   line-height: 24px;
@@ -90,28 +96,40 @@
   color: var(--on-primary);
   font-weight: 600;
 }
-.chat-file-card .act.danger, .chat-file-card .icon-act.danger {
+.chat-file-card .icon-act.danger {
   color: var(--danger);
 }
-.chat-file-card .direct-act {
-  padding: 0 10px;
-}
-.chat-file-card .recv-primary {
-  padding: 0 11px;
-}
+.chat-file-card button[title] { position: relative; }
 .chat-file-card .icon-act {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
 }
-.chat-file-card .act:not(.primary):hover,
-.chat-file-card .icon-act:hover {
+.chat-file-card button[title]:focus-visible::after {
+  content: attr(title);
+  position: absolute;
+  bottom: calc(100% + 5px);
+  right: 0;
+  width: max-content;
+  max-width: 200px;
+  white-space: normal;
+  font-weight: 400;
+  line-height: 1.5;
+  padding: 4px 8px;
+  background: var(--bg-window);
+  box-shadow: var(--shadow-float);
+  color: var(--text-1);
+  font-size: 12px;
+  border-radius: var(--radius-control);
+  z-index: 8;
+  pointer-events: none;
+}
+.chat-file-card button:not(.primary):enabled:hover {
   background: var(--primary-weak);
 }
-.chat-file-card .act:active:not(:disabled),
-.chat-file-card .icon-act:active {
+.chat-file-card button:enabled:active {
   transform: translateY(1px);
 }
-.chat-file-card .act:disabled {
+.chat-file-card button:disabled {
   opacity: 0.45;
   cursor: default;
 }
@@ -119,10 +137,10 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  white-space: nowrap;
-  color: var(--text-3);
+  white-space: normal;
+  color: var(--text-2);
 }
 .chat-file-card .badge.done {
   color: var(--online);
@@ -134,6 +152,6 @@
   color: var(--text-3);
 }
 @media (prefers-reduced-motion: reduce) {
-  .chat-file-card .act, .chat-file-card .icon-act { transition: none; }
-  .chat-file-card .act:active:not(:disabled), .chat-file-card .icon-act:active { transform: none; }
+  .chat-file-card button { transition: none; }
+  .chat-file-card button:enabled:active { transform: none; }
 }

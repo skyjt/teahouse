@@ -11,7 +11,7 @@ import type {
 } from '../../../shared/ipc'
 import type { PkGame } from '../../../shared/pk'
 import { isWindowAttended } from '../utils/window-attention'
-import type { PendingAttachment } from '../utils/pending-attachments'
+import { createConversationDrafts } from '../utils/conversation-drafts'
 
 // 主进程聊天数据的投影 + 乐观更新（tech-design §7 状态流）
 let nudgeClearTimer: ReturnType<typeof setTimeout> | null = null
@@ -31,6 +31,20 @@ interface MessageCache {
 let cacheUse = 0
 const messageCaches = shallowReactive(new Map<string, MessageCache>())
 const messageRequests = new Map<string, Promise<MessageView | null>>()
+
+// 读取最新页期间，暂存同一会话的回显与事件，避免把最新消息直接拼到搜索片段后。
+interface LatestRead {
+  convId: string
+  run: number
+  page: Promise<MessageView[] | null>
+  arrivals: Map<string, MessageView>
+  updates: Map<string, Partial<MessageView>>
+}
+let latestRead: LatestRead | undefined
+
+function readingLatest(convId: string): LatestRead | undefined {
+  return latestRead?.convId === convId && latestRead.run === navigationRun ? latestRead : undefined
+}
 
 function rebuildMessageCache(convId: string, list: MessageView[]): MessageCache {
   const cache: MessageCache = {
@@ -73,11 +87,19 @@ interface ConversationScrollPosition {
   atBottom: boolean
 }
 
-interface ConversationDraft {
-  text: string
-  mentionIds: string[]
-  replyToId: string | null
-  attachments: Pick<PendingAttachment, 'file' | 'name' | 'path' | 'size'>[]
+/** 只保存定位信息。跨页返回时重新读取原窗口，避免复活已撤回的消息。 */
+export interface QuoteOrigin {
+  id: string
+  seq: number
+  offset: number
+  historyId?: string
+}
+
+interface MessageTarget {
+  id: string
+  historyId?: string
+  offset?: number
+  origin?: QuoteOrigin
 }
 
 export const useChatStore = defineStore('chat', {
@@ -85,19 +107,22 @@ export const useChatStore = defineStore('chat', {
     convs: [] as ConversationView[],
     activeConvId: null as string | null,
     visibleConvId: null as string | null,
+    visibleTail: null as number | null,
     /** 主动收起后保持空白，远端抖一抖不能代替用户重新打开。 */
     hiddenConvId: null as string | null,
     /** 仅驻留当前进程；收起/切换不丢草稿，不写入磁盘。 */
-    drafts: {} as Record<string, ConversationDraft>,
+    drafts: createConversationDrafts(),
     /** 本次打开会话后消息区应如何定位（纯渲染层状态，决议 #111） */
     openScrollMode: 'latest' as ConversationOpenScrollMode,
     openScrollRun: 0,
+    openScrollConvId: null as string | null,
     /** convId → 离开会话时的滚动位置 */
     scrollPositions: {} as Record<string, ConversationScrollPosition>,
     /** convId → 已加载消息（按 seq 升序） */
     messages: {} as Record<string, MessageView[]>,
     /** 搜索跳转后的高亮目标（短暂） */
     highlightId: null as string | null,
+    scrollTarget: null as MessageTarget | null,
     /** 正在查看历史窗口（非最新页）——显示"回到最新"按钮 */
     viewingHistory: false,
     selfId: '',
@@ -110,6 +135,7 @@ export const useChatStore = defineStore('chat', {
     initialized: false
   }),
   getters: {
+    hasDraft: state => state.drafts.has,
     activeConv(state): ConversationView | null {
       return state.convs.find((c) => c.id === state.activeConvId) ?? null
     },
@@ -149,14 +175,24 @@ export const useChatStore = defineStore('chat', {
         this.convs = convs
       })
       window.pantry.onMsgNew((msg) => {
-        if (this.messages[msg.convId]) this.appendConversationMessage(msg.convId, msg)
-        // 只有窗口可见且聚焦才把当前会话新消息即时置读；最小化 / 托盘 / 失焦时
-        // 保留未读，托盘闪烁与角标才能被感知（决议 #220）
-        if (!msg.isMine && msg.convId === this.visibleConvId && isWindowAttended()) {
-          void window.pantry.markRead(msg.convId)
+        // 首次打开可能还没有缓存。此时也必须合并读取期间送达的消息。
+        const pending = readingLatest(msg.convId)
+        if (pending) {
+          pending.arrivals.set(msg.id, msg)
+          return
         }
+        if (msg.convId === this.activeConvId && (this.viewingHistory || this.openScrollMode === 'target')) {
+          if (msg.isMine || msg.systemRef?.key === 'nudge.sent') {
+            void this.pushOwn(msg)
+            return
+          }
+          if (this.viewingHistory) return
+        }
+        if (this.messages[msg.convId]) this.appendConversationMessage(msg.convId, msg)
+        // 消息到达时尚未渲染。由聊天区报告实际可见的末行，避免上翻、加载和切换时提前置读。
       })
       window.pantry.onMsgUpdated((msg) => {
+        readingLatest(msg.convId)?.updates.set(msg.id, msg)
         const list = this.messages[msg.convId]
         const target = list && messageCacheFor(msg.convId, list).byId.get(msg.id)
         if (target) Object.assign(target, msg)
@@ -189,11 +225,19 @@ export const useChatStore = defineStore('chat', {
       window.pantry.onCaptured((message) => this.pushOwn(message))
     },
 
+    reportVisibleTail(id: string | null, seq: number | null): void {
+      this.visibleConvId = id
+      this.visibleTail = seq
+      this.readVisibleConversation()
+    },
+
     readVisibleConversation(): void {
       const id = this.visibleConvId
-      if (id && this.convs.some((c) => c.id === id && c.unread > 0) && isWindowAttended()) {
-        void window.pantry.markRead(id)
-      }
+      const seq = this.visibleTail
+      if (!id || seq === null || id !== this.activeConvId || this.viewingHistory || !isWindowAttended()) return
+      const conv = this.activeConv
+      if (!conv?.unread || seq !== this.messages[id]?.at(-1)?.seq || (conv.lastSeq !== undefined && seq < conv.lastSeq)) return
+      void window.pantry.markRead(id, seq)
     },
 
     /** 仅会话列表具有再次点击收起语义；通知、搜索等入口始终打开。 */
@@ -207,6 +251,7 @@ export const useChatStore = defineStore('chat', {
       this.hiddenConvId = convId
       this.activeConvId = null
       this.highlightId = null
+      this.scrollTarget = null
       this.viewingHistory = false
       this.lastNudge = null
       if (nudgeClearTimer) clearTimeout(nudgeClearTimer)
@@ -224,17 +269,7 @@ export const useChatStore = defineStore('chat', {
       const conv = await window.pantry.openConversation(peerNodeId)
       if (!conv || run !== navigationRun) return
       this.upsertConversation(conv)
-      this.activeConvId = conv.id
-      this.viewingHistory = false
-      // latest 语义 = 必看最新页：即使已缓存（可能是历史搜索上下文窗口或不完整页），
-      // 也重载最新一页，确保贴的"底部"就是真正最新消息（震动 / 通知直达，决议 #133）
-      if (scroll === 'latest' || !this.messages[conv.id]) {
-        const messages = await window.pantry.pageMessages(conv.id, null, 50)
-        if (run !== navigationRun) return
-        this.setConversationMessages(conv.id, messages)
-      }
-      if (run !== navigationRun) return
-      this.requestConversationScroll(scroll)
+      await this.openPage(conv.id, scroll)
     },
 
     /** 按会话 id 打开（会话列表 / 群会话 / 通知跳转通用）：用户主动进入默认看最新（决议 #192）。 */
@@ -246,40 +281,56 @@ export const useChatStore = defineStore('chat', {
         await this.openPeer(convId.slice(7), { scroll }, run)
         return
       }
+      await this.openPage(convId, scroll)
+    },
+
+    async openPage(convId: string, scroll: ConversationOpenScrollMode): Promise<void> {
+      this.openScrollConvId = null
       this.activeConvId = convId
+      this.highlightId = null
+      this.scrollTarget = null
       this.viewingHistory = false
       // latest 入口（通知 / 托盘直达等）重载最新页，不复用可能过期 / 历史的缓存（决议 #133）
-      if (scroll === 'latest' || !this.messages[convId]) {
-        const messages = await window.pantry.pageMessages(convId, null, 50)
-        if (run !== navigationRun) return
-        this.setConversationMessages(convId, messages)
-      }
-      this.requestConversationScroll(scroll)
+      if (scroll === 'latest' || !this.messages[convId]) await this.backToLatest(undefined, navigationRun)
+      else this.requestConversationScroll(scroll)
     },
 
     /** 搜索结果跳转：载入目标前后窗口并短暂高亮（ui-design §6） */
-    async jumpToMessage(convId: string, seq: number, msgId: string): Promise<boolean> {
+    async jumpToMessage(
+      convId: string, seq: number, msgId: string,
+      current: () => boolean = () => true,
+      target: MessageTarget = { id: msgId, historyId: msgId }
+    ): Promise<boolean> {
+      if (!current()) return false
       const run = ++navigationRun
-      const ctx = await window.pantry.getMessageContext(convId, seq)
-      if (run !== navigationRun || !ctx.some(m => m.id === msgId && m.status !== 'recalled')) return false
+      // 引用和返回优先沿用当前这段连续记录，不裁掉已经加载的页。
+      const cached = (target.origin || target.offset !== undefined) && this.activeConvId === convId
+        ? this.getCachedMessage(convId, msgId) : undefined
+      const ctx = cached ? undefined : await window.pantry.getMessageContext(convId, seq)
+      const match = cached ?? ctx?.find(m => m.id === msgId)
+      if (run !== navigationRun || !current() || !match || match.convId !== convId || match.status === 'recalled') return false
       let conv = this.convs.find(c => c.id === convId)
       const single = convId.startsWith('single:')
       if (!conv || (single && this.activeConvId !== convId)) {
         const restored = await window.pantry.openConversation(convId.slice(single ? 7 : 6), single ? 'single' : 'group')
-        if (!restored || run !== navigationRun) return false
+        if (!restored || run !== navigationRun || !current()) return false
         this.upsertConversation(restored)
         conv = restored
       }
       if (this.pendingRemoval?.convId === convId) this.undoRemoveConversation()
       this.hiddenConvId = null
       this.activeConvId = convId
-      this.setConversationMessages(convId, ctx)
-      const tail = ctx[ctx.length - 1]
-      this.viewingHistory = tail.ts < conv.lastTs
+      if (ctx) {
+        this.setConversationMessages(convId, ctx)
+        const tail = ctx[ctx.length - 1]
+        this.viewingHistory = conv.lastSeq === undefined ? tail.ts < conv.lastTs : tail.seq < conv.lastSeq
+      }
+      this.scrollTarget = target
       this.highlightId = msgId
       this.requestConversationScroll('target')
+      const scrollRun = this.openScrollRun
       setTimeout(() => {
-        if (run === navigationRun && this.highlightId === msgId) this.highlightId = null
+        if (scrollRun === this.openScrollRun && this.highlightId === msgId) this.highlightId = null
       }, 2600)
       return true
     },
@@ -301,29 +352,77 @@ export const useChatStore = defineStore('chat', {
       const source = this.getCachedMessage(convId, msgId) ?? await this.getMessageById(msgId)
       return source?.convId === convId ? source : null
     },
-    async jumpToMessageById(convId: string, msgId: string): Promise<void> {
-      if (this.activeConvId !== convId) return
+    async jumpToMessageById(convId: string, msgId: string, origin?: QuoteOrigin, current: () => boolean = () => true): Promise<boolean> {
+      if (this.activeConvId !== convId || !current()) return false
       const run = ++navigationRun
       const source = await this.getConversationMessage(convId, msgId)
-      if (!source || run !== navigationRun || this.activeConvId !== convId) return
-      await this.jumpToMessage(convId, source.seq, msgId)
+      if (!source || source.status === 'recalled' || run !== navigationRun || this.activeConvId !== convId) return false
+      return this.jumpToMessage(convId, source.seq, msgId, current, { id: msgId, origin })
     },
 
-    async backToLatest(): Promise<void> {
+    async returnFromQuote(current: () => boolean = () => true): Promise<boolean> {
+      const origin = this.scrollTarget?.origin
+      const id = this.activeConvId
+      if (!origin || !id) return false
+      return this.jumpToMessage(id, origin.seq, origin.id, current,
+        { id: origin.id, offset: origin.offset, historyId: origin.historyId })
+    },
+
+    showLatest(): void {
+      if (this.viewingHistory) return
+      ++navigationRun
+      this.requestConversationScroll('latest')
+    },
+
+    async backToLatest(sent?: MessageView, openingRun?: number): Promise<void> {
       const convId = this.activeConvId
       if (!convId) return
-      const run = ++navigationRun
-      const messages = await window.pantry.pageMessages(convId, null, 50)
+      const pending = readingLatest(convId)
+      if (pending) {
+        if (sent) pending.arrivals.set(sent.id, sent)
+        await pending.page
+        return
+      }
+      // 自动刷新沿用发言时的导航，不能取消用户随后发起的会话切换或搜索。
+      const run = openingRun ?? (sent ? navigationRun : ++navigationRun)
+      const read: LatestRead = {
+        convId, run, arrivals: new Map(), updates: new Map(),
+        page: window.pantry.pageMessages(convId, null, 50).catch(() => null)
+      }
+      if (sent) read.arrivals.set(sent.id, sent)
+      latestRead = read
+      const messages = await read.page
+      if (latestRead === read) latestRead = undefined
       if (run !== navigationRun || this.activeConvId !== convId) return
-      this.setConversationMessages(convId, messages)
+      if (!messages) {
+        // 发送已经成功。保留原页和“回到最新”，不要让输入框恢复草稿导致重复发送。
+        this.viewingHistory = true
+        return
+      }
+      const rows = new Map(messages.map(m => [m.id, m]))
+      const tail = messages[messages.length - 1]?.seq ?? 0
+      for (const m of read.arrivals.values()) {
+        if (m.seq > tail && !rows.has(m.id)) rows.set(m.id, m)
+      }
+      for (const [id, changes] of read.updates) {
+        const row = rows.get(id)
+        if (row) Object.assign(row, changes)
+      }
+      this.setConversationMessages(convId, [...rows.values()].sort((a, b) => a.seq - b.seq))
       this.viewingHistory = false
+      this.highlightId = null
       this.requestConversationScroll('latest')
     },
 
     requestConversationScroll(mode: ConversationOpenScrollMode): void {
+      if (mode !== 'target') {
+        this.highlightId = null
+        this.scrollTarget = null
+      }
       this.openScrollMode = mode
       this.openScrollRun += 1
       const id = this.activeConvId
+      this.openScrollConvId = id
       if (id && this.messages[id]) messageCacheFor(id, this.messages[id]).lastUsed = ++cacheUse
       this.pruneInactiveMessages()
     },
@@ -352,6 +451,12 @@ export const useChatStore = defineStore('chat', {
     },
 
     appendConversationMessage(convId: string, msg: MessageView): boolean {
+      const pending = readingLatest(convId)
+      if (pending) {
+        if (pending.arrivals.has(msg.id)) return false
+        pending.arrivals.set(msg.id, msg)
+        return true
+      }
       const list = (this.messages[convId] ??= [])
       const cache = messageCacheFor(convId, list)
       if (cache.ids.has(msg.id)) return false
@@ -382,6 +487,8 @@ export const useChatStore = defineStore('chat', {
     },
 
     updateConversationMessageStatus(convId: string, msgId: string, status: MessageView['status']): void {
+      const pending = readingLatest(convId)
+      if (pending) pending.updates.set(msgId, { ...pending.updates.get(msgId), status })
       const list = this.messages[convId]
       if (!list) return
       const target = messageCacheFor(convId, list).byId.get(msgId)
@@ -449,7 +556,7 @@ export const useChatStore = defineStore('chat', {
       delete this.messages[pending.convId]
       dropMessageCache(pending.convId)
       delete this.scrollPositions[pending.convId]
-      delete this.drafts[pending.convId]
+      this.drafts.remove(pending.convId)
     },
 
     clearRemovalTimers(): void {
@@ -478,11 +585,12 @@ export const useChatStore = defineStore('chat', {
     async send(text: string, mentions: string[] = [], replyTo?: string): Promise<boolean> {
       const conv = this.activeConv
       if (!conv) return false
+      const run = navigationRun
       const view =
         conv.type === 'group'
           ? await window.pantry.sendGroupText(conv.peerId, text, mentions, replyTo)
           : await window.pantry.sendText(conv.peerId, text, replyTo)
-      return this.pushOwn(view)
+      return this.pushOwn(view, run)
     },
 
     async resend(msgId: string): Promise<void> {
@@ -502,13 +610,15 @@ export const useChatStore = defineStore('chat', {
     async sendPk(game: PkGame): Promise<boolean> {
       const conv = this.activeConv
       if (!conv) return false
-      return this.pushOwn(await window.pantry.sendPk(conv.id, game))
+      const run = navigationRun
+      return this.pushOwn(await window.pantry.sendPk(conv.id, game), run)
     },
 
     async forward(msgId: string, targets: ForwardTarget[]): Promise<ForwardResult> {
+      const run = navigationRun
       const result = await window.pantry.forwardMessage(msgId, targets)
       for (const msg of result.messages) {
-        if (this.messages[msg.convId]) this.appendConversationMessage(msg.convId, msg)
+        await this.pushOwn(msg, run)
       }
       return result
     },
@@ -517,47 +627,61 @@ export const useChatStore = defineStore('chat', {
     async sendFilePaths(paths: string[], target?: ConversationView): Promise<boolean> {
       const conv = target ?? this.activeConv
       if (!conv) return false
+      const run = navigationRun
       const view =
         conv.type === 'group'
           ? await window.pantry.offerGroupFiles(conv.peerId, paths)
           : await window.pantry.offerFiles(conv.peerId, paths)
-      return this.pushOwn(view)
+      return this.pushOwn(view, run)
     },
 
     /** 磁盘图片按图片消息发送（拖拽图片/选择器） */
     async sendImagePath(path: string, target?: ConversationView): Promise<boolean> {
       const conv = target ?? this.activeConv
       if (!conv) return false
+      const run = navigationRun
       const view =
         conv.type === 'group'
           ? await window.pantry.offerGroupImagePath(conv.peerId, path)
           : await window.pantry.offerImagePath(conv.peerId, path)
-      return this.pushOwn(view)
+      return this.pushOwn(view, run)
     },
 
     /** 粘贴的图片字节（截图 Ctrl+V） */
     async sendImageBytes(name: string, bytes: ArrayBuffer, tableText?: TableTextMeta): Promise<boolean> {
       const conv = this.activeConv
       if (!conv) return false
+      const run = navigationRun
       const view =
         conv.type === 'group'
           ? await window.pantry.sendGroupImageBytes(conv.peerId, name, bytes, tableText)
           : await window.pantry.sendImageBytes(conv.peerId, name, bytes, tableText)
-      return this.pushOwn(view)
+      return this.pushOwn(view, run)
     },
 
     /** 发送收藏的表情包（单聊 / 群聊均复用图片传输通道） */
     async sendSticker(stickerId: string): Promise<boolean> {
       const conv = this.activeConv
       if (!conv) return false
+      const run = navigationRun
       const view = await window.pantry.sendSticker(conv.peerId, stickerId, conv.type === 'group')
-      return this.pushOwn(view)
+      return this.pushOwn(view, run)
     },
 
-    pushOwn(view: MessageView | null): boolean {
+    async pushOwn(view: MessageView | null, run = navigationRun): Promise<boolean> {
       if (!view) return false
+      const pending = readingLatest(view.convId)
+      if (pending) {
+        pending.arrivals.set(view.id, view)
+        await pending.page
+        return true
+      }
+      if (view.convId === this.activeConvId && (this.viewingHistory || this.openScrollMode === 'target')) {
+        if (run === navigationRun) await this.backToLatest(view)
+        return true
+      }
       if (this.messages[view.convId]) this.appendConversationMessage(view.convId, view)
-      if (view.convId === this.activeConvId) {
+      if (view.convId === this.activeConvId && run === navigationRun) {
         this.viewingHistory = false
         this.requestConversationScroll('latest')
       }

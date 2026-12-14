@@ -345,11 +345,13 @@ share_grants(node_id TEXT PK, mode TEXT, updated_ts INT)   -- v14：共享文件
 - 普通文件领取期限（决议 #263）由 `transfers.expires_at` 持久化，私聊和群聊同为发送时刻 +24 小时；图片、表情和更新传输写 0。出站源文件的 `{fileId,absPath,size}` 清单只写本机 `outgoing_file_manifests`，不进入聊天消息、协议日志或迁移备份；同一群消息的多条点对点 transfer 共用 `msg_id` 对应的一份 manifest。入站 transfer 的受检相对路径计划保存在既有 `files` JSON 里，使期限内重启仍可恢复断点上下文。启动时恢复未过期记录、清理孤立 manifest；逾期或旧记录缺少恢复上下文时安全收口。领取期限只允许到期前开始/恢复，已经建立的当前 TCP 拉取可完成；该尝试失败或重启中断时再按截止时间决定 `failed` 或 `expired`。
 - 共享文件柜（决议 #271–#277）的**按联系人例外**存 v14 新表 `share_grants`，主键为对端 nodeId，`mode` 取 `off|read|write`，只保存与默认档不同的例外行（改回"跟随默认"即删行）。选它而不是塞进 `config.json`：例外与 `peers` 同域，设置页要按显示名 / 在线状态渲染表格，直接 `LEFT JOIN peers` 即可；config 每次全量原子写，不适合承载条数不定的记录。**共享根路径与默认档不进 SQLite**，见 §6 的 `config.fileCabinet`。文件柜的上传下载**复用 `transfers` 表**，只在既有 `files` JSON 里带上 `purpose:'share-get'|'share-put'` 供传输记录区分来源，**不新增列**；这类 transfer 的 `msg_id` 为空、`expires_at` 写 0（不套决议 #263 的领取期限）。"有人上传到我的文件柜"的提示复用 `messages(kind='system')` 写入该联系人的单聊会话，不进 FTS、不新增表。目录列表快照只在 `ShareService` 内存里按 `SHARE_SNAPSHOT_TTL` 存活，**不落库**。
 - 内网通兼容联系人（决议 #194/#195）不得直接混入主协议 `peers` 语义。首版可仅在内存维护 `CompatPeer`；若需要跨重启保留最近发现节点，新增独立 `compat_peers` 表，键为 `compat_id = ipmsg:<host>:<port>:<user>:<hostName>`，只保存昵称、主机名、IP、端口、编码、兼容能力、在线时间与来源，不参与主协议 `node_id`、profileRev、caps、gossip 或补发队列。实验附件 offer 使用独立 `compat_file_offers`，不得复用茶话间 `transfers` 的自动接收、直接发送、媒体撤回和自更新语义。
-- 中文搜索：FTS5 不会切中文词 → **入库时把 `text` 按字拆开以空格连接**写入 fts 表，查询同样按字拆 + `"…"` 短语匹配；文件名/联系人走 `LIKE %…%`（千级数据量足够）。会话内历史搜索固定带 `conv_id` 范围，直接在 `messages` 上按 `kind/content/file_ref/ts` 白名单条件查询：关键词匹配 `content` 与 `file_ref` 展示名，图片/文件/日期筛选只影响本地 SQLite 查询，不产生协议报文或数据库迁移；空关键词允许返回当前会话最近记录，仍受类型、日期与 limit 约束；图片/文件命中返回解析后的 `FileRefView`，渲染层仅用 `transferId` 走既有 `pantry-img://` 安全协议显示缩略图，不暴露本地保存路径。
+- 普通聊天搜索（v0.74.0）使用 v20 的两个局部索引。`idx_messages_recent` 按时间和序号读取未撤回记录。`idx_messages_files` 仅收录未撤回附件的时间、序号、消息 ID 和可见文件名。文件名从 `file_ref.name` 或旧格式正文提取。分页用时间、序号和 ID 降序消除并列。单会话仍按会话范围查询，图片预览使用 `transferId` 和既有安全协议。
 - 定时清理（启动 + 每小时）：`dedup` 超 24h、`send_queue` 超 7 天或单 peer 超 200 条（裁剪时回推 UI 标失败）；启动时将残留 `sending` 态消息复位为失败（可点重发），杜绝"永远转圈"。
 - 迁移：`PRAGMA user_version` 递增 + 顺序执行迁移脚本；导入/迁移目录前自动备份 db 文件。
 
-全局消息搜索（决议 #297）在一次 FTS MATCH 中聚合各会话：text/pk 贡献计数与排序时间，所有匹配类型贡献最大 seq；摘要按 `idx_messages_conv_seq` 读取。相同会话/seq 若非唯一则使用原 MATCH + seq 降序查询，保留历史选择行为。原分词、文件 LIKE、排序/条数与会话内搜索保持，无新增迁移。
+「全部聊天」跨会话查关键词时，先尝试在近期 512 条中取满一页。未满时，纯汉字关键词用 FTS5 按字短语筛选，逐词复核原文。候选超过 2,048 条或没有适用的关键词时，顺序扫描正文。附件单独匹配展示名，再与正文合并排序。近期窗口和候选探测都不限制实际结果数。全局概览统计所有命中的正文及 PK 消息，摘要选择最新一条。升级时补录缺少全文索引的旧中文消息，后续写入、撤回及删除与索引在同一事务内提交。
+
+主窗口从已订阅的只读通讯录快照匹配联系人，历史请求传入 `history` 跳过重复的联系人筛选。省略该参数的调用保留原有搜索范围。内网通对比完整的资料和当前会话消息，数据未变时复用上一次结果。其他会话的摘要更新无需重新排序通讯录或重读当前聊天。
 
 ## 6. 数据目录
 
@@ -405,19 +407,22 @@ share_grants(node_id TEXT PK, mode TEXT, updated_ts INT)   -- v14：共享文件
 
 ## 8. 导出 / 导入
 
-**备份包 `.pantry-bak`**（即 zip）：
+**备份包 `.pantry-bak`** 使用 ZIP 格式。确认前保留消息和资料快照，仅检查媒体的文件属性或数据库长度。确认后分块写入目标目录中的临时文件，普通媒体复用 256 KiB 缓冲区，内网通图片按条读取。损坏的可选头像会跳过，清单记录实际数量。若源文件被替换或丢失，导出中止。逐项回读复核 CRC32 并同步到磁盘后再替换目标文件。导出仍为同步操作。导入仍一次读取整个文件，因此单包限制为 2 GiB 减 1 字节、最多 65,535 个条目。
 
 ```
 manifest.json    # {formatVer, exportedBy: nodeId, nick, avatarHash?, range, counts}
-messages.jsonl   # 一行一条（流式读写，不怕大）
-peers.json / groups.json / stickers.json
+messages.jsonl   # 一行一条
+conversations.jsonl / peers.jsonl / groups.jsonl / stickers.jsonl / transfers.jsonl
 media/transfers/... # 消息引用的图片/表情媒体；普通文件不打包（仅保留文件名记录）
 media/stickers/...  # 自定义表情包媒体
 media/avatars/...   # 本机、联系人或群引用的受管 192×192 WebP 头像
 ```
 
 - **导入身份映射**（决议 #19）：`is_mine=1` 的消息 `sender_id` → 重写为本机 nodeId；其余保持原值。peer 资料按 `last_seen` 新者胜合并。
-- 去重：`INSERT OR IGNORE`（消息主键即协议 msgId）；媒体按备份条目恢复到当前用户数据目录，后续可再做 sha256 级复用。
+- 先按 ZIP 中央目录逐项检查解压长度和 CRC32。校验失败即停止，数据库、头像和媒体目录均不写入。
+- 消息按原 ID 去重。自己发出的普通私聊文本保留已送达、失败、已撤回和已取消状态。备份不含补发队列，排队中或发送中的文本导入后显示“送达未确认”，仅在手动重发时按原 ID 投递。
+- 磁盘数据库打开失败时仍可使用临时内存库收发消息，确认只代表本次会话内写入成功。主窗口提示退出前导出备份。
+- 按传输或表情 ID 复用已有文件。已完成的图片、表情或自定义表情文件缺失时，在当前用户的受管目录内补齐并更新路径。导入事务失败时清理本次新建的文件，提交成功后再恢复头像。
 - 阅读导出：HTML（内联样式+缩略图，单文件夹自包含）/ TXT（纯文本）。
 - 当前实现使用自写 store/deflate ZIP 读写器，不引入额外依赖；导出/导入在主进程同步执行，首个 P1 版本以可迁移为先，大库进度条与 importPreview 留 v1.0 打磨。
 

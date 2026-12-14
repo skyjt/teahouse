@@ -849,6 +849,9 @@ export class FilesService extends EventEmitter {
 
   async cancel(transferId: string): Promise<void> {
     this.expireTransferIfDue(transferId)
+    // 卡片显示的进度可能已过时，迟到的取消不能改写接收结果或清除重试上下文。
+    const row = this.deps.transferRepo.get(transferId)
+    if (!row || (row.status !== 'offering' && row.status !== 'accepted')) return
     const out = this.outgoing.get(transferId)
     const inc = this.incoming.get(transferId)
     const peerId = out?.peerId ?? inc?.peerId

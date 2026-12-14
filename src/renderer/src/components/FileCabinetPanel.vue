@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr } from '../utils/i18n'
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { SHARE_DIR_MAX_ENTRIES } from '../../../shared/protocol'
 import { useShareBrowser } from '../utils/share-browser'
 import { formatBytes } from '../utils/format'
@@ -19,6 +19,8 @@ const {
   toggleAll, togglePick, download, upload, cancelTransfer: cancelDownload
 } = browser
 const dragActive = ref(false)
+const uploadHint = computed(() => tr('上传的文件会按你的名字归入对方文件柜。'))
+const downloadHint = computed(() => tr('下载默认落到「文件保存位置」下的「文件柜-对方名称」，也可以「另存为」自选目录。'))
 
 function onScroll(event: Event): void {
   // 翻页失败后暂停自动续拉，保留已加载条目供用户重试。
@@ -117,10 +119,11 @@ onUnmounted(stopTransfer)
       </button>
     </div>
 
-    <div v-if="canUpload" class="actions upload-actions" :title="tr('上传的文件会按你的名字归入对方文件柜。')">
-      <button class="ghost" :disabled="uploading" @click="upload(true)">{{ tr('上传文件夹') }}</button>
-      <button class="ghost" :disabled="uploading" @click="upload(false)">{{ tr('上传文件') }}</button>
+    <div v-if="canUpload" class="actions upload-actions tool-wrap" :data-tip="uploadHint">
+      <button class="ghost" :aria-description="uploadHint" :disabled="uploading" @click="upload(true)">{{ tr('上传文件夹') }}</button>
+      <button class="ghost" :aria-description="uploadHint" :disabled="uploading" @click="upload(false)">{{ tr('上传文件') }}</button>
     </div>
+    <div v-if="dragActive && canUpload" class="hint" role="status">{{ uploadHint }}</div>
 
     <div v-if="loading" class="hint">{{ tr('正在读取…') }}</div>
     <div v-else-if="failReason" class="hint error">
@@ -150,11 +153,12 @@ onUnmounted(stopTransfer)
             type="checkbox"
             :checked="picked.has(entry.name)"
             :aria-label="tr('勾选 {0}', { 0: entry.name })"
+            :aria-description="entry.isDir ? tr('双击进文件夹') : undefined"
             @click.stop
             @change="togglePick(entry.name)"
           />
           <FileTypeIcon class="row-icon" :name="entry.name" :dir="entry.isDir" :size="20" />
-          <span class="row-name" :title="entry.name">{{ entry.name }}</span>
+          <span class="row-name" :title="entry.isDir ? entry.name + '\n' + tr('双击进文件夹') : entry.name">{{ entry.name }}</span>
           <span class="row-size">{{ entry.isDir ? '' : formatBytes(entry.size) }}</span>
         </div>
         <div v-if="loadingMore" class="hint small">{{ tr('正在加载更多…') }}</div>
@@ -183,18 +187,12 @@ onUnmounted(stopTransfer)
       >{{ tr('打开位置') }}</button>
     </div>
 
-    <footer v-if="!loading && !failReason" class="panel-foot">
-      <div class="foot-row">
-        <span class="foot-sum">
-          <template v-if="pickedCount > 0">{{ tr('已选') }}<b>{{ pickedCount }}</b>{{ tr('项') }}</template>
-          <template v-else-if="!failReason">{{ tr('双击进文件夹') }}</template>
-        </span>
-        <div v-if="pickedCount" class="actions">
-          <button class="ghost" :disabled="downloading" @click="download(true)">{{ tr('另存为') }}</button>
-          <button class="primary" :disabled="downloading" @click="download(false)">{{ tr('下载（{0}）', { 0: pickedCount }) }}</button>
-        </div>
+    <footer v-if="!loading && !failReason && entries.length" class="panel-foot" :class="{ idle: !pickedCount }">
+      <span class="foot-sum" role="status">{{ tr('已选 {0} 项', { 0: pickedCount }) }}</span>
+      <div class="actions tool-wrap" :data-tip="downloadHint">
+        <button class="ghost" :aria-description="downloadHint" :disabled="downloading" @click="download(true)">{{ tr('另存为') }}</button>
+        <button class="primary" :aria-description="downloadHint" :disabled="downloading" @click="download(false)">{{ tr('下载（{0}）', { 0: pickedCount }) }}</button>
       </div>
-      <p v-if="canUpload" class="foot-note">{{ tr('上传的文件会按你的名字归入对方文件柜。') }}</p>
     </footer>
   </aside>
 </template>
@@ -439,16 +437,10 @@ onUnmounted(stopTransfer)
 
 .panel-foot {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--line);
-}
-
-.foot-row {
-  display: flex;
   align-items: center;
   gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
 }
 
 .foot-sum {
@@ -458,17 +450,17 @@ onUnmounted(stopTransfer)
   color: var(--text-3);
 }
 
-.foot-sum b {
-  color: var(--text-1);
+/* 与主窗一致，选中时不改变末行的可点击区域。 */
+.panel-foot.idle { visibility: hidden; }
+
+.actions::after {
+  left: auto;
+  right: 0;
+  max-width: 240px;
+  transform: none;
 }
 
-.foot-note {
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--text-3);
-}
-
-.upload-actions { padding: 4px 8px; }
+.upload-actions { align-self: flex-end; margin: 4px 8px; }
 
 .actions {
   flex-shrink: 0;

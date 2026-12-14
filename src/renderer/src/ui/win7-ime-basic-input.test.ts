@@ -48,7 +48,7 @@ describe('Win7 搜狗系统字体原子表情编辑器', () => {
     )
     expect(chatPaneSource).toContain('function inputSelectionRange()')
     expect(chatPaneSource).toContain('function setInputSelection(start: number, end = start)')
-    expect(chatPaneSource).toContain('if (mode === \'ctrlEnter\' && !modified && props.win7ImeCompat)')
+    expect(chatPaneSource).toContain('chatEnterAction(event, settings.value?.sendKey, props.win7ImeCompat)')
   })
 
   it('composition 期间不重建 DOM，并拦截候选确认键', () => {

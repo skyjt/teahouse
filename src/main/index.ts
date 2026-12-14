@@ -1,4 +1,5 @@
 import { RangeScanScheduler } from './services/range-scan'
+import { DEFAULT_APPEARANCE, isAccentColor, isMessageDensity } from '../shared/appearance'
 import { accessReceivedFile } from './services/received-file-actions'
 import { sanitizeDirName, sanitizeRelPath } from './util/sanitize'
 import type { ReceivedFileResult } from '../shared/ipc'
@@ -49,6 +50,7 @@ import {
   DEFAULT_CAPTURE_SHORTCUT,
   DEFAULT_SHOWHIDE_SHORTCUT,
   IpcChannels,
+  MAX_FORWARD_TARGETS,
   IpcEvents,
   type AvatarSourcePick,
   type AppInfo,
@@ -876,7 +878,7 @@ if (!gotLock) {
   }
 
   function syncMainWindowZoom(): void {
-    applyWindowZoom(mainWindow?.webContents, appState?.config.fontScale ?? 100)
+    applyWindowZoom(mainWindow?.webContents, appState?.config.fontScale ?? DEFAULT_APPEARANCE.fontScale)
   }
 
   /**
@@ -928,13 +930,20 @@ if (!gotLock) {
     return Object.keys(out).length > 0 ? out : undefined
   }
 
-  function normalizeConversationSearch(input: unknown): ConversationSearchOptions | null {
+  function validNwtHistoryKey(key: unknown): key is string {
+    return typeof key === 'string' && key.length <= 64 &&
+      (isIPv4(key) || (currentNwtMode() === 'native' && /^(nwt|group):[0-9a-f]{32}$/.test(key)))
+  }
+
+  function normalizeConversationSearch(input: unknown, forNwt = false): ConversationSearchOptions | null {
     if (typeof input !== 'object' || input === null) return null
     const raw = input as Record<string, unknown>
     if (raw.convId !== null && (typeof raw.convId !== 'string' || !raw.convId.trim() || raw.convId.length > 128)) {
       return null
     }
     if (typeof raw.query !== 'string' || raw.query.length > 128) return null
+    if (forNwt && (!validNwtHistoryKey(raw.convId) || raw.query.includes('\0') ||
+        (raw.kind !== 'all' && raw.kind !== 'message' && raw.kind !== 'file'))) return null
     const kind =
       raw.kind === 'image' || raw.kind === 'file' || raw.kind === 'message' ? raw.kind : 'all'
     const out: ConversationSearchOptions = {
@@ -942,27 +951,28 @@ if (!gotLock) {
       query: raw.query,
       kind
     }
+    if (raw.before !== undefined) {
+      if (!raw.before || typeof raw.before !== 'object') return null
+      const cursor = raw.before as Record<string, unknown>
+      if (typeof cursor.ts !== 'number' || !Number.isSafeInteger(cursor.ts) ||
+          typeof cursor.seq !== 'number' || !Number.isSafeInteger(cursor.seq) || (forNwt && cursor.seq <= 0) ||
+          typeof cursor.msgId !== 'string' || !cursor.msgId || cursor.msgId.length > (forNwt ? 4096 : 256)) return null
+      out.before = { ts: cursor.ts, seq: cursor.seq, msgId: cursor.msgId }
+    }
+    if (typeof raw.limit === 'number' && Number.isInteger(raw.limit)) {
+      out.limit = Math.max(1, Math.min(raw.limit, 100))
+    }
+    if (forNwt) return out
     if (raw.senderId !== undefined) {
       if (typeof raw.senderId !== 'string' || !raw.senderId || raw.senderId.length > 128) return null
       out.senderId = raw.senderId
     }
     if (raw.fromMe === true) out.fromMe = true
-    if (raw.before !== undefined) {
-      if (!raw.before || typeof raw.before !== 'object') return null
-      const cursor = raw.before as Record<string, unknown>
-      if (typeof cursor.ts !== 'number' || !Number.isSafeInteger(cursor.ts) ||
-          typeof cursor.seq !== 'number' || !Number.isSafeInteger(cursor.seq) ||
-          typeof cursor.msgId !== 'string' || !cursor.msgId || cursor.msgId.length > 256) return null
-      out.before = { ts: cursor.ts, seq: cursor.seq, msgId: cursor.msgId }
-    }
     if (typeof raw.fromTs === 'number' && Number.isFinite(raw.fromTs) && raw.fromTs >= 0) {
       out.fromTs = Math.floor(raw.fromTs)
     }
     if (typeof raw.toTs === 'number' && Number.isFinite(raw.toTs) && raw.toTs >= 0) {
       out.toTs = Math.floor(raw.toTs)
-    }
-    if (typeof raw.limit === 'number' && Number.isInteger(raw.limit)) {
-      out.limit = Math.max(1, Math.min(raw.limit, 100))
     }
     return out
   }
@@ -1410,6 +1420,7 @@ if (!gotLock) {
       try {
         db = openMemoryDatabase()
         databaseMode = 'memory'
+        netState.temporaryStorage = true
         diagnostics.record('store.open', { status: 'ready', kind: 'memory' })
       } catch (err2) {
         diagnostics.record('store.open', { status: 'failed', kind: 'memory' }, err2)
@@ -2081,6 +2092,26 @@ if (!gotLock) {
       return currentNwtHistory()?.page(key, before)
     }
   })
+  function requireNwtHistory(sender: WebContents, mode: unknown): NwtHistory {
+    const history = currentNwtHistory()
+    if (!trustedMainNwtSender(sender) || isQuitting || mode !== currentNwtMode() || !history) {
+      throw new Error('nwt-history-unavailable')
+    }
+    return history
+  }
+  ipcMain.handle(IpcChannels.nwtHistorySearch, (event, mode: unknown, options: unknown) => {
+    const history = requireNwtHistory(event.sender, mode)
+    const clean = normalizeConversationSearch(options, true)
+    if (!clean) throw new Error('invalid-nwt-search')
+    return history.search(clean)
+  })
+  ipcMain.handle(IpcChannels.nwtMessageContext, (event, mode: unknown, key: unknown, msgId: unknown) => {
+    const history = requireNwtHistory(event.sender, mode)
+    if (!validNwtHistoryKey(key) || typeof msgId !== 'string' || !msgId || msgId.length > 4096) {
+      throw new Error('invalid-nwt-context')
+    }
+    return history.context(key, msgId)
+  })
   ipcMain.handle(IpcChannels.nwtChatSetting, (event, mode: unknown, key: unknown, setting: unknown, enabled: unknown) => {
     if (!trustedMainNwtSender(event.sender) || isQuitting || mode !== currentNwtMode() || typeof key !== 'string' ||
         key.length > 64 || typeof enabled !== 'boolean' || (setting !== 'pinned' && setting !== 'muted' && setting !== 'hidden')) return false
@@ -2242,8 +2273,10 @@ if (!gotLock) {
     return chat?.openConversation(peerId) ?? null
   })
 
-  ipcMain.handle(IpcChannels.convMarkRead, (_event, convId: unknown) => {
-    if (typeof convId === 'string' && convId.length <= 128) chat?.markRead(convId)
+  ipcMain.handle(IpcChannels.convMarkRead, (_event, convId: unknown, lastSeq: unknown) => {
+    if (typeof convId !== 'string' || convId.length > 128) return
+    if (lastSeq !== undefined && (typeof lastSeq !== 'number' || !Number.isSafeInteger(lastSeq) || lastSeq < 0)) return
+    chat?.markRead(convId, lastSeq)
   })
 
   ipcMain.handle(IpcChannels.convPin, (_event, convId: unknown, pinned: unknown) => {
@@ -2309,7 +2342,7 @@ if (!gotLock) {
     if (typeof msgId !== 'string' || msgId.length === 0 || msgId.length > 64) {
       return { ok: 0, total: 0, messages: [] }
     }
-    if (!Array.isArray(targets) || targets.length === 0 || targets.length > 50) {
+    if (!Array.isArray(targets) || targets.length === 0 || targets.length > MAX_FORWARD_TARGETS) {
       return { ok: 0, total: 0, messages: [] }
     }
     const clean: ForwardTarget[] = []
@@ -2327,7 +2360,7 @@ if (!gotLock) {
 
   function settingsView(): SettingsView {
     const c = appState?.config
-    const fontScale = c && (c.fontScale === 110 || c.fontScale === 125) ? c.fontScale : 100
+    const fontScale = c && (c.fontScale === 110 || c.fontScale === 125) ? c.fontScale : DEFAULT_APPEARANCE.fontScale
     const sound =
       c?.sound === 'drop' || c?.sound === 'wood' || c?.sound === 'ding' ? c.sound : 'none'
     return {
@@ -2352,7 +2385,9 @@ if (!gotLock) {
       autoLaunch: c?.autoLaunch !== false,
       closeToTray: c?.closeToTray !== false,
       language: c?.language ?? 'zh-CN',
-      theme: c?.theme === 'dark' ? 'dark' : 'light',
+      theme: c?.theme === 'dark' ? 'dark' : DEFAULT_APPEARANCE.theme,
+      accentColor: c?.accentColor ?? DEFAULT_APPEARANCE.accentColor,
+      messageDensity: c?.messageDensity ?? DEFAULT_APPEARANCE.messageDensity,
       fontScale,
       showMessagePreview: c?.showMessagePreview !== false,
       allowDirectFileSend: c?.allowDirectFileSend !== false,
@@ -2990,7 +3025,7 @@ if (!gotLock) {
         const { response } = await dialog.showMessageBox(owner, {
           type: 'question',
           message: exportOptions ? tr('导出所选记录') : tr('完整迁移备份'),
-          detail: tr('将包含 {0} 段会话、{1} 条消息、{2} 名联系人、{3} 个讨论组和 {4} 个媒体文件。', {
+          detail: tr('将包含 {0} 段会话、{1} 条消息、{2} 名联系人、{3} 个讨论组和最多 {4} 个媒体文件。', {
             0: counts.conversations, 1: counts.messages, 2: counts.peers, 3: counts.groups, 4: counts.media
           }),
           buttons: [tr('取消'), tr('继续')], defaultId: 1, cancelId: 0
@@ -3009,6 +3044,9 @@ if (!gotLock) {
         return result.filePath
       } catch (err) {
         console.warn('[porter] 导出失败：', err)
+        if (err instanceof Error && ['backup-source-changed', 'backup-target-conflict', 'zip-too-large', 'zip-too-many-entries'].includes(err.message)) {
+          throw new Error(err.message)
+        }
         throw new Error('export-failed')
       }
     }
@@ -3060,6 +3098,7 @@ if (!gotLock) {
       return imported
     } catch (err) {
       console.warn('[porter] 导入失败：', err)
+      if (err instanceof Error && err.message.startsWith('bad-zip:')) throw new Error('backup-corrupt')
       const code = (err as NodeJS.ErrnoException).code
       if (code === 'EACCES' || code === 'EPERM') throw new Error('backup-permission-denied')
       if (code === 'ENOSPC' || code === 'SQLITE_FULL') throw new Error('backup-storage-full')
@@ -3128,6 +3167,8 @@ if (!gotLock) {
       if (typeof p.closeToTray === 'boolean') clean.closeToTray = p.closeToTray
       if (isLanguage(p.language)) clean.language = p.language
       if (p.theme === 'light' || p.theme === 'dark') clean.theme = p.theme
+      if (isAccentColor(p.accentColor)) clean.accentColor = p.accentColor
+      if (isMessageDensity(p.messageDensity)) clean.messageDensity = p.messageDensity
       if (p.fontScale === 100 || p.fontScale === 110 || p.fontScale === 125) {
         clean.fontScale = p.fontScale
       }
@@ -3642,12 +3683,12 @@ if (!gotLock) {
     )
   })
 
-  ipcMain.handle(IpcChannels.searchQuery, (_event, query: unknown) => {
+  ipcMain.handle(IpcChannels.searchQuery, (_event, query: unknown, scope: unknown) => {
     if (typeof query !== 'string' || query.length > 128) {
       return { peers: [], messageGroups: [], files: [] }
     }
     if (!search) throw new Error('Local search is unavailable')
-    return search.query(query)
+    return search.query(query, scope === 'history' ? scope : undefined)
   })
 
   ipcMain.handle(IpcChannels.msgSearchSenders, (_event, convId: unknown) => {

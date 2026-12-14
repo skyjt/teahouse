@@ -1,44 +1,40 @@
-.sep {
+/* 两种会话共用一份消息样式，限定在聊天记录区内。 */
+.msgs .sep {
   font-variant-numeric: tabular-nums;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--text-3);
-  margin: 4px 0 14px;
+  margin: 16px 0 12px;
 }
-.sep::before, .sep::after {
-  content: '';
-  width: 28px;
-  height: 1px;
-  background: var(--control-edge);
-}
+.msgs .sep:first-child { margin-top: 0; }
 
-.row {
+.msgs .row {
   display: flex;
   align-items: flex-end;
-  gap: 9px;
-  margin: 10px 0;
+  gap: 2px 9px;
+  margin-top: var(--msg-gap, 14px);
 }
 
-.row.mine {
+.msgs .row.continues + .row { margin-top: var(--msg-joined-gap, 5px); }
+.msgs .row.mine {
   flex-direction: row-reverse;
 }
 
-.msg-avatar {
-  width: 30px;
-  height: 30px;
+.msgs .msg-avatar {
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   display: grid;
   place-items: center;
   font-size: 13px;
-  flex: 0 0 30px;
+  flex: 0 0 32px;
   align-self: flex-start;
-  margin-top: 18px;
+  margin-top: 21px;
 }
 
-.message-stack {
+.msgs .message-stack {
   max-width: 68%;
   display: flex;
   flex-direction: column;
@@ -47,32 +43,50 @@
   flex-shrink: 0;
 }
 
-.row.mine .message-stack {
+.msgs .row.mine .message-stack {
   align-items: flex-end;
 }
 
-.message-stack.file-stack {
+.msgs .message-stack.file-stack {
   max-width: 100%;
   min-width: 0;
   flex-shrink: 1;
 }
 
-.sender {
+.msgs .sender {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--text-3);
   margin-left: 4px;
 }
 
-button.sender { padding: 0; border: 0; background: transparent; font-family: inherit; cursor: pointer; }
-button.sender:enabled:hover, button.sender:focus-visible { color: var(--primary); text-decoration: underline; }
+.msgs button.sender { padding: 0; border: 0; background: transparent; font-family: inherit; cursor: pointer; }
+.msgs button.sender:enabled:hover, .msgs button.sender:focus-visible { color: var(--primary); text-decoration: underline; }
 
-.bubble {
+/* 连续发言沿用上条的头像列。后续姓名仍是原来的私聊入口，显示时不推开气泡。 */
+.msgs .peer.continues + .peer .msg-avatar { visibility: hidden; margin-top: 0; }
+.msgs .peer.continues + .peer .msg-avatar + .message-stack {
+  display: contents;
+}
+.msgs .peer.continues + .peer .msg-avatar + .message-stack .bubble {
+  flex: none;
+  max-width: 68%;
+}
+.msgs .peer.continues + .peer .sender {
+  order: 1;
+  align-self: center;
+  min-width: 0;
+  margin: 0;
+  opacity: 0;
+}
+.msgs .peer.continues + .peer:is(:hover, :focus-within, .highlight) .sender { opacity: 1; }
+
+.msgs .bubble {
   max-width: 100%;
-  padding: 8px 13px;
+  padding: var(--msg-padding-y, 8px) 13px;
   border: 1px solid transparent;
   border-radius: var(--radius-panel);
   font-size: 15px;
@@ -82,28 +96,75 @@ button.sender:enabled:hover, button.sender:focus-visible { color: var(--primary)
   user-select: text;
 }
 
-.row.peer .bubble {
+.msgs .row.peer .bubble {
   background: var(--bubble-peer);
   border-color: var(--bubble-peer-edge);
   border-top-left-radius: 4px;
   box-shadow: none;
 }
 
-.row.mine .bubble {
+.msgs .row.mine .bubble {
   background: var(--bubble-mine);
   border-color: var(--bubble-mine-edge);
   border-top-right-radius: 4px;
   box-shadow: none;
 }
 
-.system-line {
+.msgs .row.peer.continues .bubble { border-bottom-left-radius: 4px; }
+.msgs .row.mine.continues .bubble { border-bottom-right-radius: 4px; }
+
+/* 成功时用气泡旁的空隙显示回执。异常与等待仍独占一行。 */
+.msgs .row:has(> .attention) { flex-wrap: wrap; }
+.msgs .text-receipt {
+  color: var(--text-3);
+  font-size: var(--font-xs);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.msgs .text-receipt.attention { flex-basis: 100%; color: var(--text-2); }
+.msgs .text-receipt.failed { color: var(--danger); }
+/* 保持在长气泡可见部分内，行内预留两行英文提示的高度。 */
+.msgs .text-receipt:not(.attention), .msgs .peer.continues + .peer .sender {
+  position: sticky;
+  top: 24px;
+  bottom: 24px;
+}
+.msgs .text-receipt:not(.attention) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 1;
+  min-height: 34px;
+  align-self: center;
+  color: var(--primary);
+}
+.msgs .receipt-detail {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  right: 21px;
+  max-width: calc(100% - 21px);
+  color: var(--text-3);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.msgs .receipt-detail, .msgs .continues .text-receipt {
+  opacity: 0;
+}
+.msgs .row:is(:hover, :focus-within) .receipt-detail,
+.msgs .continues:is(:hover, :focus-within) .text-receipt { opacity: 1; }
+.msgs .text-receipt:focus-visible { outline: none; }
+.msgs .text-receipt:focus-visible .pantry-icon { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.msgs .system-line {
   text-align: center;
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--text-3);
   margin: 10px 0;
 }
 
-.text-link {
+.msgs .text-link {
   border: none;
   background: transparent;
   color: var(--primary);

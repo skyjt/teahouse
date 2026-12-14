@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { NInput } from 'naive-ui'
+import { matchesPerson } from '../../../shared/person-search'
 import { cabinetPeerName, useCabinetStore } from '../stores/cabinet'
 import { tr } from '../utils/i18n'
 import AvatarMark from './AvatarMark.vue'
@@ -9,10 +10,8 @@ import PantryIcon from './PantryIcon.vue'
 const cabinet = useCabinetStore()
 const query = ref('')
 const visiblePeers = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  return cabinet.cabinetPeers.filter((p) =>
-    [p.remark, p.nick, p.dept, p.ip].some((field) => field.toLowerCase().includes(q))
-  )
+  const q = query.value.trim()
+  return cabinet.cabinetPeers.filter(p => !q || matchesPerson(q, [p.remark, p.nick], [p.dept, p.ip]))
 })
 onMounted(() => { void cabinet.init() })
 </script>

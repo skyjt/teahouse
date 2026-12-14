@@ -63,12 +63,13 @@ export const useCabinetStore = defineStore('cabinet', () => {
       })
   })
   // 可提前给任何联系人设置例外，不要求对方当前已支持文件柜。
-  const grantCandidates = computed((): Array<{ label: string; value: string }> => {
+  const grantCandidates = computed(() => {
     const grantedIds = new Set(grants.value.map((g) => g.nodeId))
     return usePeersStore()
       .peers.filter((p) => !grantedIds.has(p.nodeId))
       .map((p) => ({
         label: `${cabinetPeerName(p)}${p.online ? '' : tr('（离线）')}`,
+        personNames: [p.remark, p.nick],
         value: p.nodeId
       }))
   })

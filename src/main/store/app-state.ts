@@ -1,4 +1,5 @@
 import type { NwtMode } from '../../shared/nwt'
+import { DEFAULT_APPEARANCE, isAccentColor, isMessageDensity, type AccentColor, type MessageDensity } from '../../shared/appearance'
 import { initialLanguage, isLanguage } from '../../i18n'
 import type { Language } from '../../shared/i18n'
 import { previewCidrImport, type ScanRangeImportOutcome } from '../../shared/cidr'
@@ -64,6 +65,8 @@ export interface ConfigFile {
   language: Language
   /** 深色主题手动切换（决议 #24） */
   theme: 'light' | 'dark'
+  accentColor: AccentColor
+  messageDensity: MessageDensity
   /** 办公场景护眼字体缩放（百分比） */
   fontScale: 100 | 110 | 125
   /** 通知横幅是否显示消息正文摘要 */
@@ -247,6 +250,8 @@ export function saveAppSettings(
       | 'closeToTray'
       | 'language'
       | 'theme'
+      | 'accentColor'
+      | 'messageDensity'
       | 'fontScale'
       | 'showMessagePreview'
       | 'allowDirectFileSend'
@@ -288,6 +293,8 @@ export function saveAppSettings(
   if (patch.closeToTray !== undefined) state.config.closeToTray = patch.closeToTray
   if (isLanguage(patch.language)) state.config.language = patch.language
   if (patch.theme !== undefined) state.config.theme = patch.theme
+  if (isAccentColor(patch.accentColor)) state.config.accentColor = patch.accentColor
+  if (isMessageDensity(patch.messageDensity)) state.config.messageDensity = patch.messageDensity
   if (patch.fontScale !== undefined) state.config.fontScale = patch.fontScale
   if (patch.showMessagePreview !== undefined) {
     state.config.showMessagePreview = patch.showMessagePreview
@@ -398,8 +405,7 @@ export function loadAppState(
       autoLaunch: !appVersion.includes('-nwt.'),
       closeToTray: true,
       language: initialLanguage(false, undefined, systemLanguage),
-      theme: 'light',
-      fontScale: 100,
+      ...DEFAULT_APPEARANCE,
       showMessagePreview: true,
       allowDirectFileSend: true,
       fileCabinet: { root: '', mode: 'off' },
@@ -483,8 +489,10 @@ export function loadAppState(
   config.autoLaunch = config.autoLaunch !== false
   config.closeToTray = config.closeToTray !== false
   config.language = initialLanguage(true, config.language, systemLanguage)
-  config.theme = config.theme === 'dark' ? 'dark' : 'light'
-  config.fontScale = config.fontScale === 110 || config.fontScale === 125 ? config.fontScale : 100
+  config.theme = config.theme === 'dark' ? 'dark' : DEFAULT_APPEARANCE.theme
+  if (!isAccentColor(config.accentColor)) config.accentColor = DEFAULT_APPEARANCE.accentColor
+  if (!isMessageDensity(config.messageDensity)) config.messageDensity = DEFAULT_APPEARANCE.messageDensity
+  config.fontScale = config.fontScale === 110 || config.fontScale === 125 ? config.fontScale : DEFAULT_APPEARANCE.fontScale
   config.showMessagePreview = config.showMessagePreview !== false
   config.allowDirectFileSend = config.allowDirectFileSend !== false
   // 共享文件柜默认关闭（决议 #271）：老配置缺字段或字段损坏时不得凭空开放任何目录

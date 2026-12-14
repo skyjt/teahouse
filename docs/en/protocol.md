@@ -193,6 +193,10 @@ Gossip entries contain Node ID, IP, TCP port, and last-seen time. A receiver pro
 4. If delivery still fails, mark the peer offline and persist the original envelope.
 5. Retry in original order when `entry`, `alive`, or `presence` returns.
 
+Starting with 0.72.7, receivers acknowledge `text` and `group-text` over UDP or TCP after a single local transaction commits the message, search index, unread count and deduplication record. A failed write rolls back the transaction. The receiver withholds the UDP ACK or returns a TCP error, allowing a retry with the same ID. Notifications and group metadata requests run after commit. Control messages keep their previous ACK timing.
+
+Manual and automatic retries for the same recipient and message ID share a delivery attempt. An ACK clears that recipient's queue entry. Queue expiry or overflow can only mark a matching, still-queued private message as failed.
+
 Received envelope IDs remain in a persistent 24-hour deduplication set. Duplicates receive ACK and do not create another stored message. Offline queues retain seven days and at most 200 messages per peer. Retries preserve the original timestamp.
 
 ### 7.3 Discussion groups

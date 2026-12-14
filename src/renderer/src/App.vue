@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { nwtKey } from '../../shared/nwt'
+import { nwtKey, type NwtMode } from '../../shared/nwt'
+import './styles/dialog.css'
+import './styles/main-list.css'
+import './styles/message-surface.css'
 import { tr, language } from './utils/i18n'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { darkTheme, dateZhCN, dateEnUS, enUS, NButton, NConfigProvider, NInput, zhCN } from 'naive-ui'
@@ -10,7 +13,7 @@ import type {
   ScanProgressView,
   SettingsView
 } from '../../shared/ipc'
-import { useNwtStore } from './stores/nwt'
+import { nwtDraftKey, useNwtStore } from './stores/nwt'
 import { nwtErrors } from './utils/nwt-feedback'
 import { usePeersStore } from './stores/peers'
 import { useChatStore } from './stores/chat'
@@ -19,9 +22,10 @@ import GroupCreator from './components/GroupCreator.vue'
 import PeerList from './components/PeerList.vue'
 import ConvList from './components/ConvList.vue'
 import ChatPane from './components/ChatPane.vue'
+import HistoryPosition from './components/HistoryPosition.vue'
 import SetupWizard from './components/SetupWizard.vue'
 import SearchPanel from './components/SearchPanel.vue'
-import HistorySearch from './components/HistorySearch.vue'
+import PantryBrandLogo from './components/PantryBrandLogo.vue'
 import { isImeCompositionKey } from './utils/ime'
 import ProfileCard from './components/ProfileCard.vue'
 // 群发功能已停用（决议 #62）：建讨论组即可满足同样诉求，群发无实际意义；保留代码留痕。
@@ -40,11 +44,10 @@ import CabinetList from './components/CabinetList.vue'
 import CabinetPane from './components/CabinetPane.vue'
 import { useCabinetStore } from './stores/cabinet'
 import { randomQuote } from './utils/quotes'
-import {
-  teahouseDarkThemeOverrides,
-  teahouseLightThemeOverrides
-} from './ui/naive-theme'
+import { themeOverrides } from './ui/naive-theme'
+import type { ConversationFilter } from './utils/conversation-list'
 
+const HistorySearch = defineAsyncComponent(() => import('./components/HistorySearch.vue'))
 const NwtGroupMenu = defineAsyncComponent(() => import('./components/NwtGroupMenu.vue'))
 const NwtGroupCreator = defineAsyncComponent(() => import('./components/NwtGroupCreator.vue'))
 const NwtCompatPanel = defineAsyncComponent(() => import('./components/NwtCompatPanel.vue'))
@@ -63,14 +66,21 @@ const ContactDiscovery = defineAsyncComponent(() => import('./components/Contact
 type Tab = 'chat' | 'contacts' | 'cabinet'
 
 const tab = ref<Tab>('chat')
+const conversationFilter = ref<ConversationFilter>('all')
+const conversationList = ref<InstanceType<typeof ConvList> | null>(null)
 const searchQuery = ref('')
-type FindRequest = { convId: string | null; query: string; kind: ConversationSearchKind }
+type FindRequest = { convId: string | null; query: string; kind: ConversationSearchKind; nwtMode?: NwtMode }
 const history = ref<(FindRequest & { originConvId: string | null }) | null>(null)
 const historyPane = ref<InstanceType<typeof HistorySearch> | null>(null)
+const historyPosition = computed(() => {
+  const hit = historyPane.value?.navigation
+  const active = history.value?.nwtMode ? nwt.activeKey : chatStore.activeConvId
+  return history.value && hit?.convId === active ? hit : null
+})
 const chatPane = ref<InstanceType<typeof ChatPane> | null>(null)
 const nwtChatPane = ref<InstanceType<typeof NwtChatPane> | null>(null)
 const globalInput = ref<InstanceType<typeof NInput> | null>(null)
-const globalFocused = ref(false)
+const resultsPanel = ref<InstanceType<typeof SearchPanel> | null>(null)
 let returnToGlobal = false
 
 function openHistory(request: FindRequest, global = true): void {
@@ -87,23 +97,31 @@ function onGlobalEnter(event: KeyboardEvent): void {
   event.preventDefault()
   findEverywhere()
 }
+function focusFirstResult(event: KeyboardEvent): void {
+  if (isImeCompositionKey(event, composing) || event.defaultPrevented ||
+      event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+  if (resultsPanel.value?.focusFirst() || conversationList.value?.focusFilter()) event.preventDefault()
+}
 function findInChat(): void {
+  if (nwtChat.value && nwt.view.mode) {
+    if (history.value?.nwtMode) historyPane.value?.focusQuery()
+    else openHistory({ convId: nwt.activeKey, nwtMode: nwt.view.mode, query: '', kind: 'all' }, false)
+    return
+  }
   if (history.value) {
     historyPane.value?.findInConversation(chatPane.value ? chatStore.activeConvId : history.value.convId)
     return
   }
   openHistory({ convId: chatPane.value ? chatStore.activeConvId : null, query: chatPane.value ? '' : searchQuery.value.trim(), kind: 'all' }, !chatPane.value)
 }
-function closeHistory(): void {
+function closeHistory(keepFocus = false): void {
+  const compat = history.value?.nwtMode
   history.value = null
+  if (keepFocus) return
   void nextTick(() => {
-    if (returnToGlobal || !chatPane.value) globalInput.value?.focus()
+    if (compat) nwtChatPane.value?.focusFind()
+    else if (returnToGlobal || !chatPane.value) globalInput.value?.focus()
     else chatPane.value.focusFind()
-  })
-}
-function onGlobalBlur(): void {
-  void nextTick(() => {
-    globalFocused.value = !!document.activeElement?.closest('.search-box, .history-shortcut')
   })
 }
 function showLocatedChat(): void {
@@ -113,13 +131,15 @@ function showLocatedChat(): void {
   chatPane.value?.revealMessages()
 }
 
-const contactsList = ref<InstanceType<typeof PeerList> | null>(null)
+const directoryOnline = computed(() => peersStore.onlineCount + nwt.onlinePeers)
+const directoryTotal = computed(() => peersStore.peers.length + nwt.directoryPeers.length)
+const directoryCount = computed(() => tr('{0} / {1} 在线', { 0: directoryOnline.value, 1: directoryTotal.value }))
 async function findColleague(): Promise<void> {
   selectedPeerId.value = null
   nwtSelected.value = false
   tab.value = 'contacts'
   await nextTick()
-  contactsList.value?.focusHeading()
+  globalInput.value?.focus()
 }
 
 const selectedPeerId = ref<string | null>(null)
@@ -131,7 +151,6 @@ const cabinetStore = useCabinetStore()
 /** 设置窗「打开文件柜」与私聊面板「在文件柜里打开」都走这里（决议 #284） */
 function showCabinet(peerId: string): void {
   history.value = null
-  globalFocused.value = false
   tab.value = 'cabinet'
   if (peerId) cabinetStore.selectPeer(peerId)
   else cabinetStore.selectMine('access')
@@ -147,8 +166,8 @@ function onSelectPeer(peer: PeerView): void {
 }
 
 function openNwtChat(ip: string): void {
+  if (searchQuery.value.trim() || tab.value !== 'chat') conversationFilter.value = 'all'
   history.value = null
-  globalFocused.value = false
   searchQuery.value = ''
   selectedPeerId.value = null
   nwtSelected.value = false
@@ -158,9 +177,9 @@ function openNwtChat(ip: string): void {
 }
 
 function showChat(): void {
+  conversationFilter.value = 'all'
   nwt.activeKey = ''
   history.value = null
-  globalFocused.value = false
   selectedPeerId.value = null
   searchQuery.value = ''
   tab.value = 'chat'
@@ -190,7 +209,6 @@ function openSettings(event?: Event): void {
 // 未设共享目录也可点——进去就是引导设置的空态
 function openCabinet(event?: Event): void {
   history.value = null
-  globalFocused.value = false
   hideRailHint()
   releaseRailFocus(event)
   tab.value = 'cabinet'
@@ -229,9 +247,7 @@ const info = ref<AppInfo | null>(null)
 const quote = ref(randomQuote())
 const settings = ref<SettingsView | null>(null)
 const naiveTheme = computed(() => (settings.value?.theme === 'dark' ? darkTheme : null))
-const naiveThemeOverrides = computed(() =>
-  settings.value?.theme === 'dark' ? teahouseDarkThemeOverrides : teahouseLightThemeOverrides
-)
+const naiveThemeOverrides = computed(() => themeOverrides(settings.value?.theme, settings.value?.accentColor))
 const showWizard = ref(false)
 const settingsWindowOpen = ref(false)
 const peersStore = usePeersStore()
@@ -243,6 +259,7 @@ let stopScanProgress: (() => void) | null = null
 let stopCaptureFailed: (() => void) | null = null
 let stopTransferBlocked: (() => void) | null = null
 let stopNetState: (() => void) | null = null
+const temporaryStorageWarning = ref(false)
 const blockedTransfer = ref<NetState['transfer']>(undefined)
 const transferWarning = computed(() => {
   const state = blockedTransfer.value
@@ -328,7 +345,12 @@ function applyWindowTitle(next: SettingsView | null): void {
   document.title = nick ? `${nick}-🍵Teahouse` : tr('茶话间')
 }
 
-const nwtChat = computed(() => tab.value === 'chat' && !history.value ? nwt.byKey.get(nwt.activeKey) : undefined)
+const nwtChat = computed(() => tab.value === 'chat' && (!history.value || history.value.nwtMode)
+  ? nwt.byKey.get(nwt.activeKey) : undefined)
+watch([() => nwt.activeKey, () => nwt.view.mode], ([key, mode]) => {
+  const request = history.value
+  if (request?.nwtMode && (request.convId !== key || request.nwtMode !== mode)) history.value = null
+})
 const unread = computed(() => chatStore.totalUnread + nwt.totalUnread)
 const showNwt = computed(() => tab.value === 'contacts' && nwtSelected.value && !history.value && !searchQuery.value.trim())
 const showContactDiscovery = computed(() =>
@@ -339,9 +361,8 @@ const displayedConversation = computed(() =>
   showWizard.value || settingsWindowOpen.value || showGroupCreator.value || showScanConfirm.value
     ? null : chatStore.activeConv?.id ?? null
 )
-watch(displayedConversation, (id) => {
-  chatStore.visibleConvId = id
-  chatStore.readVisibleConversation()
+watch([displayedConversation, () => chatPane.value?.visibleTail, () => chatStore.activeConv?.unread], ([id, tail]) => {
+  chatStore.reportVisibleTail(id, tail?.convId === id ? tail.seq : null)
 }, { immediate: true, flush: 'post' })
 
 function onVisibilityChange(): void {
@@ -378,20 +399,23 @@ function dismissNwtStartupNotice(): void {
   dismissedStartupIssue.value = nwt.view.startupIssue ?? ''
 }
 
-type VisibleNotice = 'transfer' | 'capture' | 'nwt' | null
+type VisibleNotice = 'storage' | 'transfer' | 'capture' | 'nwt' | null
 const visibleNotice = computed<VisibleNotice>(() => {
+  if (temporaryStorageWarning.value) return 'storage'
   if (transferWarning.value) return 'transfer'
   if (captureNotice.value) return 'capture'
   if (nwtStartupNotice.value) return 'nwt'
   return null
 })
 const visibleNoticeText = computed(() => {
+  if (visibleNotice.value === 'storage') return tr('无法打开本机聊天数据库。本次聊天记录将在退出时丢失，请先在设置中导出备份。')
   if (visibleNotice.value === 'transfer') return transferWarning.value
   if (visibleNotice.value === 'capture') return captureNotice.value?.message ?? ''
   return nwtStartupNotice.value
 })
 function dismissVisibleNotice(): void {
-  if (visibleNotice.value === 'transfer') blockedTransfer.value = undefined
+  if (visibleNotice.value === 'storage') temporaryStorageWarning.value = false
+  else if (visibleNotice.value === 'transfer') blockedTransfer.value = undefined
   else if (visibleNotice.value === 'capture') dismissCaptureFailure()
   else if (visibleNotice.value === 'nwt') dismissNwtStartupNotice()
 }
@@ -464,7 +488,6 @@ function applyScanProgress(next: ScanProgressView): void {
 
 function activateTab(next: Tab, event: Event): void {
   history.value = null
-  globalFocused.value = false
   tab.value = next
   hideRailHint()
   releaseRailFocus(event)
@@ -519,15 +542,18 @@ function onMainKeydown(event: KeyboardEvent): void {
   if (showGroupCreator.value || hasPopup) return
   event.preventDefault()
   if (history.value) closeHistory()
-  else if (searchQuery.value && event.target instanceof Element && event.target.closest('.search-box')) searchQuery.value = ''
-  else if (globalFocused.value) { globalFocused.value = false; globalInput.value?.blur() }
+  else if (searchQuery.value && event.target instanceof Element && event.target.closest('.list-home')) {
+    searchQuery.value = ''
+    globalInput.value?.focus()
+  } else if (event.target instanceof HTMLElement && event.target.closest('.search-box')) event.target.blur()
   else if (showUpdatePanel.value) showUpdatePanel.value = false
   else void window.pantry.hideMainWindow()
 }
 
 onMounted(async () => {
   stopTransferBlocked = window.pantry.onTransferSendBlocked((state) => { blockedTransfer.value = state })
-  const showNetState = ({ transfer }: NetState) => {
+  const showNetState = ({ transfer, temporaryStorage }: NetState) => {
+    if (temporaryStorage) temporaryStorageWarning.value = true
     if (transfer) blockedTransfer.value = transfer.available ? undefined : transfer
   }
   stopNetState = window.pantry.onNetState(showNetState)
@@ -649,7 +675,7 @@ onUnmounted(() => {
         :aria-current="tab === 'chat' ? 'page' : undefined"
         :class="{ active: tab === 'chat', 'show-hint': activeRailHint === 'chat' }"
         :data-label="tr('聊天')"
-        :aria-label="tr('聊天')"
+        :aria-label="unread ? tr('聊天') + ' · ' + tr('{0} 条未读消息', { 0: unread }) : tr('聊天')"
         @pointermove="scheduleRailHint('chat')"
         @pointerleave="hideRailHint('chat')"
         @click="activateTab('chat', $event)"
@@ -775,11 +801,16 @@ onUnmounted(() => {
       </NButton>
     </div>
 
-    <aside class="list" :class="{ finding: history }">
-      <HistorySearch v-if="history" ref="historyPane" v-bind="history" @close="closeHistory" @located="showLocatedChat" />
+    <aside class="list" :class="{ finding: history && !history.nwtMode }">
+      <HistorySearch v-if="history" ref="historyPane" v-bind="history"
+        :nwt-name="nwtChat?.name" :locate-nwt="nwtChatPane?.locate"
+        @close="closeHistory" @located="showLocatedChat" />
       <div v-show="!history" class="list-home">
       <header v-if="tab !== 'cabinet'" class="list-heading">
-        <h2>{{ tab === 'chat' ? tr('最近会话') : tr('通讯录') }}</h2>
+        <h2>{{ tab === 'chat' ? tr('聊天') : tr('通讯录') }}</h2>
+        <span v-if="tab === 'contacts' && !searchQuery.trim()" class="online-count" :title="directoryCount">
+          {{ directoryOnline }}/{{ directoryTotal }} <span>{{ tr('在线') }}</span>
+        </span>
         <NwtGroupMenu v-if="nativeGroupsEnabled" @native="showGroupCreator = true" @compat="showNwtCreator = true" />
         <NButton v-else-if="!nwtChat"
           class="new-group"
@@ -797,41 +828,46 @@ onUnmounted(() => {
           v-model:value="searchQuery"
           :maxlength="128"
           @keydown.enter="onGlobalEnter"
-          @focus="globalFocused = true"
-          @blur="onGlobalBlur"
+          @keydown.down="focusFirstResult"
           class="search"
-          size="small"
+          size="medium"
           clearable
           :aria-label="tr('搜索联系人、讨论组和聊天记录')"
+          :input-props="{ title: tr('搜索，支持首字母'), 'aria-label': tr('搜索联系人、讨论组和聊天记录'), 'aria-describedby': 'search-hint' }"
           :placeholder="tr('搜索')"
         >
           <template #prefix><PantryIcon name="search" size="compact" /></template>
+          <template #suffix>
+            <button type="button" class="history-shortcut icon-control compact-icon tool-wrap"
+              :data-tip="tr('在全部聊天中查找') + ' · Enter'" :aria-label="tr('在全部聊天中查找')"
+              @mousedown.prevent @keydown.enter.stop @click.stop="findEverywhere">
+              <PantryIcon name="clock" :size="16" />
+            </button>
+          </template>
         </NInput>
+        <span id="search-hint" hidden>{{ tr('搜索，支持首字母') }}</span>
         <!-- 群发入口已停用（决议 #62）：直接建讨论组即可，群发无意义；保留留痕
         <button class="new-group" title="群发消息" @click="showMassSender = true">
           <PantryIcon name="send-many" :size="16" />
         </button>
         -->
       </div>
-      <button v-if="tab !== 'cabinet' && (globalFocused || searchQuery.trim())" type="button" class="history-shortcut"
-        @focus="globalFocused = true" @blur="onGlobalBlur" @mousedown.prevent
-        @click="findEverywhere">
-        <PantryIcon name="search" :size="16" /><span>{{ tr('在全部聊天中查找') }}</span><PantryIcon name="chevron-right" :size="14" />
-      </button>
       <NwtGroupCreator v-if="showNwtCreator && nativeGroupsEnabled" :peers="nwt.directoryPeers"
         @created="openCreatedNwtGroup" @close="showNwtCreator = false" />
       <GroupCreator v-if="showGroupCreator" @created="showChat" @close="showGroupCreator = false" />
       <!-- <MassSender v-if="showMassSender" @close="showMassSender = false" /> 群发已停用（决议 #62） -->
       <SearchPanel
         v-if="searchQuery.trim() && tab !== 'cabinet'"
-        :query="searchQuery.trim()" @compat="openNwtChat"
+        ref="resultsPanel" @focus-query="globalInput?.focus()"
+        :query="searchQuery.trim()" :visible="!history" @compat="openNwtChat"
         @navigate="showChat"
         @history="openHistory"
         @located="showLocatedChat"
       />
       <CabinetList v-else-if="tab === 'cabinet'" />
-      <ConvList v-else-if="tab === 'chat'" @compat="openNwtChat" @native="nwt.activeKey = ''" />
-      <PeerList v-else ref="contactsList" :selected-id="selectedPeerId" :show-compat="Boolean(nwt.view.running || nwtSelected || nwt.contacts.length)"
+      <ConvList v-else-if="tab === 'chat'" ref="conversationList" v-model:filter="conversationFilter"
+        @focus-query="globalInput?.focus()" @compat="openNwtChat" @native="nwt.activeKey = ''" />
+      <PeerList v-else :selected-id="selectedPeerId" :show-compat="Boolean(nwt.view.running || nwtSelected || nwt.contacts.length)"
         :managing-compat="showNwt" @create-compat="showNwtCreator = true" @manage-compat="nwtSelected = true; selectedPeerId = null"
         @compat="openNwtChat" @select="onSelectPeer" @chat="chatWith" />
       </div>
@@ -839,7 +875,13 @@ onUnmounted(() => {
 
     <main class="content">
       <CabinetPane v-if="tab === 'cabinet'" @chat="chatWith" />
-      <NwtChatPane v-else-if="nwtChat" ref="nwtChatPane" :key="nwtKey(nwtChat)" :peer="nwtChat" :view="nwt.view" @read="nwt.markRead" @chat="chatWithNwtMember" :send-key="settings?.sendKey" />
+      <NwtChatPane v-else-if="nwtChat" ref="nwtChatPane" :key="nwtDraftKey(nwt.view.mode, nwtKey(nwtChat))" :peer="nwtChat" :view="nwt.view"
+        :history-open="!!history?.nwtMode" @find="findInChat" @close-find="closeHistory"
+        @read="nwt.markRead" @chat="chatWithNwtMember" :send-key="settings?.sendKey">
+        <template #history-status="{ messageId }">
+          <HistoryPosition :position="historyPosition?.msgId === messageId ? historyPosition : null" />
+        </template>
+      </NwtChatPane>
       <NwtCompatPanel v-else-if="showNwt" :view="nwt.view" @create="showNwtCreator = true" @changed="nwt.reload" :can-scan-ranges="hasScanRanges" @find-new="askRefreshAllUsers()" />
       <ContactDiscovery v-else-if="showContactDiscovery" :local-ip="info?.localIp" />
       <ProfileCard
@@ -854,7 +896,11 @@ onUnmounted(() => {
         @find="findInChat"
         @chat="chatWith"
         :win7-ime-compat="info?.windows7 === true"
-      />
+      >
+        <template #history-status>
+          <HistoryPosition :position="historyPosition?.msgId === chatStore.scrollTarget?.historyId ? historyPosition : null" />
+        </template>
+      </ChatPane>
       <section v-else-if="tab === 'chat' && settings?.setupDone && !chatStore.visibleConvs.length && !nwt.recent.length && !history && !searchQuery.trim()" class="pane-empty" aria-labelledby="first-chat-title">
         <span class="pane-empty-icon"><PantryIcon name="chat" :size="30" /></span>
         <h2 id="first-chat-title">{{ tr('开始第一段对话') }}</h2>
@@ -862,8 +908,18 @@ onUnmounted(() => {
         <NButton type="primary" @click="findColleague">{{ tr('找同事') }}</NButton>
       </section>
       <div v-else class="empty">
+        <PantryBrandLogo :size="60" />
         <p class="quote">{{ tr(quote.text) }}</p>
         <p class="quote-author">{{ tr(quote.author) }}</p>
+        <div v-if="tab === 'chat' && !history && !searchQuery.trim()" class="empty-actions">
+          <NButton secondary @click="findColleague">
+            <template #icon><PantryIcon name="contacts" :size="17" /></template>{{ tr('找同事') }}
+          </NButton>
+          <NButton secondary @click="findEverywhere">
+            <template #icon><PantryIcon name="clock" :size="17" /></template>{{ tr('聊天记录') }}
+            <kbd>{{ info?.platform === 'darwin' ? '⌘F' : 'Ctrl+F' }}</kbd>
+          </NButton>
+        </div>
       </div>
     </main>
   </div>
@@ -932,7 +988,7 @@ onUnmounted(() => {
   transition: opacity 140ms ease-out;
 }
 
-:global(html[data-theme='dark']) .settings-scrim {
+html[data-theme='dark'] .settings-scrim {
   background: rgba(0, 0, 0, 0.38);
 }
 
@@ -1006,7 +1062,7 @@ onUnmounted(() => {
   border-radius: var(--radius-panel);
   background: var(--material-strong);
   color: var(--text-1);
-  box-shadow: var(--highlight-edge), var(--shadow-float);
+  box-shadow: var(--shadow-float);
 
   display: flex;
   flex-direction: column;
@@ -1152,9 +1208,9 @@ onUnmounted(() => {
   transition: color var(--motion-feedback) ease, background-color var(--motion-feedback) ease;
 }
 .rail-destination {
-  width: 60px;
-  height: 54px;
-  grid-template: 24px auto / minmax(0, 1fr);
+  width: 56px;
+  height: 56px;
+  grid-template: 26px auto / minmax(0, 1fr);
   align-content: center;
   row-gap: 2px;
 }
@@ -1168,7 +1224,7 @@ onUnmounted(() => {
 .rail-destination[aria-current]::before {
   content: '';
   position: absolute;
-  left: -3px;
+  left: -5px;
   width: 3px;
   height: 22px;
   border-radius: 0 3px 3px 0;
@@ -1272,7 +1328,7 @@ onUnmounted(() => {
   background: var(--material-strong);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
-  box-shadow: var(--highlight-edge), var(--shadow-float);
+  box-shadow: var(--shadow-float);
 
   display: flex;
   flex-direction: column;
@@ -1400,14 +1456,16 @@ onUnmounted(() => {
 }
 .rail-badge {
   position: absolute;
-  top: 0;
-  right: 1px;
-  min-width: 16px;
-  height: 16px;
-  border-radius: 8px;
+  top: -2px;
+  right: -2px;
+  min-width: 18px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  box-shadow: 0 0 0 2px var(--rail-bg);
   background: var(--badge);
   color: var(--on-badge);
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 600;
   display: grid;
   place-items: center;
   padding: 0 4px;
@@ -1445,7 +1503,7 @@ onUnmounted(() => {
   border-radius: var(--radius-panel);
   background: var(--material-strong);
   color: var(--text-1);
-  box-shadow: var(--highlight-edge), var(--shadow-float);
+  box-shadow: var(--shadow-float);
 
   font-size: 13px;
   line-height: 1.45;
@@ -1472,9 +1530,22 @@ onUnmounted(() => {
 }
 .list.finding { width: clamp(264px, 34vw, 352px); flex-basis: clamp(264px, 34vw, 352px); }
 .list-home { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.history-shortcut { display: flex; align-items: center; gap: 7px; padding: 10px 14px; background: var(--material-strong); color: var(--primary-hover); border: 0; border-bottom: 1px solid var(--line); cursor: pointer; font: inherit; font-size: 13px; }
-.history-shortcut span { flex: 1; text-align: left; }
-.history-shortcut:hover { background: var(--primary-weak); }
+.search-box :deep(.n-input-wrapper) { min-width: 0; overflow: visible; }
+.history-shortcut.tool-wrap { margin-inline-start: 4px; }
+.history-shortcut.tool-wrap::after { left: auto; right: 0; transform: none; }
+.online-count {
+  margin-inline-end: auto;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 4px;
+  line-height: 18px;
+  height: 18px;
+  font-size: var(--font-xs);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  white-space: nowrap;
+}
 .list-heading {
   display: flex;
   flex: 0 0 84px;
@@ -1484,6 +1555,7 @@ onUnmounted(() => {
   padding: 32px 14px 0 18px;
 }
 .list-heading h2 {
+  flex: none;
   font-size: 20px;
   font-weight: 700;
   letter-spacing: -.025em;
@@ -1492,7 +1564,7 @@ onUnmounted(() => {
 .search-box {
   display: flex;
   flex: none;
-  padding: 2px 14px 12px;
+  padding: 2px 14px 10px;
 }
 .search {
   flex: 1;
@@ -1527,9 +1599,12 @@ onUnmounted(() => {
   max-width: 420px;
   padding: 32px;
 }
+.empty > img { margin: 0 auto 20px; }
+.empty-actions { margin-top: 24px; display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+.empty-actions kbd { font: inherit; font-size: 11px; margin-left: 8px; color: var(--text-2); }
 .quote {
-  font-size: 14px;
-  color: var(--text-2);
+  font-size: 17px;
+  color: var(--text-1);
   line-height: 1.75;
   max-width: 360px;
   margin: 0 auto 8px;
@@ -1557,7 +1632,7 @@ onUnmounted(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--material-strong);
-  box-shadow: var(--highlight-edge), var(--shadow-float);
+  box-shadow: var(--shadow-float);
   text-align: center;
   animation: scan-confirm-rise 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -1671,7 +1746,7 @@ onUnmounted(() => {
   border-radius: var(--radius-panel);
   background: var(--material-strong);
   border: 1px solid var(--line);
-  box-shadow: var(--highlight-edge), var(--shadow-float);
+  box-shadow: var(--shadow-float);
 
   animation: undo-rise var(--motion-enter) var(--ease-out);
 }

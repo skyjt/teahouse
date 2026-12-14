@@ -2,21 +2,21 @@
 import { ref, watch } from 'vue'
 import ChatImageActions from './ChatImageActions.vue'
 import { tr } from '../utils/i18n'
+import { useImagePreview } from '../utils/use-image-preview'
 
 const emit = defineEmits<{ loaded: [] }>()
 const props = defineProps<{ viewerId?: string; mine?: boolean }>()
 const error = ref('')
 watch(() => props.viewerId, () => { error.value = '' })
-async function open(): Promise<void> {
-  if (props.viewerId && !await window.pantry.openImageViewer(props.viewerId)) error.value = '图片已从预览缓存移除'
-}
+const { opening, openFailed, open } = useImagePreview(() => props.viewerId)
 </script>
 <template>
   <ChatImageActions v-if="viewerId && !error" v-slot="{ openMenu }" class="nwt-image-frame" :media-id="viewerId" :mine="mine">
-    <button class="inline-image" :class="{ mine }" type="button" :aria-label="tr('查看大图')" :title="tr('查看大图')" @click="open" @contextmenu.prevent.stop="openMenu">
+    <button class="inline-image" :class="{ mine }" type="button" :aria-label="tr('查看大图')" :aria-busy="opening || undefined" @click="open" @contextmenu.prevent.stop="openMenu">
       <img :src="`pantry-nwt-image://${viewerId}`" :alt="tr('内网通图片')" loading="lazy" decoding="async"
         @load="emit('loaded')" @error="error = '无法解码这张图片'" />
     </button>
+    <span v-if="openFailed" role="status">{{ tr('图片已从预览缓存移除') }}</span>
   </ChatImageActions>
   <span v-else role="status">{{ tr(error || '图片已从预览缓存移除') }}</span>
 </template>

@@ -18,7 +18,7 @@ import {
 } from '../../shared/protocol'
 import type { GroupPatch, GroupRole, GroupView, MessageView } from '../../shared/ipc'
 import { makeEnvelope } from '../net/codec'
-import type { Messenger } from '../net/messenger'
+import type { AfterCommit, Messenger } from '../net/messenger'
 import { ConvRepo, convRowToView } from '../store/conv-repo'
 import { MsgRepo, msgRowToView } from '../store/msg-repo'
 import { GroupRepo } from '../store/group-repo'
@@ -53,9 +53,9 @@ export class GroupsService extends EventEmitter {
 
   constructor(private readonly deps: GroupsDeps) {
     super()
-    deps.messenger.on('incoming', (env: Envelope, rinfo?: RemoteInfo) => {
+    deps.messenger.on('incoming', (env: Envelope, rinfo?: RemoteInfo, afterCommit?: AfterCommit) => {
       if (env.type === MSG_TYPES.group) this.onGroupCtl(env, rinfo)
-      else if (env.type === MSG_TYPES.msg) this.onIncomingMsg(env)
+      else if (env.type === MSG_TYPES.msg) this.onIncomingMsg(env, afterCommit)
     })
   }
 
@@ -323,7 +323,7 @@ export class GroupsService extends EventEmitter {
 
   // ---------- 入站 ----------
 
-  private onIncomingMsg(env: Envelope): void {
+  private onIncomingMsg(env: Envelope, afterCommit: AfterCommit = effect => effect()): void {
     const payload = env.payload as MsgPayload
     if ((payload.kind !== 'group-text' && payload.kind !== 'pk') || !payload.groupId) return
 
@@ -374,16 +374,18 @@ export class GroupsService extends EventEmitter {
         (payload.mentions.includes(this.deps.selfId) || payload.mentions.includes(MENTION_ALL))
       if (mentioned) this.deps.convRepo.markMentioned(convId)
       const row = this.deps.msgRepo.get(env.id)
-      if (row) {
-        const view = msgRowToView(row)
-        if (mentioned) view.mentioned = true
-        this.emit('message', view)
-      }
-      this.emitConvs()
+      afterCommit(() => {
+        this.emitConvs()
+        if (row) {
+          const view = msgRowToView(row)
+          if (mentioned) view.mentioned = true
+          this.emit('message', view)
+        }
+      })
     }
 
     // 不认识该群或本地版本落后 → 向发送者索要全量元数据（§7.4）
-    this.syncGroupMetaIfNeeded(payload, env.from)
+    afterCommit(() => this.syncGroupMetaIfNeeded(payload, env.from))
   }
 
   private syncGroupMetaIfNeeded(payload: MsgPayload, from: string): void {

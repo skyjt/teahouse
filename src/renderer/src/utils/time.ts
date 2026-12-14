@@ -11,6 +11,11 @@ function hhmm(d: Date): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
+/** 日期由会话时间分隔条标明，逐条回执始终显示消息时分。 */
+export function messageTime(ts: number): string {
+  return ts > 0 && Number.isFinite(ts) ? hhmm(new Date(ts)) : ''
+}
+
 /** 会话列表时间：今天 HH:mm / 昨天 / MM-DD */
 export function listTime(ts: number): string {
   if (!ts) return ''

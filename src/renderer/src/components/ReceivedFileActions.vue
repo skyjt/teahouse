@@ -34,8 +34,10 @@ async function access(action: ReceivedFileAction): Promise<void> {
   <div class="saved-actions">
     <div class="action-row">
       <button type="button" class="act reveal" :disabled="pending" @click="access('open')">{{ tr('打开文件') }}</button>
-      <button type="button" class="act reveal" :disabled="pending" @click="access('reveal')">
-        <PantryIcon name="folder" :size="15" />{{ tr('打开所在文件夹') }}
+      <button type="button" class="icon-act" :disabled="pending" :aria-label="tr('打开所在文件夹')"
+        :title="tr('打开所在文件夹')" @click="access('reveal')">
+        <PantryIcon name="folder" :size="16" />
+        <span class="sr-only">{{ tr('打开所在文件夹') }}</span>
       </button>
     </div>
     <small v-if="error" role="status">{{ tr(error) }}</small>
@@ -43,8 +45,7 @@ async function access(action: ReceivedFileAction): Promise<void> {
 </template>
 
 <style scoped>
+.sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 .saved-actions { display: grid; justify-items: end; gap: 3px; }
-.saved-actions .action-row { flex-direction: column; align-items: flex-end; gap: 0; }
-.saved-actions .act { min-height: 24px; line-height: 22px; }
 .saved-actions small { max-width: 13em; text-align: end; color: var(--danger); font-size: var(--font-xs); }
 </style>

@@ -318,7 +318,9 @@ it('rejects the complete mixed offer with a per-file vendor refusal and cannot s
   emit('32', IPMSG.message | IPMSG.check | IPMSG.file, '', true, '0:资料:2:1:1:\x07')
   await expect.poll(() => session.snapshot().messages.length).toBe(2)
   expect(session.snapshot().messages[0]).toMatchObject({ notice: 'attachment' })
-  expect(packets.filter(p => p.command === IPMSG.vendorDecline).map(p => p.body)).toEqual(['310:', '311:', '310:', '311:'])
+  // 本地记录更新后，回环对端可能尚未收到全部拒收回包。
+  await expect.poll(() => packets.filter(p => p.command === IPMSG.vendorDecline).map(p => p.body))
+    .toEqual(['310:', '311:', '310:', '311:'])
   const file = session.snapshot().messages[1]
   await session.saveFile(file.id, async () => null)
   expect(session.snapshot().messages[1].file?.state).toBe('offered')

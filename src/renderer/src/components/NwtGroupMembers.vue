@@ -2,6 +2,7 @@
 import NwtMark from './NwtMark.vue'
 import { computed, onMounted, ref } from 'vue'
 import { nwtAvatarUrl, type NwtGroup, type NwtView } from '../../../shared/nwt'
+import { matchesPerson } from '../../../shared/person-search'
 import { tr } from '../utils/i18n'
 import GroupMemberIdentity from './GroupMemberIdentity.vue'
 import AvatarMark from './AvatarMark.vue'
@@ -12,11 +13,11 @@ const dialog = ref<HTMLDialogElement | null>(null)
 const query = ref('')
 const peers = computed(() => new Map(props.view.peers.map(p => [p.uid, p])))
 const members = computed(() => {
-  const term = query.value.trim().toLowerCase()
+  const term = query.value.trim()
   return props.group.members.map(m => {
     const peer = peers.value.get(m.id)
     return { ...m, name: peer?.name || m.name || m.id, peer, self: m.id === props.view.selfUid, owner: m.id === props.group.owner }
-  }).filter(m => m.name.toLowerCase().includes(term) || m.peer?.ip.includes(term))
+  }).filter(m => !term || matchesPerson(term, [m.name], [m.peer?.ip ?? '']))
 })
 onMounted(() => dialog.value?.showModal())
 </script>
@@ -28,7 +29,7 @@ onMounted(() => dialog.value?.showModal())
         <header><div><h2 id="nwt-roster-title">{{ tr('群成员') }}</h2><p>{{ group.name }} · {{ tr('{0} 位成员', { 0: group.members.length }) }}</p></div>
           <button class="icon-control" type="button" :aria-label="tr('关闭')" @click="emit('close')"><PantryIcon name="x" /></button>
         </header>
-        <input v-if="group.members.length > 10" v-model="query" class="filter" :placeholder="tr('搜索昵称或 IP')" :aria-label="tr('搜索群成员')" />
+        <input v-if="group.members.length > 10" v-model="query" class="filter" :placeholder="tr('搜索昵称、首字母或 IP')" :aria-label="tr('搜索群成员')" />
         <ul><li v-for="m in members" :key="m.id">
           <GroupMemberIdentity :name="m.name" :self="m.self"
             :detail="m.self ? tr('我') : [m.peer?.online ? tr('在线') : tr('离线'), m.peer?.ip || m.id.slice(0, 8)].join(' · ')"

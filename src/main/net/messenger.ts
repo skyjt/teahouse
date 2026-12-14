@@ -7,6 +7,7 @@ import {
   UDP_MAX_PAYLOAD,
   type AckPayload,
   type Envelope,
+  type MsgPayload,
   type Timings
 } from '../../shared/protocol'
 import { decodeTcpEnvelopeObject, encode, makeEnvelope } from './codec'
@@ -29,15 +30,31 @@ export interface QueueStore {
 export interface DedupStore {
   has(msgId: string): boolean
   add(msgId: string, recvTs: number): void
+  /** 同步写入文本和去重标记，已提交的重复消息跳过 persist，失败则回滚并抛错。 */
+  commitText(msgId: string, recvTs: number, persist: () => void): void
   prune(ttlMs: number): void
 }
 
-export type SendOutcome = 'sent' | 'queued'
+/** incoming 的文本处理器须同步写库，通知、群资料同步等副作用留到提交后执行。 */
+export type AfterCommit = (effect: () => void) => void
+
+export type SendOutcome = 'sent' | 'queued' | 'failed'
 
 interface PendingEntry {
   timer: ReturnType<typeof setTimeout> | null
   expected: { ip: string; udpPort: number } | null
   settle: (acked: boolean) => void
+}
+
+interface Delivery {
+  controller: AbortController
+  result: Promise<SendOutcome>
+  enqueueOnFailure: boolean
+}
+
+interface FlushBatch {
+  items: Map<string, string>
+  refresh: boolean
 }
 
 export class Messenger extends EventEmitter {
@@ -49,8 +66,8 @@ export class Messenger extends EventEmitter {
   private readonly dedup: DedupStore
   private readonly t: Timings
   private readonly pending = new Map<string, PendingEntry>()
-  private readonly flushing = new Set<string>()
-  private readonly cancelledQueued = new Set<string>()
+  private readonly flushing = new Map<string, FlushBatch>()
+  private readonly deliveries = new Map<string, Delivery>()
 
   constructor(opts: {
     udp: UdpChannel
@@ -77,18 +94,50 @@ export class Messenger extends EventEmitter {
     })
   }
 
-  /** 发送用户消息：ACK 确认即 sent；重传耗尽 → 入队 + 对端标离线，返回 queued */
-  async sendUserMessage(peerId: string, env: Envelope): Promise<SendOutcome> {
+  /** ACK 确认即 sent，重传耗尽后入队为 queued，无法写入队列为 failed。 */
+  sendUserMessage(peerId: string, env: Envelope): Promise<SendOutcome> {
+    return this.deliver(peerId, env, false)
+  }
+
+  /** 上线自动补发和点击重发可能重叠。同一收件人的同一条消息只发送一次，也只结算一次。 */
+  private deliver(peerId: string, env: Envelope, fromQueue: boolean): Promise<SendOutcome> {
     const key = this.queueKey(peerId, env.id)
-    const acked = await this.sendAwaitAck(peerId, env)
-    if (acked) {
-      this.cancelledQueued.delete(key)
-      return 'sent'
+    const existing = this.deliveries.get(key)
+    if (existing) {
+      // 手动重发即使与自动补发重叠，失败后也要保留一次新的排队机会。
+      if (!fromQueue) existing.enqueueOnFailure = true
+      return existing.result
     }
-    if (this.cancelledQueued.delete(key)) return 'queued'
-    this.queue.enqueue(env.id, peerId, JSON.stringify(env), Date.now())
-    this.registry.markOffline(peerId) // 连发不应 → 立即标离线，不等心跳超时（§6.2）
-    return 'queued'
+    const controller = new AbortController()
+    const result = this.sendAwaitAck(peerId, env, controller.signal).then<SendOutcome>(acked => {
+      if (controller.signal.aborted) return 'queued'
+      if (acked) {
+        // 手动重发也必须清掉持久化队列，以及本轮补发尚未处理的快照项。
+        this.flushing.get(peerId)?.items.delete(env.id)
+        try {
+          this.queue.remove(env.id, peerId)
+        } catch (err) {
+          // 对方已确认，下次刷新可按原 ID 去重并再次清理。
+          console.warn('[messenger] 已确认消息出队失败', (err as NodeJS.ErrnoException)?.code)
+        }
+        return 'sent'
+      }
+      const stillQueued = this.flushing.get(peerId)?.items.has(env.id)
+      if (delivery.enqueueOnFailure && !stillQueued) {
+        try {
+          this.queue.enqueue(env.id, peerId, JSON.stringify(env), Date.now())
+        } catch (err) {
+          console.warn('[messenger] 消息入队失败', (err as NodeJS.ErrnoException)?.code)
+          return 'failed'
+        }
+      }
+      // 自动补发也可能遇到临时写入故障。保留原排队时间，下次心跳再触发补发。
+      if (delivery.enqueueOnFailure || stillQueued) this.registry.markOffline(peerId)
+      return 'queued'
+    }).finally(() => this.deliveries.delete(key))
+    const delivery: Delivery = { controller, result, enqueueOnFailure: !fromQueue }
+    this.deliveries.set(key, delivery)
+    return result
   }
 
   /** 可靠发送但不入队（文件控制报文用——对方离线时直接失败，决议 #4） */
@@ -111,44 +160,52 @@ export class Messenger extends EventEmitter {
 
   /** 对端上线后按原顺序补发；中途再失败即停（保持顺序，等下次上线） */
   async flushQueue(peerId: string): Promise<void> {
-    if (this.flushing.has(peerId)) return
-    this.flushing.add(peerId)
+    const active = this.flushing.get(peerId)
+    if (active) {
+      active.refresh = true
+      return
+    }
+    const batch: FlushBatch = {
+      items: new Map(this.queue.listByPeer(peerId).map(item => [item.msgId, item.envelopeJson])),
+      refresh: false
+    }
+    this.flushing.set(peerId, batch)
     try {
-      for (const item of this.queue.listByPeer(peerId)) {
-        const key = this.queueKey(peerId, item.msgId)
-        if (this.cancelledQueued.delete(key)) continue
+      for (const [msgId, json] of batch.items) {
         let env: Envelope
         try {
-          env = JSON.parse(item.envelopeJson) as Envelope
+          env = JSON.parse(json) as Envelope
         } catch {
-          this.queue.remove(item.msgId, peerId) // 损坏条目直接清掉
+          this.queue.remove(msgId, peerId) // 损坏条目直接清掉
           continue
         }
         ;(env.payload as { resend?: boolean }).resend = true
-        const acked = await this.sendAwaitAck(peerId, env)
-        if (!acked) break
-        this.queue.remove(item.msgId, peerId)
-        this.cancelledQueued.delete(key)
-        this.emit('status', item.msgId, 'sent')
+        const outcome = await this.deliver(peerId, env, true)
+        if (outcome === 'sent') this.emit('status', msgId, 'sent')
+        else if (batch.items.has(msgId)) break // 撤回的条目已从快照移除，继续补发后面的消息
       }
     } finally {
       this.flushing.delete(peerId)
+      // 补发期间可能又经历一次下线、入队、上线。本轮快照不含新消息。
+      if (batch.refresh && this.registry.get(peerId)?.online) this.flushQueueSafely(peerId)
     }
   }
 
   /** 周期清理（启动 + 每小时）：返回被裁剪的 (msgId, peerId) 供上层标 failed */
   prune(): Array<{ msgId: string; peerId: string }> {
     this.dedup.prune(this.t.dedupTtl)
-    return this.queue.prune(this.t.queueTtl, this.t.queueMaxPerPeer)
+    const pruned = this.queue.prune(this.t.queueTtl, this.t.queueMaxPerPeer)
+    for (const { msgId, peerId } of pruned) this.flushing.get(peerId)?.items.delete(msgId)
+    return pruned
   }
 
   /** 上层撤回原消息后，补发队列里不能再保留原文信封。 */
   dropQueuedMessage(msgId: string, peerIds: string[]): void {
     for (const peerId of peerIds) {
       const key = this.queueKey(peerId, msgId)
-      const pending = this.pending.get(key)
-      if (pending || this.flushing.has(peerId)) this.cancelledQueued.add(key)
-      pending?.settle(false)
+      this.flushing.get(peerId)?.items.delete(msgId)
+      this.deliveries.get(key)?.controller.abort()
+      this.pending.get(key)?.settle(false)
       this.queue.remove(msgId, peerId)
     }
   }
@@ -167,9 +224,32 @@ export class Messenger extends EventEmitter {
       if (!this.seenScreen(env)) this.emit('incoming', env, { address: remoteAddress })
       return true
     }
+    if (isText(env)) return this.receiveText(env)
     if (this.dedup.has(env.id)) return true
     this.dedup.add(env.id, Date.now())
     this.emit('incoming', env)
+    return true
+  }
+
+  /** 两种传输共用同一提交边界。写入失败时 UDP 不回 ACK，TCP 返回失败，允许按原 ID 重试。 */
+  private receiveText(env: Envelope, rinfo?: RemoteInfo): boolean {
+    const effects: Array<() => void> = []
+    const afterCommit: AfterCommit = effect => effects.push(effect)
+    try {
+      this.dedup.commitText(env.id, Date.now(), () => {
+        this.emit('incoming', env, rinfo, afterCommit)
+      })
+    } catch (err) {
+      console.warn('[messenger] 文本写入失败，等待重试', (err as NodeJS.ErrnoException)?.code)
+      return false
+    }
+    for (const effect of effects) {
+      try { effect() }
+      catch (err) {
+        // 已提交的正文仍需确认，避免窗口关闭等通知异常引起重复投递。
+        console.warn('[messenger] 文本提交后通知失败', (err as NodeJS.ErrnoException)?.code)
+      }
+    }
     return true
   }
 
@@ -184,7 +264,7 @@ export class Messenger extends EventEmitter {
     return new Promise((resolve) => {
       const key = this.queueKey(peerId, env.id)
       const old = this.pending.get(key)
-      old?.settle(false) // 同键重入（手动重发）：先了结旧等待
+      old?.settle(false) // 不走投递队列的控制报文同键重入时先了结旧等待
 
       const entry: PendingEntry = {
         timer: null,
@@ -286,7 +366,7 @@ export class Messenger extends EventEmitter {
       return
     }
 
-    // 可靠类型：无条件回 ACK（含重复），让对端停止重传
+    // 文本在提交后确认，其他控制动作保留原有的即时 ACK 语义。
     if (isReliableControlType(env.type)) {
       // 屏幕授权绑定原有地址；不能先 touch 把不可信来源变成当前地址。
       if (env.type === MSG_TYPES.screen && !this.isScreenSource(env.from, rinfo.address)) return
@@ -294,8 +374,11 @@ export class Messenger extends EventEmitter {
         const record = this.registry.touch(env.from, rinfo.address, rinfo.port)
         if (!record) return
       }
+      const text = isText(env)
+      if (text && !this.receiveText(env, rinfo)) return
       const ack = makeEnvelope<AckPayload>(MSG_TYPES.ack, this.selfId, { ackFor: env.id })
       this.udp.send(ack, rinfo.address, rinfo.port)
+      if (text) return
 
       if (env.type === MSG_TYPES.screen) {
         if (!this.seenScreen(env)) this.emit('incoming', env, rinfo)
@@ -321,6 +404,12 @@ export class Messenger extends EventEmitter {
     this.screenSeen.set(key, now)
     return false
   }
+}
+
+function isText(env: Envelope): boolean {
+  if (env.type !== MSG_TYPES.msg) return false
+  const { kind } = env.payload as MsgPayload
+  return kind === 'text' || kind === 'group-text'
 }
 
 function isDatabaseClosedError(err: unknown): boolean {

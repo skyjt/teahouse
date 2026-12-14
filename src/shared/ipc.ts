@@ -1,5 +1,6 @@
 import type { NwtChatSetting, NwtHistoryPage, NwtClipboardFile, NwtControlState, NwtInlineImage, NwtMode, NwtResult, NwtView } from './nwt'
 import type { Language, SystemMessage } from './i18n'
+import type { AccentColor, MessageDensity } from './appearance'
 import type { ScanRangeImportOutcome } from './cidr'
 // IPC 契约：main 与 renderer 之间唯一的对话词汇表（tech-design §4）。
 // 通道名、请求/响应类型、preload 暴露的 API 形状都只在这里定义。
@@ -9,6 +10,8 @@ import type { PkGame, PkRefView } from './pk'
 import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenImage, ScreenSample, ScreenRequestResult } from './remote-view'
 
 export const IpcChannels = {
+  nwtHistorySearch: 'nwt:history-search',
+  nwtMessageContext: 'nwt:message-context',
   nwtRead: 'nwt:read', nwtImage: 'nwt:image', nwtRetryImage: 'nwt:retry-image', nwtMode: 'nwt:mode', nwtNudge: 'nwt:nudge', nwtGroupAnswer: 'nwt:group-answer', nwtGroupCreate: 'nwt:group-create',
   nwtHistory: 'nwt:history', nwtOpenChat: 'nwt:open-chat', nwtChatSetting: 'nwt:chat-setting', nwtView: 'nwt:view', nwtControl: 'nwt:control', nwtAvailability: 'nwt:availability', nwtGuideComplete: 'nwt:guide-complete', nwtEnable: 'nwt:enable', nwtTarget: 'nwt:target', nwtRefresh: 'nwt:refresh', nwtSend: 'nwt:send', nwtSaveFile: 'nwt:save-file', nwtDeclineFile: 'nwt:decline-file', nwtCancelFile: 'nwt:cancel-file', nwtOfferFile: 'nwt:offer-file', nwtClipboardFiles: 'nwt:clipboard-files', nwtHasClipboardFiles: 'nwt:has-clipboard-files', nwtSendImageBytes: 'nwt:send-image-bytes', nwtStickerSource: 'nwt:sticker-source',
   diagnosticsExport: 'diagnostics:export',
@@ -260,6 +263,8 @@ export interface NetState {
   udpPort: number
   /** 端口被占等启动失败原因；ok 时为空 */
   error: string
+  /** 磁盘数据库打开失败，本次会话仅保存在内存中。 */
+  temporaryStorage?: boolean
   /** TCP 监听独立于 UDP 消息；不可用时禁止发出文件 offer。 */
   transfer?: { available: boolean; port: number; reason?: 'database-unavailable' }
 }
@@ -283,6 +288,8 @@ export interface ConversationView {
   type: 'single' | 'group'
   peerId: string
   lastTs: number
+  /** 与会话摘要对应的本地消息序号。时间戳可能重复或回退，不适合判断是否已读到最新。 */
+  lastSeq?: number
   unread: number
   pinned: boolean
   muted: boolean
@@ -334,7 +341,8 @@ export interface MessageView {
   screenRef?: import('./remote-view').ScreenRecord
   ts: number
   seq: number
-  status: 'sending' | 'sent' | 'queued' | 'failed' | 'canceled' | 'recalled'
+  /** unconfirmed 表示从备份恢复的私聊文本尚未确认送达，仅允许手动重发。 */
+  status: 'sending' | 'sent' | 'queued' | 'unconfirmed' | 'failed' | 'canceled' | 'recalled'
   /** 入站群消息是否 @ 到本机；用于本次事件的加强提醒 */
   mentioned?: boolean
   mentionLinks?: import('./group-mentions').GroupMentionLink[]
@@ -460,6 +468,8 @@ export interface NudgeEvent {
   ts: number
 }
 
+export const MAX_FORWARD_TARGETS = 50
+
 export interface ForwardTarget {
   type: 'single' | 'group'
   id: string
@@ -566,6 +576,7 @@ export interface ConversationMessageHit {
   msgId: string
   convId: string
   senderId: string
+  senderName?: string
   isMine: boolean
   kind: 'text' | 'file' | 'image' | 'pk'
   title: string
@@ -602,6 +613,8 @@ export interface SettingsView {
   closeToTray: boolean
   language: Language
   theme: 'light' | 'dark'
+  accentColor: AccentColor
+  messageDensity: MessageDensity
   fontScale: 100 | 110 | 125
   showMessagePreview: boolean
   /** 是否允许私聊直接发送；默认接收落点为“保存位置/联系人名称”。 */
@@ -766,6 +779,8 @@ export interface AppSettingsPatch {
   closeToTray?: boolean
   language?: Language
   theme?: SettingsView['theme']
+  accentColor?: AccentColor
+  messageDensity?: MessageDensity
   fontScale?: SettingsView['fontScale']
   showMessagePreview?: boolean
   allowDirectFileSend?: boolean
@@ -837,6 +852,8 @@ export interface PantryApi {
   respondNwtGroup(gid: string, accept: boolean): Promise<NwtResult>
   createNwtGroup(name: string, invitees: string[], groupId?: string): Promise<NwtResult>
   getNwtHistory(mode: NwtMode, key: string, before: number | null): Promise<NwtHistoryPage | undefined>
+  searchNwtHistory(mode: NwtMode, options: ConversationSearchOptions): Promise<ConversationMessageHit[]>
+  getNwtMessageContext(mode: NwtMode, key: string, msgId: string): Promise<NwtHistoryPage | undefined>
   setNwtChatSetting(mode: NwtMode, key: string, setting: NwtChatSetting, enabled: boolean): Promise<boolean>
   openNwtChat(mode: NwtMode, key: string, fromGroup?: string, messageId?: string): Promise<void>
   getNwt(known?: { mode?: NwtMode; historyRevision?: number; peersRevision?: number }): Promise<NwtView>
@@ -884,7 +901,8 @@ export interface PantryApi {
   listConversations(): Promise<ConversationView[]>
   /** 打开或创建会话，单聊同时探活；消息面板可见后再置读。 */
   openConversation(targetId: string, type?: ConversationView['type']): Promise<ConversationView | null>
-  markRead(convId: string): Promise<void>
+  /** 传入已显示的末条消息序号，避免清除尚未显示的新消息。 */
+  markRead(convId: string, lastSeq?: number): Promise<void>
   pinConversation(convId: string, pinned: boolean): Promise<void>
   muteConversation(convId: string, muted: boolean): Promise<void>
   removeConversation(convId: string): Promise<void>
@@ -966,8 +984,8 @@ export interface PantryApi {
   hasImageThumbnail(transferId: string): Promise<boolean>
   /** 写入 renderer 生成的 320px WebP 派生缩略图。 */
   cacheImageThumbnail(transferId: string, bytes: ArrayBuffer): Promise<boolean>
-  /** 全局搜索（防抖在渲染层做） */
-  search(query: string): Promise<SearchResult>
+  /** 主窗已持有通讯录快照，传 history 时仅查询聊天记录和文件。 */
+  search(query: string, scope?: 'history'): Promise<SearchResult>
   /** 当前会话历史搜索：关键词 + 图片/文件/日期筛选 */
   searchSenders(convId: string | null): Promise<string[]>
   searchMessages(options: ConversationSearchOptions): Promise<ConversationMessageHit[]>

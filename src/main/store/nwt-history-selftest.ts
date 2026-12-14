@@ -83,9 +83,10 @@ export function verifyNwtHistory(dir: string): void {
   native.storeMedia(digest, png, 'image/png', true)
   native.add({
     ...message('g', groupKey),
+    text: '图文内部字段',
     sender: peer.name,
     senderUid: peer.uid,
-    parts: [imagePart(v1), { kind: 'text', text: '说明' }, imagePart(v2)]
+    parts: [imagePart(v1), { kind: 'text', text: '说明' }, imagePart(v2), { kind: 'text', text: '补充' }]
   })
   native.add({ ...message('photo', key), parts: [imagePart(v3)] })
   native.add({ ...message('offered', key), file: { name: '资料.pdf', size: 4, state: 'offered' } })
@@ -200,8 +201,110 @@ export function verifyNwtHistory(dir: string): void {
   assert.ok(entry(restored, groupKey).hidden)
   restored.add(message('new-group', groupKey))
   assert.equal(!!entry(restored, groupKey).hidden, false)
+
+  // 同一轮界面刷新可合并多次写入。仅有追加时，旧页不必重读。
+  const versions = (target: string) => {
+    const { revision, editRevision = 0 } = entry(restored, target)
+    return [revision, editRevision]
+  }
+  const [append] = versions(key)
+  assert.ok(append > 0)
+  assert.deepEqual(versions(key), [append, 0])
+  const groupVersions = versions(groupKey)
+  restored.update({ ...restored.get('m1')!, text: '更新旧页上的消息' })
+  const edited = restored.revision
+  assert.ok(edited > append)
+  assert.deepEqual(versions(key), [edited, edited])
+  restored.add(message('after-edit', key))
+  const added = restored.revision
+  assert.ok(added > edited)
+  restored.markRead(key, 'after-edit')
+  restored.contact({ ...peer, name: '联系人改名' })
+  restored.setChatSetting(key, 'pinned', true)
+  restored.add(message('after-edit', key))
+  restored.update(message('missing', key))
+  restored.remove('missing')
+  assert.deepEqual(versions(key), [added, edited])
+  restored.remove('m1')
+  const removed = restored.revision
+  assert.ok(removed > added)
+  assert.deepEqual(versions(key), [removed, removed])
+  assert.deepEqual(versions(groupKey), groupVersions)
+  restored.invalidate()
+  const invalidated = restored.revision
+  assert.ok(invalidated > removed)
+  assert.deepEqual(versions(key), [invalidated, invalidated])
+  assert.deepEqual(versions(groupKey), [invalidated, invalidated])
+  restored.add(message('after-invalidation', key))
+  assert.deepEqual(versions(key), [restored.revision, invalidated])
+
+  // 历史查询与跳转使用本机顺序。此前的同时间消息已超过 5 页，且 m1 已删。
+  const search = { convId: key, kind: 'all' as const, query: 'helLO 你好 🙂', limit: 2 }
+  const recent = restored.search(search)
+  assert.deepEqual(recent.map(h => h.msgId), ['after-invalidation', 'after-edit'])
+  const tail = recent[1]
+  const next = restored.search({ ...search, before: { ts: 0, seq: tail.seq, msgId: tail.msgId } })
+  assert.deepEqual(next.map(h => h.msgId), ['another-private', 'new-after-hide'])
+  assert.equal(restored.search({ ...search, limit: 500 }).length, 100)
+  const [oldHit] = restored.search({ ...search, query: 'Hello m100' })
+  const context = restored.context(key, oldHit.msgId)!
+  assert.equal(context.messages.length, 51)
+  assert.equal(context.messages[25].id, 'm100')
+  assert.equal(context.messages[0].id, 'm75')
+  assert.equal(context.messages[50].id, 'm125')
+  assert.equal(restored.page(key, context.before).messages.at(-1)?.id, 'm74')
+  assert.equal(restored.context(key, 'm27')?.before, null, '恰好 25 条更早记录时不显示翻页入口')
+  assert.equal(restored.context(key, 'm1'), undefined)
+  assert.equal(restored.context(key, 'g'), undefined)
+  assert.equal(restored.context(groupKey, 'm100'), undefined)
+  assert.equal(restored.context(key, 'after-invalidation')?.messages.length, 26)
+  assert.throws(() => restored.search({ ...search, convId: null }), /invalid-nwt-search/)
+  assert.throws(() => restored.search({ ...search, kind: 'image' }), /invalid-nwt-search/)
+
+  const groupSearch = { convId: groupKey, kind: 'message' as const, query: '补充 说明' }
+  const [caption] = restored.search(groupSearch)
+  assert.equal(caption.senderName, peer.name)
+  assert.equal(caption.msgId, 'g')
+  assert.equal(caption.snippet, '说明 补充')
+  assert.deepEqual(restored.search({ ...groupSearch, query: '说明补充' }), [], '不能跨图片合成一个词')
+  assert.deepEqual(restored.search({ ...groupSearch, query: '图文内部字段' }), [], '图文不能命中未显示的原始 text')
+  assert.deepEqual(restored.search({ ...groupSearch, query: digest }), [], '不搜索图片标识')
+  assert.deepEqual(restored.search({ ...groupSearch, query: peer.name }), [], '不搜索发送人')
+  assert.deepEqual(restored.search({ ...search, query: 'partial-image' }), [], '纯图消息无可搜索正文')
+  assert.deepEqual(restored.search({ ...search, query: '另一个位置' }), [], '不搜索本机路径')
+  const [saved] = restored.search({ ...search, kind: 'file', query: '.TXT 已保存' })
+  assert.equal(saved.title, '已保存.txt')
+  assert.equal(saved.kind, 'file')
+  assert.equal(saved.fileRef, undefined)
+  assert.deepEqual(restored.search({ ...search, kind: 'message', query: '已保存' }), [])
+  assert.deepEqual(restored.search({ ...search, kind: 'file', query: 'Hello' }), [])
+  const ipmsg = new NwtHistory(restoredDb, 'ipmsg')
+  const ipSearch = { ...search, convId: peer.ip, query: '' }
+  assert.deepEqual(ipmsg.search(ipSearch), [], '震动消息的协议原文不可搜索')
+  ipmsg.add({ ...message('old-ip', peer.ip), state: 'sent', text: '报告 100%_A\\B' })
+  restored.add({ ...message('old-ip', peer.ip), text: '其他协议的同 ID 消息' })
+  const [ipHit] = ipmsg.search({ ...ipSearch, query: '100%_a\\b 报告' })
+  assert.equal(ipHit.isMine, true)
+  assert.equal(ipHit.snippet, '报告 100%_A\\B')
+  assert.deepEqual(restored.search({ ...ipSearch, query: '%' }), [])
+  assert.equal(ipmsg.context(peer.ip, 'old-ip')?.messages.at(-1)?.text, ipHit.snippet)
+  assert.equal(restored.context(peer.ip, 'old-ip')?.messages[0].text, '其他协议的同 ID 消息')
+  assert.equal(restored.context(key, 'old-ip'), undefined)
+  assert.equal(entry(restored, key).unread, 1, '搜索和跳转不推进已读游标')
+  ipmsg.add({ ...message('escaped', peer.ip), text: '项目 "蓝色"\n交付 100%_A' })
+  restoredDb.prepare("UPDATE nwt_messages SET payload=replace(payload, '项目', ?) WHERE mode='ipmsg' AND id='escaped'")
+    .run('\\u9879\\u76ee')
+  assert.equal(ipmsg.search({ ...ipSearch, query: '项目 "蓝色"\n交付 100%_a' })[0].msgId, 'escaped')
+  assert.deepEqual(ipmsg.search({ ...ipSearch, query: 'u9879' }), [], '不匹配转义编码')
+  assert.deepEqual(ipmsg.search({ ...ipSearch, query: '1%_A' }), [], '百分号与下划线按字面搜索')
+  assert.equal(ipmsg.search({ ...ipSearch, query: '%' }).length, 2)
+  ipmsg.add({ ...message('literal-glob', peer.ip), text: '版本 *?[3]' })
+  assert.equal(ipmsg.search({ ...ipSearch, query: '*?[3]' })[0].msgId, 'literal-glob')
+  assert.deepEqual(ipmsg.search({ ...ipSearch, query: '版*]' }), [], 'GLOB 元字符按字面搜索')
   db.close()
   restoredDb.close()
+  assert.throws(() => restored.search(search), '数据库不可用时不能回报空结果')
+  assert.throws(() => restored.context(key, 'm100'), '读取失败与目标不存在分别处理')
   console.log(
     '[db-selftest] Internal and legacy chat history: v16 upgrade, offline profiles, >256 messages, image originals, receipt recovery, read cursors and backup round trip PASS'
   )

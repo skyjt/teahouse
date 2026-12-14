@@ -1,0 +1,101 @@
+/* 主窗内挂到 body 的模态弹窗。普通面板和原生 dialog 各自管理层级。 */
+.dialog-mask {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+  display: grid;
+  place-items: center;
+  z-index: 1200;
+  animation: dialog-mask-in var(--motion-feedback) ease-out;
+}
+
+.dialog-panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-float);
+  animation: dialog-panel-in var(--motion-enter) var(--ease-out);
+}
+
+/* 搜索和页脚位置固定。只有名单、已选项及建群设置内部滚动。 */
+.recipient-mask {
+  padding: 24px;
+}
+.recipient-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(480px, calc(100vw - 48px));
+  height: 543px;
+  max-height: calc(100vh - 48px);
+  padding: 20px 22px;
+  color: var(--text-1);
+  background: var(--material-strong);
+  border-radius: var(--radius-overlay);
+  overflow: hidden;
+}
+.recipient-panel:focus {
+  outline: none;
+}
+.recipient-panel > .head h3 { flex: none; font-size: 16px; line-height: 24px; }
+.recipient-panel > .head > span {
+  min-width: 0;
+  max-width: 75%;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.recipient-panel > .head, .recipient-panel > .foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+}
+.recipient-panel > .foot { justify-content: flex-end; }
+.recipient-panel > .foot > .n-button { min-width: 74px; }
+.recipient-panel > .foot > .status {
+  margin-inline-end: auto;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--primary-hover);
+}
+.recipient-panel > .foot > .error { color: var(--danger); }
+@media (max-height: 550px), (max-width: 520px) {
+  .recipient-panel { padding: 14px 16px; gap: 10px; }
+}
+
+.dialog-cancel,
+.dialog-confirm {
+  border-radius: var(--radius-control);
+  font-size: var(--font-sm);
+  cursor: pointer;
+}
+.dialog-cancel {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-2);
+}
+.dialog-confirm {
+  border: none;
+  background: var(--primary);
+  padding: 6px 18px;
+}
+.dialog-confirm:disabled {
+  opacity: 0.4;
+}
+
+@keyframes dialog-mask-in {
+  from { opacity: 0; }
+}
+@keyframes dialog-panel-in {
+  from { opacity: 0; transform: translateY(4px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dialog-mask,
+  .dialog-panel {
+    animation: none;
+  }
+}

@@ -4,15 +4,18 @@ import { tr, getLanguage, formatTemplate } from '../../i18n'
 import { messageText, parseSystemMessage, pkResultText, screenDuration, screenRecordText } from '../../i18n/messages'
 import type DatabaseT from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { basename, extname, join } from 'node:path'
-import type { DataExportOptions, DataImportResult, ExportFormat } from '../../shared/ipc'
-import { GROUP_MAX_MEMBERS, LIMITS, isAvatarHash } from '../../shared/protocol'
+import {
+  closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync,
+  realpathSync, renameSync, statSync, unlinkSync, writeFileSync, type BigIntStats
+} from 'node:fs'
+import { basename, dirname, extname, join } from 'node:path'
+import type { DataExportOptions, DataImportResult, ExportFormat, MessageView } from '../../shared/ipc'
+import { AVATAR_MAX_BYTES, GROUP_MAX_MEMBERS, LIMITS, isAvatarHash } from '../../shared/protocol'
 import { parseScreenRecord } from '../../shared/remote-view'
 import { parsePkRef, pkLabel } from '../../shared/pk'
 import { toFtsTokens } from '../store/fts'
 import { isPathInsideAny } from '../util/path-policy'
-import { readZip, writeStoreZip, type ZipEntry } from '../util/zip-store'
+import { readZip, writeStoreZip, type ZipSource } from '../util/zip-store'
 import { avatarHashOf, isValidAvatarBytes } from './avatar-store'
 
 interface MessageDump {
@@ -125,13 +128,22 @@ interface FilesBlob {
   savedPath?: string
 }
 
+interface MediaFile {
+  path: string
+  data: Buffer
+}
+
 interface ImportStatements {
   peerUpsert: DatabaseT.Statement
   groupUpsert: DatabaseT.Statement
   groupGet: DatabaseT.Statement
   convUpsert: DatabaseT.Statement
   transferInsert: DatabaseT.Statement
+  mediaFiles: DatabaseT.Statement
+  updateMediaFiles: DatabaseT.Statement
   stickerInsert: DatabaseT.Statement
+  stickerPath: DatabaseT.Statement
+  updateStickerPath: DatabaseT.Statement
   messageExists: DatabaseT.Statement
   messageInsert: DatabaseT.Statement
   messageFtsInsert: DatabaseT.Statement
@@ -184,17 +196,18 @@ export class PorterService {
     const groups = this.parseJsonl<GroupDump>(entries.get('groups.jsonl'))
     const stickers = this.parseJsonl<StickerDump>(entries.get('stickers.jsonl'))
     const transfers = this.parseJsonl<TransferDump>(entries.get('transfers.jsonl'))
-    this.restoreAvatars(entries, this.avatarHashes(peers, groups, manifest.avatarHash))
+    const avatarHashes = this.avatarHashes(peers, groups, manifest.avatarHash)
     const statements = this.prepareImportStatements()
     let nextSeq =
       ((statements.maxMessageSeq.get() as { seq?: number } | undefined)?.seq ?? 0) + 1
 
+    const created: string[] = []
     const tx = this.db.transaction(() => {
       for (const peer of peers) this.importPeer(peer, statements)
       for (const group of groups) this.importGroup(group, manifest.exportedBy, statements)
       for (const conv of convs) this.importConv(conv, manifest.exportedBy, statements)
-      for (const transfer of transfers) this.importTransfer(transfer, entries, manifest.exportedBy, statements)
-      for (const sticker of stickers) this.importSticker(sticker, entries, statements)
+      for (const transfer of transfers) this.importTransfer(transfer, entries, manifest.exportedBy, statements, created)
+      for (const sticker of stickers) this.importSticker(sticker, entries, statements, created)
       let imported = 0
       let skipped = 0
       for (const msg of messages) {
@@ -208,7 +221,15 @@ export class PorterService {
       const nwt = importNwtBackup(this.db, entries)
       return { imported: imported + nwt.imported, skipped: skipped + nwt.skipped }
     })
-    const result = tx() as DataImportResult
+    let result: DataImportResult
+    try {
+      result = tx()
+    } catch (err) {
+      // SQLite 回滚不会撤销文件写入，只清理本次独占创建的文件。
+      removeCreatedFiles(created)
+      throw err
+    }
+    this.restoreAvatars(entries, avatarHashes)
     if (
       isAvatarHash(manifest.avatarHash) &&
       this.avatarDir &&
@@ -247,22 +268,42 @@ export class PorterService {
     const stickers = scoped ? [] : this.stickers()
     const selfAvatar = scoped ? undefined : this.selfAvatarHash
     const avatarHashes = this.avatarHashes(peers, groups, selfAvatar)
-    const entries: ZipEntry[] = []
+    // 确认框可能停留很久。固定记录和文件身份，不持有打开的文件、数据库事务或媒体内容。
+    const entries: ZipSource[] = []
+    const avatars: { name: string; hash: string; file: string; initial: BigIntStats }[] = []
+    const sources = new Set<string>()
+    const names = new Set<string>()
+    const roots = this.managedMediaRoots().filter(root => root && existsSync(root)).map(root => sourceAccess(() => realpathSync(root)))
+    const addFile = (name: string, path: string, avatar?: string) => {
+      if (names.has(name)) return
+      const file = sourceAccess(() => realpathSync(path))
+      const allowed = avatar ? [sourceAccess(() => realpathSync(this.avatarDir))] : roots
+      if (!isPathInsideAny(file, allowed)) throw new Error('backup-source-changed')
+      const initial = sourceAccess(() => statSync(file, { bigint: true }))
+      if (!initial.isFile()) throw new Error('backup-source-changed')
+      sources.add(fileId(initial))
+      if (avatar && (initial.size === 0n || initial.size > AVATAR_MAX_BYTES)) return
+      names.add(name)
+      if (avatar) avatars.push({ name, hash: avatar, file, initial })
+      else entries.push({ name, chunks: buffer => readMedia(file, initial, buffer) })
+    }
     for (const transfer of transfers) {
-      if (transfer.archivePath) this.addMediaEntry(entries, transfer.archivePath, savedPathOf(transfer.files))
+      const file = savedPathOf(transfer.files)
+      if (transfer.archivePath && file) addFile(transfer.archivePath, file)
     }
     for (const sticker of stickers) {
-      if (sticker.archivePath) this.addMediaEntry(entries, sticker.archivePath, sticker.path)
+      if (sticker.archivePath) addFile(sticker.archivePath, sticker.path)
     }
-    for (const hash of avatarHashes) {
-      const entry = this.avatarEntry(hash)
-      if (entry) entries.push(entry)
+    if (this.avatarDir) for (const hash of avatarHashes) {
+      const path = join(this.avatarDir, `${hash}.webp`)
+      if (existingFile(path)) addFile(`media/avatars/${hash}.webp`, path, hash)
     }
     const nwt = exportNwtHistory(this.db, options)
     const nwtGroups = nwt.contacts.filter(c => isNwtGroup(c.contact)).length
     const nwtConversations = new Set(nwt.messages.map(m => m.mode + '/' + nwtMessageKey(m.message)))
     for (const c of nwt.contacts) if (c.opened || isNwtGroup(c.contact)) nwtConversations.add(c.mode + '/' + nwtKey(c.contact))
-    const mediaCount = entries.length + appendNwtBackup(this.db, nwt, entries)
+    const nwtEntries: ZipSource[] = []
+    const mediaCount = entries.length + appendNwtBackup(this.db, nwt, nwtEntries)
     const manifest: Manifest = {
       formatVer: 1,
       exportedAt: Date.now(),
@@ -276,20 +317,50 @@ export class PorterService {
         groups: groups.length + nwtGroups,
         stickers: stickers.length,
         transfers: transfers.length,
-        media: mediaCount
+        media: mediaCount + avatars.length
       }
     }
     const transferMetadata = scoped ? transfers.map((t) => ({ ...t, files: rewriteFilesBlob(t.files, null) })) : transfers
-    entries.push(
-      { name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2), 'utf8') },
-      { name: 'conversations.jsonl', data: Buffer.from(jsonl(conversations), 'utf8') },
-      { name: 'messages.jsonl', data: Buffer.from(jsonl(messages), 'utf8') },
-      { name: 'peers.jsonl', data: Buffer.from(jsonl(peers), 'utf8') },
-      { name: 'groups.jsonl', data: Buffer.from(jsonl(groups), 'utf8') },
-      { name: 'stickers.jsonl', data: Buffer.from(jsonl(stickers), 'utf8') },
-      { name: 'transfers.jsonl', data: Buffer.from(jsonl(transferMetadata), 'utf8') }
-    )
-    return { counts: manifest.counts, writeTo: (path) => writeStoreZip(path, entries) }
+    function* backupEntries(): Iterable<ZipSource> {
+      yield* entries
+      // 头像可选。确认后逐张校验，跳过原本就损坏的头像，清单按实际写入数生成。
+      let media = mediaCount
+      if (avatars.length) {
+        const buffer = Buffer.allocUnsafe(AVATAR_MAX_BYTES)
+        for (const { name, hash, file, initial } of avatars) {
+          for (const data of readMedia(file, initial, buffer)) {
+            if (!isValidAvatarBytes(data) || avatarHashOf(data) !== hash) continue
+            yield { name, data }
+            media++
+          }
+        }
+      }
+      yield* nwtEntries
+      manifest.counts.media = media
+      yield { name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2), 'utf8') }
+      yield jsonlEntry('conversations.jsonl', conversations)
+      yield jsonlEntry('messages.jsonl', messages)
+      yield jsonlEntry('peers.jsonl', peers)
+      yield jsonlEntry('groups.jsonl', groups)
+      yield jsonlEntry('stickers.jsonl', stickers)
+      yield jsonlEntry('transfers.jsonl', transferMetadata)
+    }
+    return {
+      counts: manifest.counts,
+      writeTo: (path) => {
+        const target = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+        if (target) {
+          if (!target.isFile() || sources.has(fileId(target))) throw new Error('backup-target-conflict')
+          if (!this.db.memory) {
+            for (const suffix of ['', '-wal', '-shm', '-journal']) {
+              const dbFile = statSync(this.db.name + suffix, { bigint: true, throwIfNoEntry: false })
+              if (dbFile && fileId(target) === fileId(dbFile)) throw new Error('backup-target-conflict')
+            }
+          }
+        }
+        writeStoreZip(path, backupEntries())
+      }
+    }
   }
 
   private conversations(options?: DataExportOptions): ConvDump[] {
@@ -496,10 +567,18 @@ export class PorterService {
          (transfer_id, msg_id, peer_id, direction, files, status, bytes_done, total, ts, expires_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ),
+      mediaFiles: this.db.prepare(
+        `SELECT t.files FROM transfers t JOIN messages m ON m.id = t.msg_id
+         WHERE t.transfer_id = ? AND t.msg_id = ? AND m.kind IN ('image', 'sticker')
+           AND m.status NOT IN ('recalled', 'canceled') AND t.status = 'done'`
+      ).pluck(),
+      updateMediaFiles: this.db.prepare('UPDATE transfers SET files = ? WHERE transfer_id = ?'),
       stickerInsert: this.db.prepare(
         `INSERT OR IGNORE INTO stickers (id, path, w, h, animated, sort, added)
          VALUES (?, ?, ?, ?, ?, ?, ?)`
       ),
+      stickerPath: this.db.prepare('SELECT path FROM stickers WHERE id = ?').pluck(),
+      updateStickerPath: this.db.prepare('UPDATE stickers SET path = ? WHERE id = ?'),
       messageExists: this.db.prepare('SELECT 1 FROM messages WHERE id = ?'),
       messageInsert: this.db.prepare(
         `INSERT INTO messages (id, conv_id, sender_id, is_mine, kind, content, file_ref, reply_to, ts, seq, status)
@@ -588,15 +667,14 @@ export class PorterService {
     transfer: TransferDump,
     entries: Map<string, Buffer>,
     exportedBy: string,
-    statements: ImportStatements
+    statements: ImportStatements,
+    created: string[]
   ): void {
     if (!transfer.transferId || !transfer.msgId) return
-    const restored = transfer.archivePath
-      ? this.restoreMedia(entries, transfer.archivePath, `transfer-${transfer.transferId}`)
-      : null
-    const files = rewriteFilesBlob(transfer.files, restored)
+    const media = this.mediaToRestore(entries, transfer.archivePath, `transfer-${transfer.transferId}`)
+    const files = rewriteFilesBlob(transfer.files, media?.path ?? null)
     const peerId = transfer.peerId === exportedBy ? this.selfId : transfer.peerId
-    statements.transferInsert.run(
+    const { changes } = statements.transferInsert.run(
       transfer.transferId,
       transfer.msgId,
       peerId,
@@ -608,24 +686,40 @@ export class PorterService {
       clampInt(transfer.ts, Date.now()),
       clampInt(transfer.expiresAt, 0)
     )
+    if (!media) return
+    if (!changes) {
+      // 只修复同一条已完成的图片或表情。使用新的受管路径，不写回旧路径或覆盖本机传输状态。
+      const current = statements.mediaFiles.get(transfer.transferId, transfer.msgId) as string | undefined
+      if (!current || existingFile(savedPathOf(current))) return
+      statements.updateMediaFiles.run(rewriteFilesBlob(current, media.path), transfer.transferId)
+    }
+    writeNewFile(media, created)
   }
 
-  private importSticker(sticker: StickerDump, entries: Map<string, Buffer>, statements: ImportStatements): void {
+  private importSticker(
+    sticker: StickerDump,
+    entries: Map<string, Buffer>,
+    statements: ImportStatements,
+    created: string[]
+  ): void {
     if (!sticker.id) return
-    const restored = sticker.archivePath
-      ? this.restoreMedia(entries, sticker.archivePath, `sticker-${sticker.id}`)
-      : null
-    const path = restored ?? ''
-    if (!path) return
-    statements.stickerInsert.run(
+    const media = this.mediaToRestore(entries, sticker.archivePath, `sticker-${sticker.id}`)
+    if (!media) return
+    const { changes } = statements.stickerInsert.run(
       sticker.id,
-      path,
+      media.path,
       clampInt(sticker.w, 0),
       clampInt(sticker.h, 0),
       sticker.animated ? 1 : 0,
       clampInt(sticker.sort, 0),
       clampInt(sticker.added, Date.now())
     )
+    if (!changes) {
+      const current = statements.stickerPath.get(sticker.id) as string | undefined
+      if (current === undefined || existingFile(current)) return
+      statements.updateStickerPath.run(media.path, sticker.id)
+    }
+    writeNewFile(media, created)
   }
 
   private importMessage(
@@ -659,19 +753,12 @@ export class PorterService {
         ? msg.replyTo : null,
       msg.ts,
       seq,
-      msg.status === 'recalled' ? 'recalled' : msg.status === 'canceled' ? 'canceled' : 'sent'
+      importedStatus(msg.status, isMine && kind === 'text' && convId.startsWith('single:'))
     )
     const tokens = kind === 'system' ? '' : toFtsTokens(msg.content ?? '')
     if (tokens) statements.messageFtsInsert.run(msg.id, tokens)
     statements.convBump.run(msg.ts, convId)
     return true
-  }
-
-  private addMediaEntry(entries: ZipEntry[], archivePath: string, sourcePath: string | null): void {
-    if (!sourcePath || !existingFile(sourcePath)) return
-    if (!this.isManagedMediaPath(sourcePath)) return
-    if (entries.some((entry) => entry.name === archivePath)) return
-    entries.push({ name: archivePath, data: readFileSync(sourcePath) })
   }
 
   private avatarHashes(
@@ -686,37 +773,24 @@ export class PorterService {
     ].filter(isAvatarHash))]
   }
 
-  private avatarEntry(hash: string): ZipEntry | null {
-    if (!this.avatarDir || !isAvatarHash(hash)) return null
-    const path = join(this.avatarDir, `${hash}.webp`)
-    if (!existingFile(path)) return null
-    try {
-      const data = readFileSync(path)
-      if (!isValidAvatarBytes(data) || avatarHashOf(data) !== hash) return null
-      return { name: `media/avatars/${hash}.webp`, data }
-    } catch {
-      return null
-    }
-  }
-
   private restoreAvatars(entries: Map<string, Buffer>, hashes: string[]): void {
     if (!this.avatarDir) return
-    mkdirSync(this.avatarDir, { recursive: true })
     for (const hash of hashes) {
       const data = entries.get(`media/avatars/${hash}.webp`)
       if (!data || !isValidAvatarBytes(data) || avatarHashOf(data) !== hash) continue
       const target = join(this.avatarDir, `${hash}.webp`)
+      const created: string[] = []
       try {
         if (existsSync(target)) {
           const current = readFileSync(target)
           if (isValidAvatarBytes(current) && avatarHashOf(current) === hash) continue
-          unlinkSync(target)
         }
         const temporary = join(this.avatarDir, `${hash}.${randomUUID()}.tmp`)
-        writeFileSync(temporary, data, { flag: 'wx' })
+        writeNewFile({ path: temporary, data }, created)
         renameSync(temporary, target)
       } catch {
         // 单个头像损坏或写入失败不阻断聊天记录导入。
+        removeCreatedFiles(created)
       }
     }
   }
@@ -725,18 +799,16 @@ export class PorterService {
     return typeof path === 'string' && path.length > 0 && isPathInsideAny(path, this.managedMediaRoots())
   }
 
-  private restoreMedia(
+  private mediaToRestore(
     entries: Map<string, Buffer>,
-    archivePath: string,
+    archivePath: string | undefined,
     prefix: string
-  ): string | null {
+  ): MediaFile | undefined {
+    if (!archivePath) return
     const data = entries.get(archivePath)
-    if (!data) return null
-    mkdirSync(this.mediaDir, { recursive: true })
+    if (!data) return
     const ext = extname(archivePath) || '.bin'
-    const out = join(this.mediaDir, `${safeName(prefix)}-${randomUUID()}${ext}`)
-    writeFileSync(out, data)
-    return out
+    return { path: join(this.mediaDir, `${safeName(prefix)}-${randomUUID()}${ext}`), data }
   }
 
   private parseJson<T>(buf: Buffer | undefined): T | null {
@@ -781,8 +853,92 @@ export class PorterService {
   }
 }
 
-function jsonl(rows: unknown[]): string {
-  return rows.map((row) => JSON.stringify(row)).join('\n') + '\n'
+function writeNewFile(file: MediaFile, created: string[]): void {
+  mkdirSync(dirname(file.path), { recursive: true })
+  const fd = openSync(file.path, 'wx')
+  created.push(file.path)
+  try {
+    writeFileSync(fd, file.data)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function removeCreatedFiles(paths: string[]): void {
+  for (const path of paths) {
+    try {
+      unlinkSync(path)
+    } catch {
+      // 个别文件无法移除时继续清理，保留原始导入错误。
+    }
+  }
+}
+
+function importedStatus(status: string, outgoingSingleText: boolean): MessageView['status'] {
+  if (status === 'recalled' || status === 'canceled') return status
+  // 备份不携带补发队列，换机后不能假定已送达或还能自动补发。
+  if (!outgoingSingleText || status === 'sent') return 'sent'
+  return status === 'failed' ? 'failed' : 'unconfirmed'
+}
+
+function fileId(stat: BigIntStats): string {
+  return `${stat.dev}:${stat.ino}`
+}
+
+function sourceAccess<T>(read: () => T): T {
+  try {
+    return read()
+  } catch (err) {
+    if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EISDIR', 'ENXIO'].includes((err as NodeJS.ErrnoException).code ?? '')) {
+      throw new Error('backup-source-changed')
+    }
+    throw err
+  }
+}
+
+function* readMedia(path: string, initial: BigIntStats, buffer: Buffer): Iterable<Buffer> {
+  function check(current: BigIntStats): void {
+    if (fileId(current) !== fileId(initial) || current.size !== initial.size ||
+        current.mtimeNs !== initial.mtimeNs || current.ctimeNs !== initial.ctimeNs) {
+      throw new Error('backup-source-changed')
+    }
+  }
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0)
+  const fd = sourceAccess(() => openSync(path, flags))
+  try {
+    check(fstatSync(fd, { bigint: true }))
+    let remaining = Number(initial.size)
+    while (remaining > 0) {
+      const size = Math.min(buffer.length, remaining)
+      for (let pos = 0; pos < size;) {
+        const n = readSync(fd, buffer, pos, size - pos, null)
+        if (!n) throw new Error('backup-source-changed')
+        pos += n
+      }
+      yield buffer.subarray(0, size)
+      remaining -= size
+    }
+    check(fstatSync(fd, { bigint: true }))
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function jsonlEntry(name: string, rows: unknown[]): ZipSource {
+  return {
+    name,
+    *chunks() {
+      let text = rows.length ? '' : '\n'
+      for (const row of rows) {
+        text += JSON.stringify(row) + '\n'
+        if (text.length >= 65536) {
+          yield Buffer.from(text)
+          text = ''
+        }
+      }
+      if (text) yield Buffer.from(text)
+    }
+  }
 }
 
 function normalizeKind(kind: string): string {

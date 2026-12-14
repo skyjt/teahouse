@@ -50,6 +50,7 @@ const imagePlaneEl = ref<HTMLElement | null>(null)
 const textLayerEl = ref<InstanceType<typeof ImageTextLayer> | null>(null)
 const loading = ref(true)
 const broken = ref(false)
+const retryCount = ref(0)
 const saving = ref(false)
 const isDragging = ref(false)
 const viewMode = ref<'fit' | 'free'>('fit')
@@ -63,7 +64,8 @@ const hasTextSelection = ref(false)
 const isSelectingText = ref(false)
 
 let dragStart: DragStart | null = null
-let ocrCopyTimer: ReturnType<typeof setTimeout> | null = null
+const feedback = ref('')
+let feedbackTimer: ReturnType<typeof setTimeout> | null = null
 let loadToken = 0
 let ocrToken = 0
 let windowFitted = false
@@ -80,13 +82,9 @@ const imageOcrCacheKey = computed(() => {
 const ocrLabel = computed(() => {
   if (ocrStatus.value === 'loading-source') return tr('准备识别')
   if (ocrStatus.value === 'recognizing') return tr('识别中 {0}%', { 0: Math.round(ocrProgress.value * 100) })
-  if (ocrStatus.value === 'ready') {
-    if (ocrMessage.value) return ocrMessage.value
-    if (!ocrText.value.trim()) return tr('未识别到文字')
-    return textLayerVisible.value ? tr('可在图上选字') : tr('文字选择已隐藏')
-  }
+  if (ocrStatus.value === 'ready') return ocrMessage.value
   if (ocrStatus.value === 'error') return ocrMessage.value || tr('识别失败')
-  return tr('识别文字')
+  return ''
 })
 const ocrButtonTitle = computed(() => {
   if (isOcrBusy.value) return tr('取消识别')
@@ -120,8 +118,11 @@ function fitScale(): number {
   if (!natural.value.width || !natural.value.height) return 1
   const imageWidth = isQuarterTurn() ? natural.value.height : natural.value.width
   const imageHeight = isQuarterTurn() ? natural.value.width : natural.value.height
-  const maxWidth = Math.max(1, window.innerWidth)
-  const maxHeight = Math.max(1, window.innerHeight)
+  // 窄窗适配时给左右翻页键和底部工具栏留出空间，首开比例仍由主进程决定。
+  const compact = window.innerWidth <= 720
+  const sideInset = compact && (props.hasPrevious || props.hasNext) ? 48 : 0
+  const maxWidth = Math.max(1, window.innerWidth - 2 * sideInset)
+  const maxHeight = Math.max(1, window.innerHeight - (compact ? 120 : 0))
   return clamp(Math.min(maxWidth / imageWidth, maxHeight / imageHeight, 1), MIN_ZOOM, MAX_ZOOM)
 }
 
@@ -207,18 +208,22 @@ function rotateImage(delta: number): void {
 
 async function saveAs(): Promise<void> {
   if (saving.value || broken.value || loading.value) return
+  const token = loadToken
   saving.value = true
   try {
-    await window.pantry.saveImageAs(props.transferId)
+    const saved = await window.pantry.saveImageAs(props.transferId)
+    if (token === loadToken && saved) showFeedback(tr('已保存'))
+  } catch {
+    if (token === loadToken) showFeedback(tr('保存失败，请重试。'))
   } finally {
-    saving.value = false
+    if (token === loadToken) saving.value = false
   }
 }
 
 async function startOcr(): Promise<void> {
   if (!canStartOcr.value) return
   const token = ++ocrToken
-  clearOcrCopyFeedback()
+  clearFeedback()
   ocrStatus.value = 'loading-source'
   ocrProgress.value = 0
   ocrMessage.value = ''
@@ -227,6 +232,7 @@ async function startOcr(): Promise<void> {
     if (token !== ocrToken) return
     if (cached && getOcrResultText(cached)) {
       applyOcrResult(cached)
+      if (textLayerVisible.value) showFeedback(tr('可在图上选字'))
       return
     }
     const source = await window.pantry.getImageOcrSource(props.transferId)
@@ -248,7 +254,9 @@ async function startOcr(): Promise<void> {
     })
     if (token !== ocrToken) return
     await saveCachedOcrResult(result)
-    if (token === ocrToken) applyOcrResult(result)
+    if (token !== ocrToken) return
+    applyOcrResult(result)
+    if (textLayerVisible.value) showFeedback(tr('可在图上选字'))
   } catch (err) {
     if (token !== ocrToken) return
     console.warn('[image-ocr] 识别失败：', err instanceof Error ? err.message : String(err))
@@ -294,10 +302,17 @@ function applyOcrResult(result: OcrResult): void {
   ocrMessage.value = ocrText.value.trim() ? '' : tr('未识别到文字')
 }
 
-function clearOcrCopyFeedback(): void {
-  if (ocrCopyTimer) {
-    clearTimeout(ocrCopyTimer)
-    ocrCopyTimer = null
+function showFeedback(message: string): void {
+  clearFeedback()
+  feedback.value = message
+  feedbackTimer = setTimeout(clearFeedback, 2000)
+}
+
+function clearFeedback(): void {
+  feedback.value = ''
+  if (feedbackTimer) {
+    clearTimeout(feedbackTimer)
+    feedbackTimer = null
   }
 }
 
@@ -313,7 +328,7 @@ function resetOcrState(): void {
   textLayerVisible.value = false
   hasTextSelection.value = false
   isSelectingText.value = false
-  clearOcrCopyFeedback()
+  clearFeedback()
 }
 
 function onOcrButtonClick(): void {
@@ -323,6 +338,7 @@ function onOcrButtonClick(): void {
     textLayerEl.value?.clearSelection()
     hasTextSelection.value = false
     textLayerVisible.value = !textLayerVisible.value
+    showFeedback(textLayerVisible.value ? tr('可在图上选字') : tr('文字选择已隐藏'))
   } else {
     void startOcr()
   }
@@ -335,11 +351,9 @@ async function copyOcr(selected: boolean): Promise<void> {
     if (selected) await textLayerEl.value?.copySelection()
     else await navigator.clipboard.writeText(ocrText.value)
     if (token !== ocrToken) return
-    ocrMessage.value = selected ? tr('已复制所选文字') : tr('已复制全部')
-    clearOcrCopyFeedback()
-    ocrCopyTimer = setTimeout(() => { ocrMessage.value = '' }, 1400)
+    showFeedback(selected ? tr('已复制所选文字') : tr('已复制全部'))
   } catch {
-    if (token === ocrToken) ocrMessage.value = tr('复制失败')
+    if (token === ocrToken) showFeedback(tr('复制失败'))
   }
 }
 
@@ -379,10 +393,18 @@ function onImageError(): void {
   broken.value = true
 }
 
+function retryImage(): void {
+  resetState()
+  retryCount.value++
+  emit('retryNavigation')
+}
+
 function onWheel(event: WheelEvent): void {
-  if (!canUseImage.value) return
-  if (event.deltaY < 0) zoomIn()
-  else zoomOut()
+  if (!canUseImage.value || !event.deltaY) return
+  const next = event.deltaY < 0 ? zoom.value * ZOOM_STEP : zoom.value / ZOOM_STEP
+  const point = pointFromImageClient(event.clientX, event.clientY)
+  if (point) applyZoomAroundPoint(next, point, { x: event.clientX, y: event.clientY })
+  else setZoom(next)
 }
 
 function onPointerDown(event: PointerEvent): void {
@@ -442,7 +464,15 @@ function onKey(event: KeyboardEvent): void {
     emit('close')
     return
   }
-  if (isEditableTarget(event.target)) return
+  if (isEditableTarget(event.target) || event.isComposing) return
+  if (key === 'PageUp' || key === 'PageDown') {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || hasTextSelection.value) return
+    event.preventDefault()
+    if (props.navigating || event.repeat || isSelectingText.value || isDragging.value) return
+    if (key === 'PageUp' && props.hasPrevious) emit('navigate', 'previous')
+    if (key === 'PageDown' && props.hasNext) emit('navigate', 'next')
+    return
+  }
   if (hasTextSelection.value && event.key.startsWith('Arrow')) return
   if (!canUseImage.value && !saveShortcut) return
   if (key === '+' || key === '=') {
@@ -525,8 +555,7 @@ onBeforeUnmount(() => {
       @pointercancel="finishDrag"
       @dblclick.stop="toggleActualSize($event)"
     >
-      <div v-if="loading" class="viewer-state">{{ tr('图片加载中…') }}</div>
-      <div v-else-if="broken" class="viewer-state error">{{ tr('图片不可用') }}</div>
+      <div v-if="loading" class="viewer-state" role="status">{{ tr('图片加载中…') }}</div>
       <div
         ref="imagePlaneEl"
         class="image-plane"
@@ -534,7 +563,7 @@ onBeforeUnmount(() => {
         :style="imageStyle"
       >
         <img
-          :key="src"
+          :key="src + ':' + retryCount"
           :src="src"
           class="full"
           :alt="tr('[图片]')"
@@ -556,60 +585,67 @@ onBeforeUnmount(() => {
       </div>
     </main>
 
-    <nav class="viewer-navigation" :aria-label="tr('聊天图片切换')" :aria-busy="navigating">
+    <nav v-if="hasPrevious || hasNext" class="viewer-navigation" :aria-label="tr('聊天图片切换')" :aria-busy="navigating">
       <button
+        v-if="hasPrevious"
         class="navigate previous"
         type="button"
-        :title="tr('上一张')"
         :aria-label="tr('上一张')"
-        :disabled="!hasPrevious || navigating"
+        aria-keyshortcuts="PageUp"
+        :disabled="navigating"
         @click="emit('navigate', 'previous')"
       >
         <PantryIcon name="chevron-left" :size="24" />
       </button>
       <button
+        v-if="hasNext"
         class="navigate next"
         type="button"
-        :title="tr('下一张')"
         :aria-label="tr('下一张')"
-        :disabled="!hasNext || navigating"
+        aria-keyshortcuts="PageDown"
+        :disabled="navigating"
         @click="emit('navigate', 'next')"
       >
         <PantryIcon name="chevron-right" :size="24" />
       </button>
     </nav>
-    <div v-if="navigationError" class="navigation-error" role="status">
+    <div v-if="broken" class="viewer-state error" role="status">
+      {{ tr('图片不可用') }}
+      <button type="button" :disabled="navigating" @click="retryImage">{{ tr('重试') }}</button>
+    </div>
+    <div v-else-if="navigationError" class="navigation-error" role="status">
       {{ navigationError }}
       <button type="button" :disabled="navigating" @click="emit('retryNavigation')">{{ tr('重试') }}</button>
     </div>
 
-    <footer class="viewer-menu" role="toolbar" :aria-label="tr('图片查看工具')" @click.stop>
-      <span class="zoom-readout">{{ broken ? tr('不可用') : loading ? tr('加载中') : zoomLabel }}</span>
-      <button class="tool" type="button" :title="tr('缩小')" :disabled="!canUseImage" @click="zoomOut">
+    <footer v-if="canUseImage" class="viewer-menu" :class="{ reporting: feedback || ocrLabel }"
+      role="toolbar" :aria-label="tr('图片查看工具')" @click.stop>
+      <span v-if="feedback || ocrLabel" class="viewer-feedback" role="status">{{ feedback || ocrLabel }}</span>
+      <span class="zoom-readout">{{ zoomLabel }}</span>
+      <button class="tool" type="button" :aria-label="tr('缩小')" aria-keyshortcuts="-" @click="zoomOut">
         <PantryIcon name="zoom-out" size="compact" />
       </button>
-      <button class="tool" type="button" :title="tr('放大')" :disabled="!canUseImage" @click="zoomIn">
+      <button class="tool" type="button" :aria-label="tr('放大')" aria-keyshortcuts="+" @click="zoomIn">
         <PantryIcon name="zoom-in" size="compact" />
       </button>
       <button
         class="tool"
         :class="{ active: viewMode === 'fit' }"
         type="button"
-        :title="tr('适应窗口')"
-        :disabled="!canUseImage"
+        :aria-label="tr('适应窗口')" aria-keyshortcuts="F"
         :aria-pressed="viewMode === 'fit'"
         @click="applyFit"
       >
         <PantryIcon name="fit-screen" size="compact" />
       </button>
-      <button class="tool" type="button" :title="tr('原始大小')" :disabled="!canUseImage" @click="applyActualSize">
+      <button class="tool" type="button" :aria-label="tr('原始大小')" aria-keyshortcuts="0" @click="applyActualSize">
         <PantryIcon name="actual-size" size="compact" />
       </button>
       <span class="tool-divider" aria-hidden="true"></span>
-      <button class="tool" type="button" :title="tr('向左旋转')" :disabled="!canUseImage" @click="rotateImage(-90)">
+      <button class="tool" type="button" :aria-label="tr('向左旋转')" aria-keyshortcuts="Shift+R" @click="rotateImage(-90)">
         <PantryIcon name="rotate-left" size="compact" />
       </button>
-      <button class="tool" type="button" :title="tr('向右旋转')" :disabled="!canUseImage" @click="rotateImage(90)">
+      <button class="tool" type="button" :aria-label="tr('向右旋转')" aria-keyshortcuts="R" @click="rotateImage(90)">
         <PantryIcon name="rotate-right" size="compact" />
       </button>
       <span class="tool-divider" aria-hidden="true"></span>
@@ -617,28 +653,25 @@ onBeforeUnmount(() => {
         class="tool"
         :class="{ active: textLayerVisible, busy: isOcrBusy }"
         type="button"
-        :title="ocrButtonTitle"
-        :disabled="!canUseImage"
         :aria-label="ocrButtonTitle"
         :aria-pressed="textLayerVisible"
         @click="onOcrButtonClick"
       >
         <PantryIcon :name="isOcrBusy ? 'loader' : 'text-scan'" size="compact" />
       </button>
-      <span v-if="ocrStatus !== 'idle'" class="ocr-readout">{{ ocrLabel }}</span>
       <button
         v-if="hasTextSelection"
         class="tool copy-selection"
         type="button"
-        :title="tr('复制所选文字')"
+        :aria-label="tr('复制所选文字')"
         @pointerdown.prevent
         @click="copyOcr(true)"
       >{{ tr('复制所选') }}</button>
-      <button class="tool" type="button" :title="tr('复制全部文字')" :disabled="!canCopyAllOcr" @pointerdown.prevent @click="copyOcr(false)">
+      <button v-if="canCopyAllOcr" class="tool" type="button" :aria-label="tr('复制全部文字')" @pointerdown.prevent @click="copyOcr(false)">
         <PantryIcon name="copy" size="compact" />
       </button>
       <span class="tool-divider" aria-hidden="true"></span>
-      <button class="tool" type="button" :title="tr('另存为')" :disabled="saving || !canUseImage" @click="saveAs">
+      <button class="tool" type="button" :aria-label="tr('另存为')" aria-keyshortcuts="Control+S" :disabled="saving" :class="{ busy: saving }" @click="saveAs">
         <PantryIcon :name="saving ? 'loader' : 'save'" size="compact" />
       </button>
     </footer>
@@ -673,6 +706,7 @@ onBeforeUnmount(() => {
 .navigate:hover:not(:disabled) { background: var(--primary); }
 .tool:focus-visible { outline: 2px solid var(--media-focus); outline-offset: -2px; }
 .navigate:focus-visible,
+.viewer-state button:focus-visible,
 .navigation-error button:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 3px;
@@ -692,6 +726,7 @@ onBeforeUnmount(() => {
   font-size: var(--font-sm);
   z-index: 2;
 }
+.viewer-state button,
 .navigation-error button {
   margin-left: 8px;
   color: inherit;
@@ -705,6 +740,7 @@ onBeforeUnmount(() => {
   left: 50%;
   bottom: 14px;
   transform: translateX(-50%);
+  width: max-content;
   max-width: calc(100vw - 20px);
   min-height: 42px;
   display: inline-flex;
@@ -716,8 +752,8 @@ onBeforeUnmount(() => {
   background: var(--media-toolbar);
   box-shadow: var(--media-shadow);
 
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
+  flex-wrap: wrap;
+  justify-content: center;
   z-index: 2;
 }
 
@@ -780,16 +816,36 @@ onBeforeUnmount(() => {
   margin: 0 3px;
   background: rgba(255, 255, 255, 0.14);
 }
-.ocr-readout {
-  max-width: 116px;
-  padding: 0 6px;
-  color: rgba(230, 237, 246, 0.72);
+.viewer-feedback,
+.viewer-menu:not(.reporting) .tool:is(:hover, :focus-visible)::after,
+.navigate:is(:hover, :focus-visible)::after {
+  position: absolute;
+  padding: 6px 10px;
+  color: var(--media-ink);
+  background: var(--media-toolbar);
+  border-radius: var(--radius-control);
   font-size: 12px;
-  font-weight: 600;
+  line-height: 1.5;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  pointer-events: none;
 }
+.viewer-feedback {
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+}
+.viewer-menu:not(.reporting) .tool:is(:hover, :focus-visible)::after {
+  content: attr(aria-label) "  " attr(aria-keyshortcuts);
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+.navigate:is(:hover, :focus-visible)::after {
+  content: attr(aria-label) "  " attr(aria-keyshortcuts);
+  top: calc(100% + 8px);
+}
+.navigate.previous::after { left: 0; }
+.navigate.next::after { right: 0; }
 .viewer-stage {
   position: absolute;
   inset: 0;
@@ -862,7 +918,21 @@ onBeforeUnmount(() => {
   .viewer-menu {
     bottom: 10px;
     max-width: calc(100vw - 16px);
+    gap: 2px;
+    padding: 4px;
   }
+  .tool-divider { margin: 0 1px; }
+  .zoom-readout { min-width: 42px; padding: 0 3px; }
+  .copy-selection { padding: 0 4px; }
+  .navigate { width: 32px; height: 32px; }
+  .navigate.previous { left: 8px; }
+  .navigate.next { right: 8px; }
+}
+
+@media (max-width: 500px) {
+  .viewer-menu:has(.copy-selection) { gap: 0; padding-inline: 2px; }
+  .viewer-menu:has(.copy-selection) .tool-divider { display: none; }
+  .copy-selection { padding-inline: 2px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -24,20 +24,34 @@ export default defineConfig({
       // outside the App.vue facade so all five window entry points stay independent.
       rollupOptions: { output: { onlyExplicitManualChunks: true, manualChunks(id) {
         if (id.includes('/components/GroupAvatar.vue') || id.includes('/components/GroupMemberIdentity.vue')) return 'group-avatar'
-        if (id.endsWith('/src/renderer/src/stores/nwt.ts')) return 'nwt-contacts'
+        if (id.includes('/components/ConversationRow.vue') || id.includes('/components/UnreadBadge.vue')) return 'conversation-row'
+        // The native directory and the lazy compatible group share rows and pagination.
+        if (id.includes('/components/DirectoryContact.vue') || id.includes('/components/MoreContacts.vue') ||
+            id.endsWith('/stores/directory.ts') || id.endsWith('/utils/use-contact-batch.ts') ||
+            id.includes('/components/RecipientPicker.vue') ||
+            id.endsWith('/utils/recipient-picker.ts') || id.endsWith('/utils/recipient-dialog.ts')) return 'directory-contacts'
+        if (id.includes('/components/ChatNavigation.vue')) return 'chat-navigation'
+        // HistorySearch and the main conversation view share stores and thumbnail state.
+        if (/\/src\/renderer\/src\/(stores\/(chat|groups|peers)|utils\/window-attention|directives\/cached-image)\.ts$/.test(id)) return 'chat-state'
+        if (id.endsWith('/src/renderer/src/stores/nwt.ts') || id.endsWith('/utils/nwt-snapshot.ts')) return 'nwt-contacts'
+        // Both store chunks own draft state and must not depend on the App.vue entry.
+        if (id.endsWith('/utils/conversation-drafts.ts')) return 'conversation-drafts'
         if (id.endsWith('/src/shared/nwt.ts')) return 'nwt-views'
+        // Both the main search panel and lazy history view render matches.
+        if (id.includes('/components/SearchMatch.vue') || id.endsWith('/utils/search-highlight.ts') ||
+            id.endsWith('/src/shared/person-search.ts') || id.endsWith('/src/shared/search-terms.ts')) return 'search-match'
         if (id.includes('/components/ChatNudgeButton.vue') || id.includes('/styles/chat-tool-tip.css')) return 'chat-nudge'
         if (id.includes('/components/FileCardLayout.vue') || id.includes('/components/FileName.vue') || id.includes('/components/ReceivedFileActions.vue') || id.endsWith('/utils/file-name.ts') || id.includes('/styles/file-card.css')) return 'chat-file-card'
         if (id.includes('/components/ChatTextActions.vue') || id.endsWith('/utils/chat-selection.ts')) return 'chat-text-actions'
-        if (id.includes('/components/ChatImageActions.vue')) return 'chat-image-actions'
+        if (id.includes('/components/ChatImageActions.vue') || id.endsWith('/utils/use-image-preview.ts')) return 'chat-image-actions'
         if (id.includes('/components/EmojiPicker.vue')) return 'emoji-picker'
         if (id.endsWith('/src/renderer/src/stores/stickers.ts')) return 'sticker-library'
         if (id.endsWith('/src/renderer/src/utils/clipboard.ts')) return 'clipboard'
         if (id.includes('/components/CompatEmoji.vue') || id.endsWith('/src/shared/compat-emoji.ts')) return 'emoji-view'
-        if (id.endsWith('/src/renderer/src/utils/chat-file-drop.ts') || id.endsWith('/src/renderer/src/utils/pending-attachments.ts') || id.includes('/components/PendingAttachments.vue') || id.endsWith('/src/renderer/src/utils/chat-input-resize.ts')) return 'chat-composer'
+        if (id.endsWith('/src/renderer/src/utils/chat-file-drop.ts') || id.endsWith('/src/renderer/src/utils/pending-attachments.ts') || id.endsWith('/src/renderer/src/utils/chat-input-resize.ts') || id.endsWith('/utils/chat-enter.ts') || id.endsWith('/utils/chat-viewport.ts')) return 'chat-composer'
         if (id.endsWith('/src/renderer/src/utils/recall.ts') || id.endsWith('/src/renderer/src/utils/message-row.ts') || id.endsWith('/src/renderer/src/utils/time.ts') || id.includes('/components/FileTypeIcon.vue') || id.includes('/components/MessageTimeline.vue') || id.endsWith('/src/renderer/src/utils/format.ts')) return 'chat-message-shared'
         if (id.endsWith('/src/shared/media.ts')) return 'media-shared'
-        if (id.includes('/assets/file-types/file-type-atlas.png')) return 'chat-message-shared'
+        if (id.includes('/components/MessageReceipt.vue') || id.includes('/assets/file-types/file-type-atlas.png')) return 'chat-message-shared'
       } } },
       minify: 'esbuild',
       assetsInlineLimit(file) {

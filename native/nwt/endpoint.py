@@ -850,10 +850,11 @@ class Endpoint:
         return "disabled"
 
     def close(self):
+        # A saved file can still have its completion receipt queued at shutdown.
+        self.files.close()
         for slot in self.by_uid.values():
             self.send_slot(slot, 1017, doc("X_QUIT"))
         self.images.close()
-        self.files.close()
         self.net.close()
         self.discovery.close()
 

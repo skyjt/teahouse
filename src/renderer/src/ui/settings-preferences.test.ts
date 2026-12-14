@@ -1,10 +1,34 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-const settingsSource = readFileSync(new URL('../SettingsApp.vue', import.meta.url), 'utf8')
+const settingsPage = readFileSync(new URL('../SettingsApp.vue', import.meta.url), 'utf8')
+const appearance = readFileSync(new URL('../components/AppearanceSettings.vue', import.meta.url), 'utf8')
+const settingsSource = settingsPage + appearance
 const iconSource = readFileSync(new URL('../components/PantryIcon.vue', import.meta.url), 'utf8')
 
 describe('设置二选一偏好滑块', () => {
+  it('通用保留语言、启动和应用重置，外观单独保存、恢复四项偏好', () => {
+    const general = settingsPage.slice(settingsPage.indexOf("section === 'general'"), settingsPage.indexOf('<AppearanceSettings'))
+    expect(general).toContain('language-select')
+    expect(general).toContain('toggleAutoLaunch')
+    expect(general).toContain('resetAppSettings')
+    expect(general).not.toContain('theme-segment')
+    expect(appearance).toContain("emit('save', DEFAULT_APPEARANCE)")
+    expect(settingsPage).toContain('...DEFAULT_APPEARANCE')
+    expect(appearance.match(/:virtual-scroll="false"/g)).toHaveLength(2)
+    expect(Array.from(appearance.matchAll(/value: '(\w+)', swatch:/g), match => match[1]))
+      .toEqual(['blue', 'tea', 'graphite'])
+  })
+
+  it('外观示例不查聊天数据，直接使用主窗口的主题和消息间距变量', () => {
+    expect(appearance).not.toContain('window.pantry')
+    expect(appearance).not.toContain('/stores/')
+    expect(appearance.match(/class="preview-bubble/g)).toHaveLength(2)
+    for (const token of ['--bubble-mine', '--bubble-peer', '--msg-padding-y', '--msg-gap']) {
+      expect(appearance).toContain('var(' + token)
+    }
+  })
+
   it('头像、主题与发送键共享同一滑块结构', () => {
     // 三处：头像样式（三段）、主题（两段）、发送键（两段）；
     // 文件柜默认权限的三段滑块已随整组迁到文件柜窗口（决议 #283）
@@ -26,11 +50,9 @@ describe('设置二选一偏好滑块', () => {
 
   it('减少动态效果时取消滑块位移和按压缩放', () => {
     expect(settingsSource).toMatch(
-      /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.preference-segment::before,[\s\S]*?transition: none;/
+      /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.preference-segment\)::before,[\s\S]*?transition: none;/
     )
-    expect(settingsSource).toMatch(
-      /\.preference-segment button:active \{[\s\S]*?transform: none;/
-    )
+    expect(settingsSource).not.toMatch(/\.preference-segment\) button:active \{[^}]*transform:\s*scale/)
   })
 
   it('发送键使用平台化本地键帽图标并保持紧凑', () => {

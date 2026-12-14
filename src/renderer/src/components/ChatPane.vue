@@ -6,7 +6,7 @@ import PresenceDot from './PresenceDot.vue'
 import { tr } from '../utils/i18n'
 import { captureShortcutHint } from '../utils/shortcut-label'
 import type { ScreenState, ScreenAvailability } from '../../../shared/remote-view'
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { usePeersStore } from '../stores/peers'
 import { useChatStore } from '../stores/chat'
 import { useGroupsStore } from '../stores/groups'
@@ -33,6 +33,7 @@ import {
   type TablePasteHint
 } from '../utils/table-paste'
 import { listTime } from '../utils/time'
+import { chatSubtitle } from '../utils/contact-identity'
 import {
   canRecallAt,
   formatRecallMenuMeta,
@@ -48,10 +49,12 @@ import FileCabinetPanel from './FileCabinetPanel.vue'
 import GroupAvatar from './GroupAvatar.vue'
 import ForwardDialog from './ForwardDialog.vue'
 import PantryIcon from './PantryIcon.vue'
-import PendingAttachments from './PendingAttachments.vue'
+import ChatNavigation from './ChatNavigation.vue'
 import { usePendingAttachments, type PendingAttachment } from '../utils/pending-attachments'
 import { useChatFileDrop } from '../utils/chat-file-drop'
 import { useChatInputResize } from '../utils/chat-input-resize'
+import { chatEnterAction, chatEnterHint } from '../utils/chat-enter'
+import { useChatScroll } from '../utils/use-chat-scroll'
 import Win7ChatEditor from './Win7ChatEditor.vue'
 import type {
   MessageView,
@@ -69,6 +72,7 @@ import {
   TEXT_UDP_LIMIT
 } from '../../../shared/protocol'
 
+const PendingAttachments = defineAsyncComponent(() => import('./PendingAttachments.vue'))
 const ScreenRequestDialog = defineAsyncComponent(() => import('./ScreenRequestDialog.vue'))
 
 const props = withDefaults(defineProps<{ win7ImeCompat?: boolean; historyOpen?: boolean }>(), {
@@ -85,7 +89,6 @@ function revealMessages(): void {
   showPk.value = false
   closePeerProfile()
 }
-defineExpose({ revealMessages, focusInput, focusFind: () => findButton.value?.focus() })
 
 const peersStore = usePeersStore()
 const chatStore = useChatStore()
@@ -96,7 +99,7 @@ transfersStore.init()
 const draft = ref('')
 const attachments = usePendingAttachments()
 const { items: pendingAttachments, busy: attachmentsSending, failed: attachmentsFailed } = attachments
-const sendDisabled = computed(() => attachmentsSending.value || overLimit.value || !canSend.value ||
+const sendDisabled = computed(() => attachments.selecting.value || attachmentsSending.value || overLimit.value || !canSend.value ||
   (!draft.value.trim() && !pendingAttachments.value.length) ||
   (pendingAttachments.value.length > 0 && !canSendMedia.value))
 function cancelAttachments(): void { attachments.clear(); markClipboardPasteHandled(); focusInput() }
@@ -140,7 +143,7 @@ async function sendScreenRequest(id: string, focusOnly = false): Promise<void> {
 }
 const { dragging, onDragOver, onDragLeave, onDrop } = useChatFileDrop(() => canSendMedia.value, sendDropped)
 
-const { inputShellHeight, startInputResize } = useChatInputResize()
+const { inputShellHeight, inputResizer } = useChatInputResize()
 const showEmoji = ref(false)
 const showMembers = ref(false)
 const showCabinet = ref(false)
@@ -150,9 +153,10 @@ const pendingMentionAt = ref<number | null>(null)
 const mentionQuery = ref('')
 const mentionActiveIndex = ref(0)
 const mentionPickerEl = ref<HTMLElement | null>(null)
-const loadingEarlier = ref(false)
-const scrollArea = ref<HTMLElement | null>(null)
-const msgsContent = ref<HTMLElement | null>(null)
+const {
+  scrollArea, msgsContent, visibleTail, onScroll, showLatest, loadingEarlier, jumpToLatest, jumpToQuote, notice
+} = useChatScroll(chatStore)
+defineExpose({ revealMessages, focusInput, focusFind: () => findButton.value?.focus(), visibleTail })
 const inputEl = ref<HTMLTextAreaElement | null>(null)
 const win7EditorEl = ref<InstanceType<typeof Win7ChatEditor> | null>(null)
 const inputComposing = ref(false)
@@ -193,8 +197,6 @@ const MSG_MENU_WIDTH = 128
 const MSG_MENU_ITEM_HEIGHT = 32
 const MSG_MENU_PADDING = 10
 const MENU_MARGIN = 8
-const ACTIVE_MESSAGE_TRIM_THRESHOLD = 400
-const ACTIVE_MESSAGE_TRIM_KEEP = 300
 const showPeerProfile = ref(false)
 const showPk = ref(false)
 const peerProfileRemark = ref('')
@@ -213,19 +215,11 @@ let tablePastePayload: {
 const tablePasteHintLabel = computed(() =>
   tablePasteHintText(tablePasteHint.value?.oversize ?? false)
 )
-let applyingConversationScroll = false
-const SCROLL_BOTTOM_THRESHOLD = 24
 const CLIPBOARD_NATIVE_FALLBACK_DELAY_MS = 80
 const TABLE_RENDER_MAX_COL_WIDTH = 220
 const TABLE_RENDER_MIN_COL_WIDTH = 56
 const TABLE_RENDER_PAD_X = 10
 const TABLE_RENDER_ROW_HEIGHT = 28
-// 贴底意图（决议 #133）：用户处于"看最新"状态时，图片 / 文件卡片等异步撑高后继续贴底
-let stickBottom = false
-let bottomKeeper: ResizeObserver | null = null
-// 距底超过约两屏（决议 #134）：驱动消息区右下角"回到最新"悬浮按钮的显示
-const farFromBottom = ref(false)
-
 const isGroup = computed(() => chatStore.activeConv?.type === 'group')
 
 // 文件柜入口（决议 #273）：只在私聊出现；拿不到就明确说明原因，不给"点了没反应"的按钮
@@ -257,7 +251,7 @@ const peerName = computed(() => {
   if (isGroup.value) return group.value?.name ?? tr('讨论组')
   return peer.value ? peer.value.remark || peer.value.nick : tr('未知节点')
 })
-const peerIp = computed(() => peer.value?.ip ?? '')
+const subtitle = computed(() => peer.value && chatSubtitle(peerName.value, peer.value))
 const peerOnline = computed(() => peer.value?.online ?? false)
 /** 群：成员才可发；单聊：文本随时可发（离线走补发） */
 const canSend = computed(() => (isGroup.value ? (group.value?.amMember ?? false) : true))
@@ -293,14 +287,14 @@ const mentionMembers = computed(() =>
 function mentionLabel(id: string): string {
   return id === MENTION_ALL ? tr('所有人') : peersStore.nameOf(id)
 }
-// 键盘导航 + 实时过滤（决议 #318）：按备注与昵称做包含匹配，显示名（备注优先）不变；
+// 键盘导航 + 实时过滤（决议 #318）：分别匹配备注与昵称，显示名（备注优先）不变。
 // @所有人（决议 #318）仅在查询命中「所有人 / 全体 / all / everyone」时作为首项出现
 const mentionCandidates = computed(() => {
   const members = filterMentionCandidates(
     mentionMembers.value,
     (id) => {
       const p = peersStore.byId(id)
-      return p ? `${p.remark} ${p.nick}` : peersStore.nameOf(id)
+      return p ? [p.remark, p.nick] : [peersStore.nameOf(id)]
     },
     mentionQuery.value
   )
@@ -311,12 +305,7 @@ const inputPlaceholder = computed(() => {
   return tr('输入消息…')
 })
 const captureHint = computed(() => captureShortcutHint(settings.value, isMac))
-const sendKeyHint = computed(() => {
-  if (settings.value?.sendKey === 'ctrlEnter') {
-    return tr(isMac ? '⌘+Enter 发送，Enter 换行' : 'Ctrl+Enter 发送，Enter 换行')
-  }
-  return tr(isMac ? 'Enter 发送，⌘+Enter 换行' : 'Enter 发送，Ctrl+Enter 换行')
-})
+const sendKeyHint = computed(() => chatEnterHint(settings.value?.sendKey, isMac))
 const draftEmojiParts = computed(() => splitEmojiText(draft.value))
 // Win7 由系统字体 contenteditable 直接承载 Twemoji 原子节点，不再启用 textarea 镜像（决议 #262）。
 const draftUsesEmojiMirror = computed(() =>
@@ -363,6 +352,7 @@ function onEscape(event: KeyboardEvent): void {
   else if (showMentionPicker.value) closeMentionPicker()
   else if (showPk.value) closePkPicker()
   else if (showPeerProfile.value) closePeerProfile()
+  else if (!props.historyOpen && attachments.selecting.value) attachments.selecting.value = false
   else if (!props.historyOpen && pendingAttachments.value.length && !attachmentsSending.value) cancelAttachments()
   else return
   event.preventDefault()
@@ -396,15 +386,6 @@ onMounted(async () => {
     if (!shouldScheduleIpcClipboardImageFallback(document.activeElement)) return
     if (canSendMedia.value) scheduleClipboardImageFallback()
   })
-  // 内容异步撑高（图片 / 文件卡片加载完成、消息渲染）后，若处于贴底意图则继续贴到最新（决议 #133）
-  if (msgsContent.value && typeof ResizeObserver !== 'undefined') {
-    bottomKeeper = new ResizeObserver(() => {
-      const el = scrollArea.value
-      if (el && stickBottom && !isNearBottom(el)) el.scrollTop = el.scrollHeight
-    })
-    bottomKeeper.observe(msgsContent.value)
-  }
-  applyConversationScroll()
 })
 
 onUnmounted(() => {
@@ -412,10 +393,7 @@ onUnmounted(() => {
   markClipboardPasteHandled()
   stopScreenState?.()
   window.removeEventListener('focus', refreshScreenAvailability)
-  rememberConversationScroll()
   document.removeEventListener('keydown', onEscape)
-  bottomKeeper?.disconnect()
-  bottomKeeper = null
   document.removeEventListener('mousedown', onDocumentPointerDown)
   document.removeEventListener('selectionchange', syncMentionQuery)
   if (peerProfileSavedTimer) clearTimeout(peerProfileSavedTimer)
@@ -442,35 +420,17 @@ watch(
   { immediate: true }
 )
 
-let draftConvId: string | null = null
-function saveConversationDraft(): void {
-  if (!draftConvId) return
-  if (!draft.value && !pendingAttachments.value.length && !replyToId.value) {
-    delete chatStore.drafts[draftConvId]
-    return
-  }
-  chatStore.drafts[draftConvId] = {
-    text: draft.value,
-    mentionIds: [...mentionIds.value],
-    replyToId: replyToId.value,
-    // 预览 URL 随组件释放，恢复时重新创建；Blob 保持在内存中。
-    attachments: pendingAttachments.value.map(({ file, name, path, size }) => ({ file, name, path, size }))
-  }
-}
-watch(() => chatStore.activeConvId, (convId) => {
-  saveConversationDraft()
+watch(() => chatStore.activeConvId, (convId, _old, onCleanup) => {
   attachments.clear()
   markClipboardPasteHandled()
-  draftConvId = convId
-  const saved = convId ? chatStore.drafts[convId] : undefined
-  draft.value = saved?.text ?? ''
-  mentionIds.value = [...(saved?.mentionIds ?? [])]
-  replyToId.value = saved?.replyToId ?? null
-  for (const item of saved?.attachments ?? []) attachments.add(item.file, item.name, item.path, item.size)
-  if (convId) delete chatStore.drafts[convId]
+  if (convId) {
+    onCleanup(chatStore.drafts.bind(convId, { draft, mentionIds, replyToId, attachments }))
+  } else {
+    draft.value = ''
+    mentionIds.value = []
+    replyToId.value = null
+  }
 }, { immediate: true, flush: 'sync' })
-onBeforeUnmount(saveConversationDraft)
-
 
 watch(draft, (next, prev) => {
   if (draftUsesEmojiMirror.value) void nextTick(syncInputMirrorScroll)
@@ -508,133 +468,6 @@ function senderAvatarHash(msg: MessageView): string {
 const draftBytes = computed(() => new TextEncoder().encode(draft.value.trim()).length)
 const overUdpLimit = computed(() => draftBytes.value > TEXT_UDP_LIMIT)
 const overLimit = computed(() => draftBytes.value > TEXT_TCP_LIMIT)
-
-function scrollToBottom(): void {
-  void nextTick(() => {
-    const el = scrollArea.value
-    if (el) {
-      stickBottom = true
-      applyScrollTop(el.scrollHeight)
-    }
-  })
-}
-
-// 点右下角悬浮按钮回到最新（决议 #134）：历史页需重载最新页，最新页直接滚到底
-function jumpToLatest(): void {
-  if (chatStore.viewingHistory) void chatStore.backToLatest()
-  else scrollToBottom()
-}
-
-function isNearBottom(el = scrollArea.value): boolean {
-  if (!el) return true
-  return el.scrollHeight - el.clientHeight - el.scrollTop <= SCROLL_BOTTOM_THRESHOLD
-}
-
-function rememberConversationScroll(convId = chatStore.activeConvId): void {
-  const el = scrollArea.value
-  if (!el || !convId) return
-  chatStore.rememberConversationScroll(convId, el.scrollTop, isNearBottom(el))
-}
-
-function applyScrollTop(top: number): void {
-  const el = scrollArea.value
-  if (!el) return
-  applyingConversationScroll = true
-  el.scrollTop = top
-  window.requestAnimationFrame(() => {
-    applyingConversationScroll = false
-    rememberConversationScroll()
-  })
-}
-
-function applyConversationScroll(): void {
-  const convId = chatStore.activeConvId
-  const mode = chatStore.openScrollMode
-  if (!convId) return
-  if (mode === 'target') {
-    stickBottom = false
-    const id = chatStore.highlightId
-    if (id) void nextTick(() => {
-      const area = scrollArea.value
-      const row = document.getElementById(`msg-${id}`)
-      if (!area || !row || !area.contains(row) || chatStore.highlightId !== id) return
-      const offset = row.getBoundingClientRect().top - area.getBoundingClientRect().top
-      applyScrollTop(area.scrollTop + offset - Math.max(0, (area.clientHeight - row.offsetHeight) / 2))
-    })
-    return
-  }
-  void nextTick(() => {
-    if (chatStore.activeConvId !== convId) return
-    const el = scrollArea.value
-    if (!el) return
-    const saved = chatStore.scrollPositions[convId]
-    if (mode === 'latest' || !saved || saved.atBottom) {
-      stickBottom = true
-      applyScrollTop(el.scrollHeight)
-      return
-    }
-    stickBottom = false
-    applyScrollTop(Math.min(saved.top, Math.max(0, el.scrollHeight - el.clientHeight)))
-  })
-}
-
-watch(
-  () => chatStore.activeConvId,
-  (_id, oldId) => {
-    if (oldId) rememberConversationScroll(oldId)
-  }
-)
-
-watch(() => chatStore.openScrollRun, applyConversationScroll)
-
-// 只在"末尾追加"且用户本来在底部附近时贴底；自己发送的消息始终跟随到底部。
-watch(
-  () => {
-    const list = chatStore.activeMessages
-    const tail = list[list.length - 1]
-    return {
-      convId: chatStore.activeConvId ?? '',
-      id: tail?.id ?? '',
-      isMine: tail?.isMine ?? false
-    }
-  },
-  (next, old) => {
-    if (!old || !next.convId || next.convId !== old.convId || !next.id || next.id === old.id) {
-      return
-    }
-    if (chatStore.openScrollMode === 'target' && chatStore.highlightId) return
-    const shouldStickToBottom = isNearBottom() || next.isMine
-    if (!shouldStickToBottom) return
-    scrollToBottom()
-    if (
-      !chatStore.viewingHistory &&
-      chatStore.openScrollMode !== 'target' &&
-      chatStore.activeMessages.length > ACTIVE_MESSAGE_TRIM_THRESHOLD
-    ) {
-      chatStore.trimConversationHead(next.convId, ACTIVE_MESSAGE_TRIM_KEEP)
-    }
-  }
-)
-/** 滚到顶部附近 → 向上加载更早历史，并保持视口位置不跳（F-MSG-5） */
-async function onScroll(): Promise<void> {
-  const el = scrollArea.value
-  if (!el) return
-  rememberConversationScroll()
-  // 跟随贴底意图随滚动更新：贴近底部则保持跟随，向上翻历史则停止（决议 #133）
-  stickBottom = isNearBottom(el)
-  // 距底超过约两屏才显示"回到最新"按钮，避免一上滑就冒出来打扰（决议 #134）
-  farFromBottom.value = el.scrollHeight - el.clientHeight - el.scrollTop > el.clientHeight * 2
-  if (applyingConversationScroll || el.scrollTop > 40 || loadingEarlier.value) return
-  loadingEarlier.value = true
-  const prevHeight = el.scrollHeight
-  const loaded = await chatStore.loadEarlier()
-  if (loaded > 0) {
-    await nextTick()
-    el.scrollTop = el.scrollHeight - prevHeight + el.scrollTop
-    rememberConversationScroll()
-  }
-  loadingEarlier.value = false
-}
 
 function closePeerProfile(): void {
   showPeerProfile.value = false
@@ -794,11 +627,10 @@ async function submitAttachment(item: PendingAttachment, valid: () => boolean): 
 }
 
 async function send(): Promise<void> {
-  if (sendDisabled.value) return
+  const convId = chatStore.activeConvId
+  if (!convId || sendDisabled.value) return
   const text = draft.value.trim()
   const originalDraft = draft.value
-  const generation = attachments.token()
-  const convId = chatStore.activeConvId
   const mentions = isGroup.value
     ? [...new Set(mentionIds.value)].filter((id) =>
         id === MENTION_ALL
@@ -807,23 +639,14 @@ async function send(): Promise<void> {
       )
     : []
   const id = replyToId.value || undefined
-  await attachments.send(submitAttachment, text ? async () => {
+  await attachments.send(submitAttachment, text ? () => {
     // 同步摘下本次文字，发送期间继续输入不会带着已发正文再发一次。
     draft.value = ''
     mentionIds.value = []
     closeMentionPicker()
     replyToId.value = null
-    const restore = (): void => {
-      if (!attachments.isCurrent(generation) || chatStore.activeConvId !== convId) return
-      draft.value = originalDraft + (draft.value ? '\n' + draft.value : '')
-      mentionIds.value = [...new Set([...mentions, ...mentionIds.value])]
-      if (!replyToId.value) replyToId.value = id ?? null
-    }
-    try {
-      const ok = await chatStore.send(text, mentions, id)
-      if (!ok) restore()
-      return ok
-    } catch (error) { restore(); throw error }
+    return chatStore.drafts.sendText(convId, { text: originalDraft, mentionIds: mentions, replyToId: id },
+      () => chatStore.send(text, mentions, id))
   } : undefined)
 }
 
@@ -951,29 +774,18 @@ function onKeydown(event: KeyboardEvent): void {
       }
       return
     }
-    if (event.key === 'Enter' && mentionCandidates.value.length > 0) {
+    if (event.key === 'Enter' && mentionCandidates.value.length > 0 && !event.shiftKey) {
       event.preventDefault()
       confirmMention()
       return
     }
   }
   if (event.key !== 'Enter') return
-  const modified = event.ctrlKey || event.metaKey
-  const mode = settings.value?.sendKey ?? 'enter'
-  if ((mode === 'enter' && !modified) || (mode === 'ctrlEnter' && modified)) {
-    event.preventDefault()
-    void send()
-    return
-  }
-  if (mode === 'enter' && modified) {
-    event.preventDefault()
-    insertNewline()
-    return
-  }
-  if (mode === 'ctrlEnter' && !modified && props.win7ImeCompat) {
-    event.preventDefault()
-    insertNewline()
-  }
+  const action = chatEnterAction(event, settings.value?.sendKey, props.win7ImeCompat)
+  if (action === 'native') return
+  event.preventDefault()
+  if (action === 'send') void send()
+  else insertNewline()
 }
 
 function onInputCompositionStart(): void {
@@ -1428,7 +1240,7 @@ async function sendDropped(paths: string[]): Promise<void> {
           class="title-button"
           :class="{ active: showPeerProfile }"
           type="button"
-          :aria-label="tr('查看对方资料')"
+          :aria-label="[tr('查看对方资料'), peerName, subtitle?.full].filter(Boolean).join(' · ')"
           @click.stop="togglePeerProfile"
         >
           <AvatarMark
@@ -1440,12 +1252,7 @@ async function sendDropped(paths: string[]): Promise<void> {
           />
           <span class="title-text">
             <span class="title">{{ peerName }}</span>
-            <span class="subtitle">
-              <span class="state-word" :class="{ on: peerOnline }">{{
-                peerOnline ? tr('在线') : tr('离线')
-              }}</span>
-              <template v-if="peerIp"> · {{ peerIp }}</template>
-            </span>
+            <span v-if="subtitle" class="subtitle" :title="subtitle.full">{{ subtitle.text }}</span>
           </span>
         </button>
         <section
@@ -1518,6 +1325,7 @@ async function sendDropped(paths: string[]): Promise<void> {
         </span>
       </template>
       <span class="head-spacer"></span>
+      <slot v-if="chatStore.viewingHistory || (historyOpen && chatStore.openScrollMode === 'target')" name="history-status" />
       <div class="head-actions">
         <button ref="findButton" type="button" class="icon-control head-btn find-button"
           :aria-label="tr('查找聊天记录')" :aria-expanded="historyOpen"
@@ -1566,9 +1374,8 @@ async function sendDropped(paths: string[]): Promise<void> {
     />
 
     <div class="body-wrap">
-      <div ref="scrollArea" class="msgs" @scroll="onScroll">
+      <div ref="scrollArea" class="msgs" tabindex="-1" role="log" aria-live="off" :aria-label="tr('聊天记录')" @scroll="onScroll">
       <div ref="msgsContent" class="msgs-content">
-      <div v-if="loadingEarlier" class="sep">{{ tr('加载更早的消息…') }}</div>
       <MessageTimeline>
       <MessageRow
         v-for="(msg, i) in chatStore.activeMessages"
@@ -1589,24 +1396,17 @@ async function sendDropped(paths: string[]): Promise<void> {
         @forward="forwardMsg = $event"
         @recall="recallMessage"
         @chat="emit('chat', $event)"
-        @reply-to="chatStore.jumpToMessageById"
+        @reply-to="jumpToQuote"
         @participate-pk="sendPk"
         @resend="chatStore.resend"
       />
       </MessageTimeline>
       </div>
       </div>
-      <Transition name="jump-latest">
-        <button
-          v-if="chatStore.viewingHistory || farFromBottom"
-          class="jump-latest"
-          type="button"
-          :title="tr('回到最新消息')"
-          @click="jumpToLatest"
-        >
-          <PantryIcon name="chevron-down" :size="20" />
-        </button>
-      </Transition>
+      <div v-if="loadingEarlier" class="loading-earlier" role="status">{{ tr('加载更早的消息…') }}</div>
+      <ChatNavigation :show-latest="showLatest" :show-back="!!chatStore.scrollTarget?.origin"
+        :unread="chatStore.activeConv?.unread ?? 0" :muted="chatStore.activeConv?.muted" :notice="notice"
+        @latest="jumpToLatest" @back="jumpToQuote()" />
     </div>
 
     <div
@@ -1632,27 +1432,10 @@ async function sendDropped(paths: string[]): Promise<void> {
     </div>
 
     <footer class="input-area">
-      <!-- 桌面端在分隔线上保留拖拽热区，通过鼠标光标提示，不显示额外手柄。 -->
-      <div
-        class="input-resizer"
-        role="separator"
-        :aria-label="tr('拖动调整输入框高度')"
-        :title="tr('拖动调整输入框高度')"
-        @pointerdown="startInputResize"
-      ></div>
-      <div class="toolbar">
+      <div class="input-resizer" v-bind="inputResizer"></div>
+      <div class="toolbar" role="toolbar" :aria-label="tr('消息工具')">
         <EmojiPicker :open="showEmoji" :disabled="!canSend" :sticker-enabled="canSendMedia" :composing="inputComposing"
           @update:open="toggleEmoji" @select="insertEmoji" @sticker="sendStickerById" />
-        <span class="tool-wrap" :data-tip="captureHint">
-          <button
-            class="icon-control tool"
-            type="button"
-            :aria-label="captureHint"
-            @click="window_startCapture"
-          >
-            <PantryIcon name="scissors" size="action" />
-          </button>
-        </span>
         <span class="tool-wrap" :data-tip="mediaDisabledReason || tr('发送图片')">
           <button
             class="icon-control tool"
@@ -1689,6 +1472,17 @@ async function sendDropped(paths: string[]): Promise<void> {
             <PantryIcon name="folder" size="action" />
           </button>
         </span>
+        <span class="tool-wrap" :data-tip="captureHint">
+          <button
+            class="icon-control tool"
+            type="button"
+            :aria-label="captureHint"
+            @click="window_startCapture"
+          >
+            <PantryIcon name="scissors" size="action" />
+          </button>
+        </span>
+        <span class="tool-divider" aria-hidden="true"></span>
         <span ref="pkScope" class="pk-scope">
           <span class="tool-wrap" :data-tip="canSendPk ? pkLabel : pkDisabledReason">
             <button
@@ -1726,11 +1520,10 @@ async function sendDropped(paths: string[]): Promise<void> {
           </div>
         </span>
         <ChatNudgeButton v-if="!isGroup" :key="chatStore.activeConvId ?? ''" :online="peerOnline" :send="chatStore.sendNudge" />
-        <span class="toolbar-spacer"></span>
       </div>
-      <span v-if="isGroup && canSend && onlineGroupRecipientCount === 0" class="tool-hint">{{ tr('群成员均离线，文字待成员上线后补发，图片和文件需在线接收。') }}</span>
-      <span v-else-if="isGroup && canSend && onlineGroupRecipientCount < mentionMembers.length" class="tool-hint">{{ tr('部分成员离线，附件只发给在线成员。') }}</span>
-      <span v-else-if="!isGroup && !peerOnline" class="tool-hint">{{ tr('对方上线后会收到文字消息。图片和文件需双方在线。') }}</span>
+      <span v-if="isGroup && canSend && onlineGroupRecipientCount === 0" class="tool-hint">{{ tr('全员离线，文字上线后补发，附件暂不可发。') }}</span>
+      <span v-else-if="isGroup && canSend && onlineGroupRecipientCount < mentionMembers.length" class="tool-hint">{{ tr('附件仅发送给在线成员。') }}</span>
+      <span v-else-if="!isGroup && !peerOnline" class="tool-hint">{{ tr('对方离线，文字上线后送达，附件暂不可发。') }}</span>
       <div
         v-if="showMentionPicker"
         ref="mentionPickerEl"
@@ -1785,10 +1578,12 @@ async function sendDropped(paths: string[]): Promise<void> {
       </div>
       <PendingAttachments
         v-if="pendingAttachments.length"
+        :key="chatStore.activeConvId ?? ''"
+        v-model:selecting="attachments.selecting.value"
         :items="pendingAttachments"
         :busy="attachmentsSending"
         :failed="attachmentsFailed"
-        :available="canSendMedia"
+        @remove-many="attachments.removeMany"
         @remove="attachments.remove"
         @cancel="cancelAttachments"
       />
@@ -1860,8 +1655,13 @@ async function sendDropped(paths: string[]): Promise<void> {
         <span v-if="draftBytes > 600" class="counter" :class="{ over: overLimit }">
           {{ tr('{0} / {1} 字节{2}', { 0: draftBytes, 1: TEXT_TCP_LIMIT, 2: overLimit ? tr('（文本过长）') : overUdpLimit ? tr('（将通过 TCP 发送）') : '' }) }}
         </span>
-        <span v-if="canSend" id="composer-send-hint" class="send-hint">{{ sendKeyHint }}</span>
-        <button class="send" :disabled="sendDisabled" @click="send">{{ attachmentsSending ? tr('正在发送…') : pendingAttachments.length ? tr('发送（{0}）', { 0: pendingAttachments.length }) : tr('发送') }}</button>
+        <span v-if="canSend" id="composer-send-hint" hidden>{{ sendKeyHint }}</span>
+        <span class="send-wrap" :class="{ 'tool-wrap': canSend && !attachments.selecting.value }" :data-tip="sendKeyHint">
+          <button type="button" class="send" :aria-describedby="canSend ? 'composer-send-hint' : undefined" :disabled="sendDisabled" @click="send">
+            <PantryIcon name="send" size="inline" />
+            {{ attachmentsSending ? tr('正在发送…') : pendingAttachments.length ? tr('发送（{0}）', { 0: pendingAttachments.length }) : tr('发送') }}
+          </button>
+        </span>
       </div>
     </footer>
     <ChatTextActions ref="textActions" :key="chatStore.activeConvId ?? ''" />
@@ -1871,10 +1671,6 @@ async function sendDropped(paths: string[]): Promise<void> {
 <style scoped src="../styles/chat-surface.css"></style>
 <style scoped>
 .screen-status { padding: 8px 16px; color: var(--text-2); background: var(--bg-list); font-size: var(--font-sm); border-bottom: 1px solid var(--line); }
-.toolbar-spacer {
-  flex: 1;
-  min-width: 8px;
-}
 .pk-scope {
   position: relative;
   display: inline-grid;
@@ -1892,7 +1688,7 @@ async function sendDropped(paths: string[]): Promise<void> {
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--material-strong);
-  box-shadow: var(--highlight-edge), var(--shadow-float);
+  box-shadow: var(--shadow-float);
 
   z-index: 28;
 }
@@ -1951,7 +1747,7 @@ async function sendDropped(paths: string[]): Promise<void> {
   background: var(--material-strong);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
-  box-shadow: var(--highlight-edge), var(--shadow-float);
+  box-shadow: var(--shadow-float);
   padding: 5px;
   z-index: 4;
 }
@@ -2093,61 +1889,6 @@ async function sendDropped(paths: string[]): Promise<void> {
   background: var(--line);
   color: var(--text-1);
 }
-/* "回到最新"悬浮圆按钮（决议 #134）：贴消息区右下角，白底 + 蓝色箭头 + 柔和阴影 */
-.jump-latest {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: 1px solid var(--line);
-  background: var(--material-strong);
-  color: var(--primary);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  box-shadow: var(--highlight-edge), var(--shadow-soft);
-  z-index: 6;
-  transition: box-shadow 140ms ease, border-color 140ms ease;
-}
-.jump-latest:active {
-  background: var(--surface-pressed);
-  transform: scale(0.96);
-}
-/* 进出场：淡入 + 自下方 8px 上移，缓动复用项目既有曲线 */
-.jump-latest-enter-active,
-.jump-latest-leave-active {
-  transition: opacity 160ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-.jump-latest-enter-from,
-.jump-latest-leave-to {
-  opacity: 0;
-  transform: translateY(8px);
-}
-@media (prefers-reduced-motion: reduce) {
-  .jump-latest-enter-active,
-  .jump-latest-leave-active {
-    transition: opacity 120ms ease;
-  }
-  .jump-latest-enter-from,
-  .jump-latest-leave-to {
-    transform: none;
-  }
-}
-/* hover 只做高亮：蓝色描边 + 阴影略增，保持白底，不加半透明、不浮动（决议 #135） */
-.jump-latest:hover {
-  background: var(--material-strong);
-  border-color: var(--primary);
-  box-shadow: var(--shadow-float);
-  opacity: 1;
-}
-.tool-hint {
-  display: block;
-  line-height: 1.35;
-  font-size: 11px;
-  color: var(--text-3);
-}
 .title-block {
   min-width: 0;
   display: flex;
@@ -2211,7 +1952,7 @@ async function sendDropped(paths: string[]): Promise<void> {
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--material-strong);
-  box-shadow: var(--highlight-edge), var(--shadow-float);
+  box-shadow: var(--shadow-float);
 
 }
 .peer-profile-popover::before {
@@ -2361,24 +2102,19 @@ async function sendDropped(paths: string[]): Promise<void> {
   opacity: 0.55;
   cursor: default;
 }
-.body-wrap {
-  display: flex;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: hidden;
-  position: relative;
-}
-.msgs-content {
-  /* ResizeObserver 观察目标：跟随图片 / 文件卡片异步撑高贴底（决议 #133）；
-     flow-root 让高度精确包含内容，消息流间距与无包裹时一致 */
-  display: flow-root;
-}
 .head-spacer {
   flex: 1;
 }
 .head-actions { display: flex; align-items: center; gap: 4px; flex: none; border-left: 1px solid var(--line); padding-left: 8px; }
-.sep {
-  text-align: center;
+.loading-earlier {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  background: var(--material-strong);
+  border-radius: var(--radius-pill);
+  pointer-events: none;
   font-size: 11px;
   color: var(--text-3);
   margin: 10px 0 6px;
@@ -2390,7 +2126,7 @@ async function sendDropped(paths: string[]): Promise<void> {
   background: var(--material-strong);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
-  box-shadow: var(--highlight-edge), var(--shadow-float);
+  box-shadow: var(--shadow-float);
   padding: 5px;
 
   z-index: 20;
@@ -2441,15 +2177,8 @@ async function sendDropped(paths: string[]): Promise<void> {
 .msg-menu button:disabled:hover {
   background: transparent;
 }
-/* 输入框高度拖拽热区：铺满顶部并压在分隔线上，仅通过 ns-resize 光标提示。 */
-.input {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 100%;
-  border: none;
-  outline: none;
-  resize: none;
+.input,
+.input-mirror {
   /* PantryEmojiBlank 在首位（决议 #56）：内置 emoji 恒占 1.3em 空白槽，
      文字不在其 cmap 内自动落到系统字体；镜像层必须保持同一字体栈 */
   font-family:
@@ -2458,14 +2187,6 @@ async function sendDropped(paths: string[]): Promise<void> {
     'Microsoft YaHei',
     'Noto Sans CJK SC',
     sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
-  background: transparent;
-  color: var(--text-1);
-  /* 顶部留白（决议 #61）：Win7 微软雅黑 ascent 偏高，line-height 的顶部 half-leading
-     不足，首行字形与 placeholder 顶部会被裁几像素；镜像层须用同一 padding 保持对齐 */
-  padding: 5px 0 0;
-  user-select: text;
 }
 .input-mirror {
   /* Text and its selection are painted by the textarea. Only the emoji artwork overlays it. */
@@ -2474,17 +2195,6 @@ async function sendDropped(paths: string[]): Promise<void> {
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-  /* 必须与 .input 的 padding 完全一致，否则镜像 emoji 与光标错位（决议 #61） */
-  padding: 5px 0 0;
-  color: var(--text-1);
-  font-family:
-    'PantryEmojiBlank',
-    'PingFang SC',
-    'Microsoft YaHei',
-    'Noto Sans CJK SC',
-    sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
@@ -2524,16 +2234,12 @@ async function sendDropped(paths: string[]): Promise<void> {
 @media (prefers-reduced-motion: reduce) {
   .pk-popover button,
   .title-button .title,
-  .profile-save,
-  .send,
-  .jump-latest {
+  .profile-save {
     transition: none;
   }
   .pk-popover button:active:not(:disabled),
   .profile-save:active:not(:disabled),
-  .send:active:not(:disabled),
-  .msg-menu button:active:not(:disabled),
-  .jump-latest:active {
+  .msg-menu button:active:not(:disabled) {
     transform: none;
   }
 }

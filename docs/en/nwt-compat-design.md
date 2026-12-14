@@ -4,6 +4,26 @@
 
 Native private and group chats use the standard emoji picker and desktop image viewer. Search 84 Originals and 15 Bus Kid faces, sent by their Classic IDs or filenames. Saved still and animated stickers travel as inline PNG and GIF respectively. The orange Neiwangtong mark identifies contacts in the directory and in conversations.
 
+## Receiving web links in 0.82.1
+
+Native private and group chats keep HTTP and HTTPS link fragments in their original order as visible addresses in message text, previews and history search. Pages open only on click. A supported link alone triggers no unsupported media notice or failure reply. Images, files and unknown content retain their existing handling.
+
+If an older version saved only a placeholder, the address is missing from history. The sender will need to resend the link.
+
+## Contact and in-chat search in 0.73.0
+
+Contact and Neiwangtong member searches support pinyin initials. Matching runs locally using Electron’s Chinese pinyin collation and alternate readings for common surnames.
+
+Ctrl+F (⌘F on macOS) or the chat header search button opens the current conversation’s history. Queries are scoped by protocol and conversation, with pages ordered by descending local sequence. All space-separated terms must match the visible text or filename. Mixed messages yield one result based on their text parts. Image identifiers, local paths, protocol fields and standalone notices are excluded.
+
+Selecting a hit loads up to 25 messages on either side of its ID. Earlier pages use the existing 60-message cursor. The live timeline stays separate. Closing search restores the original visible bubble and its offset. Searching and locating leave the read cursor unchanged. Closing search or changing chat or protocol invalidates pending jumps.
+
+## Reading history and receiving files in 0.72.8
+
+Native Neiwangtong and IP Messenger chats open at the latest 60 messages. The view follows new messages at the bottom. While reading earlier messages, users can load older pages and receive new messages at the same time. If several pages arrive while the window is minimized, Teahouse fills the gap using database cursors and preserves the visible message and its position. The read cursor advances when the focused, visible window shows the latest messages.
+
+For incoming native private files, the same lock protects publishing the final file and recording its saved state. Cancellation before publication removes the temporary file. Once saved, the file keeps its actual path and saved status even if cancellation or shutdown arrives before the completion event. Shutdown queues the completion receipt before the exit notification. A sender that has finished sending the bytes can still receive a failure report from the recipient.
+
 ## Current compatibility-choice model
 
 Neiwangtong compatibility is off by default. The final first-run step asks once; afterwards Settings → Network → Client interoperability is the sole permanent switch. A missing or non-boolean value means no choice has been made; only a strictly saved `true` is restored automatically on the next launch. Ordinary Teahouse chat is independent of this choice. A saved `false` is different from a completed profile with no answer: the former is never asked again, while the latter sees only the optional question once. When native protocol support is present, protocol selection lives only in the collapsed Protocol options area beside that settings switch; neither the wizard nor Contacts can change it.

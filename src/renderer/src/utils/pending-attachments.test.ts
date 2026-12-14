@@ -31,6 +31,38 @@ describe('粘贴附件草稿', () => {
     expect(q.urls.revokeObjectURL).toHaveBeenCalledTimes(2)
     expect(q.isCurrent(token)).toBe(false)
   })
+  it('多选只按 id 移除，保留同名、未选与新粘贴项的顺序，且只释放对应预览', async () => {
+    const q = setup()
+    q.urls.createObjectURL.mockReturnValueOnce('blob:a').mockReturnValueOnce('blob:b')
+    q.add(); q.add(); q.add('移除.pdf'); q.add('保留.pdf')
+    const [first, second, pdf] = q.items.value
+    q.selecting.value = true
+    const submit = vi.fn(async () => true)
+    await q.send(submit, submit)
+    expect(submit).not.toHaveBeenCalled()
+    q.add('新粘贴.png')
+    q.removeMany([second.id, pdf.id, pdf.id, -1])
+    expect(q.selecting.value).toBe(false)
+    expect(q.items.value[0]).toBe(first)
+    expect(q.items.value.map(item => item.name)).toEqual(['截图.png', '保留.pdf', '新粘贴.png'])
+    expect(q.urls.revokeObjectURL.mock.calls).toEqual([['blob:b']])
+  })
+  it('发送期间不能移除；全选移除清除失败，切换草稿清除多选状态', async () => {
+    const q = setup(); q.add(); q.add()
+    const ids = q.items.value.map(item => item.id)
+    const wait = deferred()
+    const run = q.send(() => wait.promise)
+    q.removeMany(ids)
+    expect(q.items.value).toHaveLength(2)
+    wait.resolve(false); await run
+    q.selecting.value = true
+    q.removeMany(ids)
+    expect(q.items.value).toHaveLength(0)
+    expect(q.failed.value).toBe(false)
+    q.add(); q.add(); q.selecting.value = true
+    q.clear()
+    expect(q.selecting.value).toBe(false)
+  })
   it('显式发送先提交混合文本，再按顺序发送附件', async () => {
     const q = setup(); q.add(); q.add('资料.pdf', '/doc.pdf')
     const events: string[] = []
@@ -73,6 +105,23 @@ describe('粘贴附件草稿', () => {
     wait.resolve(true); await run
     expect(submit).toHaveBeenCalledTimes(1)
     expect(q.items.value[0].name).toBe('新会话.png')
+  })
+  it.each([true, false])('清空再粘贴同路径时，旧结果不影响新一轮的附件、失败提示和发送锁（成功 %s）', async sent => {
+    const q = setup()
+    const first = deferred(), second = deferred()
+    q.add('旧文件.pdf', '/资料.pdf')
+    const old = q.send(() => first.promise)
+    q.clear()
+    q.add('新文件.pdf', '/资料.pdf')
+    const current = q.send(() => second.promise)
+    first.resolve(sent)
+    await old
+    expect(q.busy.value).toBe(true)
+    expect(q.failed.value).toBe(false)
+    expect(q.items.value.map(item => item.name)).toEqual(['新文件.pdf'])
+    second.resolve(true)
+    await current
+    expect(q.items.value).toHaveLength(0)
   })
   it('异步读取后代次失效时调用者不再提交到新会话', async () => {
     const q = setup(); q.add()

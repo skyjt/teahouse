@@ -1,4 +1,4 @@
-import type { FileRefView, ForwardResult, ForwardTarget, MessageView, TableTextMeta } from '../../shared/ipc'
+import { MAX_FORWARD_TARGETS, type FileRefView, type ForwardResult, type ForwardTarget, type MessageView, type TableTextMeta } from '../../shared/ipc'
 import type { FilesService } from './files'
 import type { GroupsService } from './groups'
 import type { ChatService } from './chat'
@@ -39,7 +39,7 @@ export class ForwardService {
       if (seen.has(key)) continue
       seen.add(key)
       out.push(target)
-      if (out.length >= 50) break
+      if (out.length >= MAX_FORWARD_TARGETS) break
     }
     return out
   }

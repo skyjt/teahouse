@@ -6,7 +6,7 @@ import { NButton, NInput } from 'naive-ui'
 import type { PeerView } from '../../../shared/ipc'
 import PantryIcon from './PantryIcon.vue'
 import AvatarMark from './AvatarMark.vue'
-import { listTime } from '../utils/time'
+import { separatorTime } from '../utils/time'
 
 // 联系人资料页（ui-design §4 / 决议 #40）：单击联系人展示，双击联系人由 PeerList 直达单聊。
 
@@ -23,6 +23,7 @@ let savedTimer: ReturnType<typeof setTimeout> | null = null
 
 const displayName = computed(() => props.peer.remark || props.peer.nick)
 const remarkChanged = computed(() => remark.value.trim() !== lastSavedRemark.value)
+const remarkHint = computed(() => tr('保存后，会话列表、通讯录和搜索都会优先显示备注。'))
 
 watch(
   () => props.peer.nodeId,
@@ -96,11 +97,6 @@ function platformLabel(platform: PeerView['platform']): string {
   return 'Linux'
 }
 
-function lastSeenLabel(peer: PeerView): string {
-  if (peer.online) return tr('当前在线')
-  return listTime(peer.lastSeen) || tr('离线')
-}
-
 </script>
 
 <template>
@@ -130,22 +126,20 @@ function lastSeenLabel(peer: PeerView): string {
 
       <section class="profile-section">
         <div class="section-head">
-          <span>{{ tr('备注') }}</span>
-          <small>{{ tr('仅自己可见') }}</small>
+          <label for="peer-remark">{{ tr('备注') }}</label>
+          <small id="peer-remark-privacy">{{ tr('仅自己可见') }}</small>
         </div>
-        <div class="remark-line">
-          <label for="peer-remark">{{ tr('本地备注') }}</label>
+        <div class="remark-line tool-wrap" :data-tip="remarkHint">
           <NInput
             v-model:value="remark"
-            class="remark-input"
             maxlength="32"
-            :placeholder="tr('仅自己可见，重名时好认')"
-            :input-props="{ id: 'peer-remark' }"
+            placeholder=""
+            :input-props="{ id: 'peer-remark', 'aria-describedby': 'peer-remark-privacy peer-remark-hint' }"
             @update:value="onRemarkInput"
             @keydown.enter.prevent="saveRemark"
           />
+          <span id="peer-remark-hint" hidden>{{ remarkHint }}</span>
         </div>
-        <p class="helper">{{ tr('保存后，会话列表、通讯录和搜索都会优先显示备注。') }}</p>
       </section>
 
       <section class="profile-section">
@@ -165,15 +159,15 @@ function lastSeenLabel(peer: PeerView): string {
             <span>{{ tr('平台') }}</span>
             <strong>{{ platformLabel(peer.platform) }}</strong>
           </div>
-          <div class="info-row">
+          <div v-if="!peer.online && peer.lastSeen" class="info-row">
             <span>{{ tr('最近') }}</span>
-            <strong>{{ lastSeenLabel(peer) }}</strong>
+            <strong>{{ separatorTime(peer.lastSeen) }}</strong>
           </div>
         </div>
       </section>
 
       <footer class="profile-actions">
-        <span class="save-state" :class="{ error: error }">{{ error || (saved ? tr('已保存') : '') }}</span>
+        <span class="save-state" role="status" :class="{ error: error }">{{ error || (saved ? tr('已保存') : '') }}</span>
         <NButton
           secondary
           :disabled="saving || !remarkChanged"
@@ -302,24 +296,11 @@ h2 {
   font-weight: 400;
 }
 .remark-line {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
+  display: block;
 }
-.remark-line label,
 .info-row span {
   color: var(--text-3);
   font-size: 13px;
-}
-.remark-input {
-  width: 100%;
-  min-width: 0;
-}
-.helper {
-  margin: 9px 0 0 84px;
-  color: var(--text-3);
-  font-size: 12px;
 }
 .info-list {
   display: grid;
@@ -371,18 +352,14 @@ h2 {
     flex-direction: column;
     align-items: flex-start;
   }
-  .remark-line,
   .info-row {
     grid-template-columns: 1fr;
     gap: 6px;
   }
-  .helper {
-    margin-left: 0;
-  }
   .profile-actions {
     flex-wrap: wrap;
   }
-  .save-state {
+  .save-state:not(:empty) {
     flex-basis: 100%;
   }
 }

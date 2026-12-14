@@ -28,6 +28,10 @@ withDefaults(
       <circle cx="9.6" cy="7.3" r="2.5" />
       <circle cx="14.4" cy="16.7" r="2.5" />
     </g>
+    <g v-else-if="name === 'settings-appearance'">
+      <path d="M12 3a9 9 0 0 0 0 18h1.3a2 2 0 0 0 1.4-3.4 2 2 0 0 1 1.4-3.4H18c2 0 3-1.8 3-3.4C21 6.6 16.6 3 12 3Z" />
+      <path d="M7.3 13h.1M8.6 8.8h.1M13 7.3h.1M17 9.3h.1" stroke-width="2.7" />
+    </g>
     <g v-else-if="name === 'settings-notify'">
       <path d="M4.3 16.9c2-1.8 2-4.1 2-6.6a5.7 5.7 0 0 1 11.4 0c0 2.5 0 4.8 2 6.6Zm5.2 2.3a2.9 2.9 0 0 0 5 0M12 3v1.4" />
     </g>

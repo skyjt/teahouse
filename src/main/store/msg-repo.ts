@@ -31,7 +31,7 @@ export interface NewMessage {
   /** 按消息类型保存附件、系统提示或群提及等元数据的 JSON */
   fileRef?: string
   ts: number
-  status: 'sending' | 'sent' | 'queued' | 'failed' | 'canceled' | 'recalled'
+  status: MessageView['status']
   /** 单聊或群聊文本引用的源消息 ID，原文和发送者在所属会话内解析 */
   replyTo?: string
 }
@@ -87,6 +87,9 @@ export function messagePreview(row: Pick<MsgRow, 'kind' | 'content' | 'file_ref'
 }
 
 export class MsgRepo {
+  readonly insert: (msg: NewMessage) => boolean
+  readonly recall: (msgId: string) => boolean
+  readonly deleteByConv: (convId: string) => void
   private readonly insertStmt: DatabaseT.Statement
   private readonly insertFtsStmt: DatabaseT.Statement
   private readonly nextSeqStmt: DatabaseT.Statement
@@ -154,10 +157,14 @@ export class MsgRepo {
     this.screenUpdateStmt = db.prepare("UPDATE messages SET content = ?, file_ref = ? WHERE id = ? AND kind = 'system'")
     this.unfinishedScreensStmt = db.prepare(`SELECT * FROM messages WHERE kind = 'system'
       AND CASE WHEN json_valid(file_ref) THEN json_extract(file_ref, '$.screen.phase') <> 'ended' ELSE 0 END`)
+    // 正文和全文索引必须一起提交；接收消息已有外层事务时，better-sqlite3 使用保存点。
+    this.insert = db.transaction((msg: NewMessage) => this.insertWithIndex(msg))
+    this.recall = db.transaction((msgId: string) => this.recallWithIndex(msgId))
+    this.deleteByConv = db.transaction((convId: string) => this.deleteWithIndex(convId))
   }
 
   /** 插入消息（按 id 幂等）+ 同步写入全文索引；返回是否真的插入了 */
-  insert(msg: NewMessage): boolean {
+  private insertWithIndex(msg: NewMessage): boolean {
     const seq = (this.nextSeqStmt.get() as { seq: number }).seq
     const info = this.insertStmt.run({
       id: msg.id,
@@ -215,14 +222,14 @@ export class MsgRepo {
     }
   }
 
-  recall(msgId: string): boolean {
+  private recallWithIndex(msgId: string): boolean {
     const info = this.recallStmt.run(msgId)
     this.deleteFtsStmt.run(msgId)
     return info.changes > 0
   }
 
   /** 删除某会话的全部消息及其全文索引（移除聊天 = 删除聊天内容，决议 #125） */
-  deleteByConv(convId: string): void {
+  private deleteWithIndex(convId: string): void {
     this.deleteFtsByConvStmt.run(convId)
     this.deleteByConvStmt.run(convId)
   }

@@ -187,18 +187,21 @@ sequenceDiagram
     participant A as 发送方 A
     participant B as 接收方 B
     A->>B: msg(id=m1)
+    Note over B: 同一事务提交正文、搜索索引、未读和去重记录
     B-->>A: ack(ackFor=m1)
     Note over B: B 异常掉线
     A->>B: msg(id=m2) ×3（1s/2s/4s 退避，均无 ack）
     Note over A: 标记 B 离线，m2 入持久化补发队列<br/>UI：等待对方上线
     B->>A: entry/presence（B 回来了）
     A->>B: msg(id=m2, resend=true)（按原顺序逐条，仍要 ack）
-    B-->>A: ack(ackFor=m2)
     Note over B: 凭 id 去重（近 24h 已收 id 持久化），重复则只回 ack 不重复入库
+    B-->>A: ack(ackFor=m2)
 ```
 
 - 重传：1s / 2s / 4s 三次退避；短消息仍无 `ack` 时先尝试 TCP 控制帧兜底一次，仍失败 → 入队 + 标离线。
 - UDP `ack` 只在来自本轮实际发送目标 IP+UDP 端口时才确认等待表；重试每轮重新读取节点表目标地址，避免同 nodeId 的其他 UDP 源伪造 ACK（决议 #132）。
+- 自 0.72.7 起，接收端对 `text` 和 `group-text` 在本地数据库事务提交后才发送 UDP `ack` 或 TCP `msg-ack`。写入失败时回滚全部变更，UDP 不确认，TCP 返回错误，允许原 ID 重试。通知和群资料同步在提交后执行。控制报文维持原有确认时机。
+- 手动重发和上线补发按收件人和消息 ID 合并。确认后清理对应队列项，过期或超限只将仍在排队的对应私聊消息标为失败。
 - 补发触发：收到目标节点任意 `entry` / `alive` / `presence`。队列保留 7 天、单节点 200 条（决议 #6）。
 - 去重窗口：已收 `id` 持久化保留 24h（覆盖补发与重启场景），命中只回 `ack` 不入库。
 - 会话内排序：按 `ts` + 收到顺序；补发消息沿用原 `ts`，落在历史正确位置。

@@ -1,0 +1,148 @@
+import { effectScope, nextTick, shallowRef } from 'vue'
+import { afterEach, expect, it, vi } from 'vitest'
+import { chatScrollState, readingPosition, useChatViewport } from './chat-viewport'
+
+it('距底 24px 内继续跟随，一屏起显示回到最新，125% 缩放保留小数边界', () => {
+  const h = view()
+  h.el.scrollTop = 476
+  expect(chatScrollState(h.el)).toBe('bottom')
+  h.el.scrollTop = 475.2
+  expect(chatScrollState(h.el)).toBe('near')
+  h.el.scrollTop = 0
+  expect(chatScrollState(h.el)).toBe('far')
+})
+
+it('翻页时锚定消息行，避开可能被合并的时间分隔线', () => {
+  const row = (top: number, sep = false) => ({
+    classList: { contains: (name: string) => name === 'sep' && sep },
+    getBoundingClientRect: () => ({ top, bottom: top + 40 })
+  })
+  const rows = [row(30), row(70, true), row(110)]
+  const position = readingPosition(view().el, { children: rows } as unknown as HTMLElement)
+  expect(position?.row).toBe(rows[2])
+  expect(position?.offset).toBe(26)
+})
+
+const scopes: ReturnType<typeof effectScope>[] = []
+afterEach(() => {
+  for (const scope of scopes.splice(0)) scope.stop()
+  vi.unstubAllGlobals()
+})
+
+function view() {
+  const scope = effectScope()
+  scopes.push(scope)
+  let resize!: () => void
+  const observe = vi.fn(), disconnect = vi.fn()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resize = callback }
+    observe = observe
+    disconnect = disconnect
+  })
+  let height = 50, imageHeight = 0, following = true, scroll = 500
+  const el = new EventTarget() as HTMLElement
+  Object.defineProperties(el, {
+    clientHeight: { value: 500, writable: true },
+    scrollHeight: { get: () => 20 * height + imageHeight },
+    scrollTop: { get: () => scroll, set: (v: number) => { scroll = Math.min(el.scrollHeight - el.clientHeight, v) } },
+    getBoundingClientRect: { value: () => ({ top: 84 }) }
+  })
+  const rows = Array.from({ length: 20 }, (_, i) => ({
+    getBoundingClientRect: () => ({
+      top: 84 + height * i + (i ? imageHeight : 0) - scroll,
+      bottom: 84 + height * (i + 1) + imageHeight - scroll
+    })
+  }))
+  const content = { children: rows, contains: (row: typeof rows[number]) => rows.includes(row) } as unknown as HTMLElement
+  const viewport = shallowRef<HTMLElement | null>(el)
+  scope.run(() => useChatViewport(viewport, shallowRef(content), () => following))
+  // 两种会话都在 scroll 事件中按距底 24px 更新跟随意图。
+  el.addEventListener('scroll', () => {
+    following = el.scrollHeight - el.clientHeight - el.scrollTop <= 24
+  })
+  return {
+    el, viewport, resize, observe, disconnect,
+    setViewport: (value: number) => { Object.assign(el, { clientHeight: value }); resize() },
+    setDensity: (size: number) => { height = size; resize() },
+    loadFirstImage: () => { imageHeight = 90; resize() },
+    scrollUp: (value: number) => { el.scrollTop = value; el.dispatchEvent(new Event('scroll')) },
+    enterHistory: () => { following = false }
+  }
+}
+
+it('窗体缩小或输入框加高后仍显示末条，密度变化也继续贴底，离开后释放监听', async () => {
+  const h = view()
+  expect(h.observe).toHaveBeenCalledTimes(2)
+  h.setViewport(390)
+  expect(h.el.scrollTop).toBe(610)
+  h.setViewport(378)
+  expect(h.el.scrollTop).toBe(622)
+  h.setDensity(52)
+  expect(h.el.scrollTop).toBe(662)
+  h.viewport.value = null
+  await nextTick()
+  expect(h.disconnect).toHaveBeenCalledTimes(1)
+})
+
+it('连续拖高时，前一帧贴底的 scroll 事件晚于新高度生效、早于下一次 ResizeObserver', () => {
+  const h = view()
+  h.setViewport(464)
+  for (const height of [428, 392, 356]) {
+    Object.assign(h.el, { clientHeight: height })
+    h.el.dispatchEvent(new Event('scroll'))
+    h.resize()
+    expect(h.el.scrollTop).toBe(h.el.scrollHeight - height)
+  }
+  h.setDensity(60)
+  expect(h.el.scrollTop).toBe(844)
+})
+
+it('浏览器已自动向下移动一小段，仍须跟上拖高后的新底部', () => {
+  const h = view()
+  h.setViewport(456)
+  Object.assign(h.el, { clientHeight: 412 })
+  h.el.scrollTop += 12
+  h.el.dispatchEvent(new Event('scroll'))
+  h.resize()
+  expect(h.el.scrollTop).toBe(588)
+})
+
+it('切换到 125% 缩放时，亚像素舍入不算用户上翻', () => {
+  const h = view()
+  h.setViewport(437)
+  expect(h.el.scrollTop).toBe(563)
+  Object.assign(h.el, { clientHeight: 250, scrollTop: 562.4 })
+  h.el.dispatchEvent(new Event('scroll'))
+  h.resize()
+  expect(h.el.scrollTop).toBe(750)
+})
+
+it('前一次贴底后主动上翻或进入历史，后续拖动不抢回尾部', () => {
+  const h = view()
+  h.setViewport(464)
+  h.scrollUp(480)
+  h.setViewport(400)
+  expect(h.el.scrollTop).toBe(480)
+  h.loadFirstImage()
+  expect(h.el.scrollTop).toBe(570)
+
+  const history = view()
+  history.setViewport(464)
+  history.enterHistory()
+  Object.assign(history.el, { clientHeight: 400 })
+  history.el.dispatchEvent(new Event('scroll'))
+  history.resize()
+  expect(history.el.scrollTop).toBe(536)
+})
+
+it('上翻后保留第一条可见消息的相对位置，不覆盖已完成的跳转或浏览器锚定', () => {
+  const h = view()
+  h.scrollUp(263)
+  h.setViewport(370)
+  expect(h.el.scrollTop).toBe(263)
+  h.setDensity(60)
+  expect(h.el.scrollTop).toBe(313)
+  h.el.scrollTop = 441
+  h.setDensity(47)
+  expect(h.el.scrollTop).toBe(441)
+})

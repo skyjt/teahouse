@@ -134,6 +134,8 @@ export interface NwtControlState { running: boolean; mode: NwtMode; issue: NwtEn
 
 export interface NwtHistoryEntry {
   revision: number
+  /** Last update, removal or history invalidation on the same revision clock. Defaults to 0. */
+  editRevision?: number
   contact: NwtContact
   opened: number
   unread: number

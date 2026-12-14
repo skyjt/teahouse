@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { describe, expect, it } from 'vitest'
 import * as picker from '../utils/mention-picker'
 import { splitEmojiText } from '../utils/compat-emoji'
 import { usePendingAttachments } from '../utils/pending-attachments'
+import { createConversationDrafts } from '../utils/conversation-drafts'
 import { isImeCompositionKey } from '../utils/ime'
+import { chatEnterAction } from '../utils/chat-enter'
 
 // 执行真实组件的事件函数和 watcher；显式模拟 keydown 之后才发生的原生光标移动。
 // 旧实现会在下面的 Enter / 鼠标确认用例中覆盖正文，源码字符串断言无法发现此问题。
@@ -13,7 +15,7 @@ const source = readFileSync(new URL('../components/ChatPane.vue', import.meta.ur
   .split('<script setup lang="ts">')[1].split('</script>')[0]
 const ast = ts.createSourceFile('ChatPane.ts', source, ts.ScriptTarget.Latest, true)
 const functions = new Set([
-  'inputSelectionRange', 'focusInput', 'setInputSelection', 'mentionLabel', 'send',
+  'inputSelectionRange', 'focusInput', 'setInputSelection', 'insertNewline', 'mentionLabel', 'send',
   'openMentionFromInsertion', 'closeMentionPicker', 'syncMentionQuery',
   'scrollMentionActiveIntoView', 'moveMentionActive', 'confirmMention',
   'onKeydown', 'onInputCompositionStart', 'onInputCompositionEnd', 'insertMention'
@@ -21,6 +23,7 @@ const functions = new Set([
 const actual = ast.statements.filter(statement =>
   (ts.isFunctionDeclaration(statement) && functions.has(statement.name?.text ?? '')) ||
   statement.getText(ast).startsWith('watch(draft,') ||
+  statement.getText(ast).includes('chatStore.drafts.bind(') ||
   ['mentionCandidates', 'draftEmojiParts', 'draftUsesEmojiMirror'].some(name =>
     statement.getText(ast).startsWith(`const ${name} =`)
   )
@@ -28,29 +31,35 @@ const actual = ast.statements.filter(statement =>
 
 function harness() {
   const compiled = ts.transpileModule(`
-    const { ref, computed, watch, nextTick, isImeCompositionKey, usePendingAttachments, splitEmojiText, ...helpers } = deps;
+    const { ref, reactive, computed, watch, nextTick, isImeCompositionKey, chatEnterAction, usePendingAttachments, createConversationDrafts, splitEmojiText, ...helpers } = deps;
     const { filterMentionCandidates, detectMentionInsertion, hasMentionAllToken,
       matchesMentionAll, parseMentionQuery, stepMentionIndex } = helpers;
     const MENTION_ALL = '@all', props = { win7ImeCompat: false };
     const draft = ref(''), inputEl = ref({ selectionStart: 0, selectionEnd: 0, focus() {} });
+    const win7EditorEl = ref({
+      selectionRange: () => ({ start: inputEl.value.selectionStart, end: inputEl.value.selectionEnd }),
+      setSelectionRange(start, end) { inputEl.value.selectionStart = start; inputEl.value.selectionEnd = end },
+      focus() {}
+    });
     const showMentionPicker = ref(false), pendingMentionAt = ref(null), mentionQuery = ref('');
     const mentionActiveIndex = ref(0), mentionPickerEl = ref(null), mentionIds = ref([]);
     const inputComposing = ref(false), isGroup = ref(true), canSend = ref(true), overLimit = ref(false);
     const replyToId = ref(null), tablePasteHint = ref(null), settings = ref({ sendKey: 'enter' });
     const mentionMembers = ref(['alice', 'bob']);
     const names = { alice: 'Alice', bob: 'Bob' };
-    const peersStore = { nameOf: id => names[id], byId: id => ({ nick: names[id], remark: '' }) };
+    const peersStore = { nameOf: id => names[id], byId: id => id === 'alice'
+      ? { nick: '张三', remark: names[id] } : { nick: names[id], remark: '' } };
     const tr = text => text, syncInputMirrorScroll = () => {}, tablePasteHintIntact = () => true;
-    const clearTablePasteHint = () => {}, insertNewline = () => { draft.value += '\\n' };
+    const clearTablePasteHint = () => {}, markClipboardPasteHandled = () => {};
     const attachments = usePendingAttachments(), sendDisabled = computed(() => attachments.busy.value || !draft.value.trim());
     const submitAttachment = async () => true;
-    const sent = [], chatStore = { activeConvId: 'test', send: async (...args) => { sent.push(args); return true } };
+    const sent = [], chatStore = reactive({ activeConvId: 'test', drafts: createConversationDrafts(), send: async (...args) => { sent.push(args); return true } });
     ${actual}
-    return { draft, inputEl, showMentionPicker, mentionCandidates, mentionIds, mentionActiveIndex,
-      settings, sent, chatStore, attachments, onKeydown, insertMention, syncMentionQuery, send,
+    return { draft, inputEl, showMentionPicker, mentionCandidates, mentionIds, mentionActiveIndex, replyToId,
+      settings, props, sent, chatStore, attachments, onKeydown, insertMention, syncMentionQuery, send,
       onInputCompositionStart, onInputCompositionEnd, setInputSelection };
   `, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText
-  const h = new Function('deps', compiled)({ ref, computed, watch, nextTick, isImeCompositionKey, usePendingAttachments, splitEmojiText, ...picker })
+  const h = new Function('deps', compiled)({ ref, reactive, computed, watch, nextTick, isImeCompositionKey, chatEnterAction, usePendingAttachments, createConversationDrafts, splitEmojiText, ...picker })
   h.edit = async (text: string, start = text.length, end = start) => {
     h.draft.value = text
     h.setInputSelection(start, end)
@@ -67,6 +76,55 @@ function harness() {
 }
 
 describe('提及真实事件函数回归', () => {
+  it.each(['enter', 'ctrlEnter'])('使用 %s 发送时 Shift+Enter 保留原生换行，不确认候选也不发送', async mode => {
+    const h = harness()
+    h.settings.value.sendKey = mode
+    await h.edit('第一行')
+    expect(h.key('Enter', { shiftKey: true }).prevented).toBe(false)
+    expect(h.sent).toEqual([])
+    await h.edit('第一行\n')
+    await h.edit('第一行\n@')
+    expect(h.showMentionPicker.value).toBe(true)
+    expect(h.key('Enter', { shiftKey: true }).prevented).toBe(false)
+    expect(h.draft.value).toBe('第一行\n@')
+    await h.edit('第一行\n@\n')
+    expect(h.showMentionPicker.value).toBe(false)
+    expect(h.mentionIds.value).toEqual([])
+    expect(h.sent).toEqual([])
+  })
+
+  it('Win7 编辑器在选区处插入换行，组词期间和 229 不拦截 Shift+Enter', async () => {
+    const h = harness()
+    h.props.win7ImeCompat = true
+    await h.edit('一😄中二', 3, 4)
+    h.onInputCompositionStart()
+    expect(h.key('Enter', { shiftKey: true }).prevented).toBe(false)
+    h.onInputCompositionEnd()
+    expect(h.key('Enter', { shiftKey: true, keyCode: 229 }).prevented).toBe(false)
+    expect(h.draft.value).toBe('一😄中二')
+    expect(h.key('Enter', { shiftKey: true }).prevented).toBe(true)
+    await nextTick()
+    expect(h.draft.value).toBe('一😄\n二')
+    expect(h.inputEl.value.selectionStart).toBe(4)
+    h.settings.value.sendKey = 'ctrlEnter'
+    expect(h.key('Enter').prevented).toBe(true)
+    await nextTick()
+    expect(h.draft.value).toBe('一😄\n\n二')
+    expect(h.sent).toEqual([])
+  })
+
+  it('用昵称首字母选择成员后插入显示备注，发送时仍提及原成员 ID', async () => {
+    const h = harness()
+    await h.edit('@')
+    await h.edit('@ZS')
+    h.key('Enter')
+    await nextTick()
+    expect(h.draft.value).toBe('@Alice ')
+    h.key('Enter')
+    await nextTick()
+    expect(h.sent[0]).toEqual(['@Alice', ['alice'], undefined])
+  })
+
   it('keydown 之后左移出令牌，下一次 Enter 不使用旧候选', async () => {
     const h = harness()
     await h.edit('@')
@@ -188,6 +246,7 @@ describe('混合发送的文字草稿保护', () => {
     h.chatStore.send = () => new Promise<boolean>(resolve => { finish = resolve })
     const sending = h.send()
     expect(h.draft.value).toBe('')
+    expect(h.chatStore.drafts.has('test')).toBe(false)
     await h.edit('下一次正文')
     finish(true); await sending
     expect(h.draft.value).toBe('下一次正文')
@@ -202,16 +261,46 @@ describe('混合发送的文字草稿保护', () => {
     finish(false); await sending
     expect(h.draft.value).toBe('本次正文\n补充')
   })
-  it('切换会话后失败不恢复旧会话文字', async () => {
+  it('切换会话后文字失败，仅归还原稿和未发送附件，不串到新会话', async () => {
     const h = harness()
-    await h.edit('旧会话')
+    await h.edit(' 旧会话 @Alice ')
+    h.mentionIds.value = ['alice']
+    h.replyToId.value = 'quote'
+    h.attachments.add(null, '资料.pdf', '/files/资料.pdf', 160)
     let finish!: (value: boolean) => void
     h.chatStore.send = () => new Promise<boolean>(resolve => { finish = resolve })
     const sending = h.send()
-    h.attachments.clear()
+    await h.edit('补充')
     h.chatStore.activeConvId = 'other'
     await h.edit('新会话')
     finish(false); await sending
     expect(h.draft.value).toBe('新会话')
+    expect(h.attachments.items.value).toHaveLength(0)
+    expect(h.replyToId.value).toBeNull()
+    h.chatStore.activeConvId = 'test'
+    expect(h.draft.value).toBe(' 旧会话 @Alice \n补充')
+    expect(h.replyToId.value).toBe('quote')
+    expect(h.mentionIds.value).toEqual(['alice'])
+    expect(h.attachments.items.value).toMatchObject([{ name: '资料.pdf', size: 160 }])
+  })
+
+  it('失败发生前已经重新打开原会话，保留后续输入、@ 和新引用', async () => {
+    const h = harness()
+    await h.edit('@Alice 好')
+    h.mentionIds.value = ['alice']
+    h.replyToId.value = 'first'
+    let reject!: (reason: Error) => void
+    h.chatStore.send = () => new Promise<boolean>((_resolve, fail) => { reject = fail })
+    const sending = h.send()
+    h.chatStore.activeConvId = null
+    h.chatStore.activeConvId = 'test'
+    await h.edit('请 @Bob 看一下')
+    h.mentionIds.value = ['bob']
+    h.replyToId.value = 'second'
+    reject(new Error('写入失败'))
+    await sending
+    expect(h.draft.value).toBe('@Alice 好\n请 @Bob 看一下')
+    expect(h.mentionIds.value).toEqual(['alice', 'bob'])
+    expect(h.replyToId.value).toBe('second')
   })
 })

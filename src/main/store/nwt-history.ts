@@ -1,5 +1,8 @@
 import type { Statement } from 'better-sqlite3'
+import type { ConversationMessageHit, ConversationSearchOptions } from '../../shared/ipc'
+import { searchTerms } from '../../shared/search-terms'
 import type { AppDatabase } from './db'
+import { excerpt, matchTerms } from './search-text'
 import {
   isNwtGroup,
   nwtKey,
@@ -23,12 +26,24 @@ const parse = (row: Row): NwtMessage => JSON.parse(row.payload)
 const digestOf = (key: string) => key.slice(33)
 const validKey = /^[0-9a-f]{32}\/[0-9a-f]{32}$/
 
+// 图文消息按气泡顺序取可见文字，保留分隔，避免跨图片拼出不存在的词。
+const visibleText = `CASE
+  WHEN json_extract(payload, '$.notice') IN ('nudge', 'outgoing-nudge', 'protected') THEN NULL
+  WHEN json_array_length(payload, '$.parts') > 0 THEN (
+    SELECT group_concat(json_extract(part.value, '$.text'), ' ')
+    FROM json_each(payload, '$.parts') part WHERE json_extract(part.value, '$.kind') = 'text'
+  )
+  ELSE json_extract(payload, '$.text')
+END`
+const fileName = "json_extract(payload, '$.file.name')"
+
 /** The protocol sessions keep a short working set. History and read cursors belong to the user profile. */
 export class NwtHistory {
   revision = 0
   failed = false
   private baseRevision = 0
   private revisions = new Map<string, number>()
+  private editRevisions = new Map<string, number>()
   private entries?: NwtHistoryEntry[]
   private profiles = new Map<string, string>()
   private statements = new Map<string, Statement<unknown[]>>()
@@ -83,13 +98,15 @@ export class NwtHistory {
   invalidate(): void {
     this.profiles.clear()
     this.revisions.clear()
+    this.editRevisions.clear()
     this.entries = undefined
     this.baseRevision = ++this.revision
   }
 
-  private changed(key: string): void {
+  private changed(key: string, change: 'append' | 'edit'): void {
     this.entries = undefined
     this.revisions.set(key, ++this.revision)
+    if (change === 'edit') this.editRevisions.set(key, this.revision)
   }
 
   contact(contact: NwtContact, opened = false): void {
@@ -169,21 +186,23 @@ export class NwtHistory {
               p.key
             )
         }
-        this.changed(nwtMessageKey(m))
+        this.changed(nwtMessageKey(m), 'append')
       })()
     )
   }
 
   update(m: NwtMessage, savedPath?: string): void {
     this.io(undefined, () => {
-      this.sql('UPDATE nwt_messages SET transient=?,payload=?,local_path=coalesce(?,local_path) WHERE mode=? AND id=?').run(
+      const { changes } = this.sql(
+        'UPDATE nwt_messages SET transient=?,payload=?,local_path=coalesce(?,local_path) WHERE mode=? AND id=?'
+      ).run(
         Number(!!isTransient(m)),
         JSON.stringify(m),
         m.state === 'received' && m.file?.state === 'saved' ? savedPath ?? null : null,
         this.mode,
         m.id
       )
-      this.changed(nwtMessageKey(m))
+      if (changes) this.changed(nwtMessageKey(m), 'edit')
     })
   }
 
@@ -215,7 +234,7 @@ export class NwtHistory {
     this.io(undefined, () => {
       const m = this.get(id)
       this.sql('DELETE FROM nwt_messages WHERE mode=? AND id=?').run(this.mode, id)
-      if (m) this.changed(nwtMessageKey(m))
+      if (m) this.changed(nwtMessageKey(m), 'edit')
     })
   }
 
@@ -261,6 +280,7 @@ export class NwtHistory {
       }[]
       return (this.entries = rows.map((r) => ({
         revision: this.revisions.get(r.key) ?? this.baseRevision,
+        editRevision: this.editRevisions.get(r.key) ?? this.baseRevision,
         contact: JSON.parse(r.profile),
         opened: r.opened,
         ...(r.pinned ? { pinned: true } : {}),
@@ -274,14 +294,65 @@ export class NwtHistory {
   }
 
   page(key: string, before: number | null): NwtHistoryPage {
-    return this.io({ messages: [], before: null }, () => {
-      const rows = this.sql(
-        'SELECT seq,payload FROM nwt_messages WHERE mode=? AND conversation=? AND seq<? ORDER BY seq DESC LIMIT 61'
-      ).all(this.mode, key, before ?? Number.MAX_SAFE_INTEGER) as Row[]
-      const more = rows.length === 61
-      if (more) rows.pop()
-      return { before: more ? rows[rows.length - 1].seq : null, messages: rows.reverse().map(parse) }
+    return this.io({ messages: [], before: null }, () => this.beforePage(key, before ?? Number.MAX_SAFE_INTEGER, 60))
+  }
+
+  private beforePage(key: string, before: number, limit: number): NwtHistoryPage {
+    const rows = this.sql(
+      'SELECT seq,payload FROM nwt_messages WHERE mode=? AND conversation=? AND seq<? ORDER BY seq DESC LIMIT ?'
+    ).all(this.mode, key, before, limit + 1) as Row[]
+    const more = rows.length > limit
+    if (more) rows.pop()
+    return { before: more ? rows[rows.length - 1].seq : null, messages: rows.reverse().map(parse) }
+  }
+
+  // 搜索与定位直接上报读取错误，让界面区分读取失败、无匹配和消息已移除。
+  search(options: ConversationSearchOptions): ConversationMessageHit[] {
+    const { convId, kind, limit = 50 } = options
+    if (!convId || (kind !== 'all' && kind !== 'message' && kind !== 'file')) throw new Error('invalid-nwt-search')
+    const terms = searchTerms(options.query)
+    const params: Record<string, string | number> = {
+      mode: this.mode, convId, before: options.before?.seq ?? Number.MAX_SAFE_INTEGER,
+      limit: Number.isInteger(limit) ? Math.max(1, Math.min(limit, 100)) : 50
+    }
+    const display = kind === 'file' ? fileName : kind === 'message' ? visibleText : `coalesce(${fileName}, ${visibleText})`
+    // 原文未命中时，用固定 GLOB 快速检查反斜线（在 GLOB 中是普通字符）。
+    // 含转义的 JSON 可能藏有关键词，仍须解码并核对可见内容。
+    const candidates = terms.length ? `AND ((${matchTerms('payload', terms, params)}) OR payload GLOB '*\\*')` : ''
+    const match = terms.length ? matchTerms('visible', terms, params) : "visible <> ''"
+    const rows = this.db.prepare(`
+      SELECT seq, payload, ${display} AS visible FROM nwt_messages
+      WHERE mode = @mode AND conversation = @convId AND seq < @before
+        ${candidates}
+        ${kind === 'message' ? `AND ${fileName} IS NULL` : ''}
+        AND ${match}
+      ORDER BY seq DESC LIMIT @limit
+    `).all(params) as (Row & { visible: string })[]
+    return rows.map(row => {
+      const m = parse(row)
+      const isMine = m.state !== 'received'
+      return {
+        msgId: m.id, convId, isMine, ts: m.at, seq: row.seq,
+        senderId: isMine ? '' : m.senderUid ?? convId,
+        ...(!isMine && convId.startsWith('group:') && m.sender ? { senderName: m.sender } : {}),
+        kind: m.file ? 'file' : 'text',
+        title: m.file ? row.visible : '文本消息',
+        snippet: excerpt(row.visible, terms)
+      }
     })
+  }
+
+  context(key: string, msgId: string): NwtHistoryPage | undefined {
+    const target = this.sql(
+      'SELECT seq,payload FROM nwt_messages WHERE mode=? AND conversation=? AND id=?'
+    ).get(this.mode, key, msgId) as Row | undefined
+    if (!target) return
+    const page = this.beforePage(key, target.seq, 25)
+    const later = this.sql(
+      'SELECT seq,payload FROM nwt_messages WHERE mode=? AND conversation=? AND seq>? ORDER BY seq LIMIT 25'
+    ).all(this.mode, key, target.seq) as Row[]
+    page.messages.push(parse(target), ...later.map(parse))
+    return page
   }
 
   hasMedia(key: string): boolean {

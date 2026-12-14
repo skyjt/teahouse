@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const tokensSource = readFileSync(new URL('../styles/tokens.css', import.meta.url), 'utf8')
+const palettesSource = readFileSync(new URL('../styles/appearance.css', import.meta.url), 'utf8')
 const imageViewerAppSource = readFileSync(new URL('../ImageViewerApp.vue', import.meta.url), 'utf8')
 const imageViewerSource = readFileSync(new URL('../components/ImageViewer.vue', import.meta.url), 'utf8')
 const imageTextSource = readFileSync(new URL('../components/ImageTextLayer.vue', import.meta.url), 'utf8')
@@ -26,6 +27,7 @@ describe('Win7 与 Linux 软渲染画像', () => {
     expect(imageViewerSource).not.toContain('backdrop-filter')
     expect(tokensSource).toContain('--material-strong: #ffffff')
     expect(tokensSource).toContain('--material-strong: #202a38')
+    expect(palettesSource).toContain('--material-strong: #202f2c')
     expect(tokensSource).toContain('--shadow-float: 0 4px 14px')
     expect(tokensSource).toContain('--media-toolbar: #202a38')
     expect(imageViewerSource).toContain('background: var(--media-toolbar)')

@@ -7,6 +7,7 @@ import struct
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
@@ -223,6 +224,32 @@ def text_doc(text, number, gid=None, receipt=False, image=None):
     return doc("X_SEND_MSG", body + fields(MSG_TIME=0, OFFLINE=0, HIDE_RECORD=0))
 
 
+def web_link(entry):
+    """Recover a visible web address only from a text or explicit link fragment."""
+    if not isinstance(entry, dict) or "img" in entry:
+        return None
+    for key in ("txt", "url", "link", "href", "hyperlink"):
+        if key not in entry:
+            continue
+        link = entry[key]
+        # Use the actual address, never a display label as a disguised click target.
+        if isinstance(link, dict):
+            link = link.get("href") or link.get("url") or link.get("v")
+        if not isinstance(link, str):
+            continue
+        address = link.strip()
+        if not re.fullmatch(r'https?://[^\s\x00-\x1f\x7f<>"\\]+', address, re.IGNORECASE):
+            continue
+        try:
+            parsed = urlsplit(address)
+            if parsed.hostname and parsed.port != 0:
+                return address
+        except ValueError:
+            # Malformed IPv6 addresses and ports must not break the session.
+            continue
+    return None
+
+
 def read_content(root):
     """Keep the wire message as one unit and preserve the order of its display parts."""
     unsupported = [{"kind": "unavailable"}]
@@ -240,21 +267,33 @@ def read_content(root):
         return "unsupported", unsupported
     parts = []
     text = []
+    previous_link = False
     total_text = 0
     truncated = False
     for entry in items:
         frag = entry.get("txt") if isinstance(entry, dict) else None
         pic = entry.get("img") if isinstance(entry, dict) else None
-        value = None
+        is_link = False
         if isinstance(frag, dict) and frag.get("t") == "normal" and isinstance(frag.get("v"), str):
             value = frag["v"]
         elif isinstance(pic, dict) and pic.get("t") == "feihu" and isinstance(pic.get("v"), str):
             value = STOCK_FACES.get(pic["v"])
+        else:
+            value = web_link(entry)
+            is_link = value is not None
         if value is not None:
+            # The desktop detects links in merged text. Keep adjacent words and URLs separate.
+            if text and value and not value[0].isspace() and (
+                (previous_link and value[0] not in "，。！？；：、")
+                or (is_link and re.search(r"(?:[a-z0-9_]|https?://\S+)\Z", text[-1], re.I))
+            ):
+                value = " " + value
             remaining = MAX_TEXT - total_text
-            kept = value[:remaining]
+            # Never turn a clipped link into a different clickable address.
+            kept = "" if is_link and len(value) > remaining else value[:remaining]
             if kept:
                 text.append(kept)
+                previous_link = is_link
                 total_text += len(kept)
             if len(kept) < len(value) and not truncated:
                 if text:

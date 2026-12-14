@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { continuesNwtText, createNwtBubbles } from '../utils/nwt-bubbles'
 import { useNwtHistory } from '../utils/use-nwt-history'
 import ChatTextActions from './ChatTextActions.vue'
 import ChatNudgeButton from './ChatNudgeButton.vue'
@@ -6,12 +7,10 @@ import NwtMark from './NwtMark.vue'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   NWT_MAX_INLINE_IMAGE_BYTES,
-  canRetryNwtImage,
   isNwtGroup,
   isKnownNwtPeer,
   nwtAvatarUrl,
   nwtKey,
-  nwtImageFailureText,
   nwtNoticeText,
   type NwtMessage,
   type NwtContact,
@@ -20,102 +19,118 @@ import {
   type NwtResult
 } from '../../../shared/nwt'
 import { IMAGE_FILE_EXTENSIONS } from '../../../shared/media'
-import { useNwtStore } from '../stores/nwt'
+import { centerNwtHit, nwtHitBubbleId } from '../utils/nwt-search-position'
+import { nwtDraftKey, useNwtStore } from '../stores/nwt'
 import { tr } from '../utils/i18n'
 import { nwtErrors } from '../utils/nwt-feedback'
 import { isImeCompositionKey } from '../utils/ime'
-import { shouldShowSeparator, textParts } from '../utils/message-row'
+import { isPlainEscape } from '../utils/escape'
+import { shouldShowSeparator } from '../utils/message-row'
 import { separatorTime } from '../utils/time'
+import { chatSubtitle } from '../utils/contact-identity'
 import { usePendingAttachments, type PendingAttachment } from '../utils/pending-attachments'
 import { useChatFileDrop } from '../utils/chat-file-drop'
 import { useChatInputResize } from '../utils/chat-input-resize'
+import { chatEnterAction, chatEnterHint } from '../utils/chat-enter'
+import { chatScrollState, useChatViewport } from '../utils/chat-viewport'
 import CompatEmoji from './CompatEmoji.vue'
 import EmojiPicker from './EmojiPicker.vue'
 import { sourceToPngBlob } from '../utils/clipboard'
 import MessageTimeline from './MessageTimeline.vue'
 import NwtInlineImage from './NwtInlineImage.vue'
-import { nwtEmojiSections, nwtFace, splitNwtEmojiText } from '../utils/nwt-emoji'
+import { nwtEmojiSections, nwtFace } from '../utils/nwt-emoji'
 import GroupAvatar from './GroupAvatar.vue'
 import AvatarMark from './AvatarMark.vue'
 import PantryIcon from './PantryIcon.vue'
-import PendingAttachments from './PendingAttachments.vue'
+import ChatNavigation from './ChatNavigation.vue'
 import NwtFileCard from './NwtFileCard.vue'
+import MessageReceipt from './MessageReceipt.vue'
 
+const PendingAttachments = defineAsyncComponent(() => import('./PendingAttachments.vue'))
 const NwtGroupMembers = defineAsyncComponent(() => import('./NwtGroupMembers.vue'))
 const showRoster = ref(false)
 const textActions = ref<InstanceType<typeof ChatTextActions> | null>(null)
-const props = defineProps<{ peer: NwtContact; view: NwtView; sendKey?: 'enter' | 'ctrlEnter' }>()
+const props = defineProps<{ peer: NwtContact; view: NwtView; sendKey?: 'enter' | 'ctrlEnter'; historyOpen: boolean }>()
 const api = window.pantry
-const emit = defineEmits<{ read: [ip: string]; chat: [uid: string, source?: {id: string; name: string}] }>()
+const emit = defineEmits<{
+  read: [ip: string]
+  chat: [uid: string, source?: {id: string; name: string}]
+  find: []
+  closeFind: [keepFocus?: boolean]
+}>()
 const store = useNwtStore()
 const conversationKey = nwtKey(props.peer)
-const savedDraft = store.drafts.get(conversationKey)
-const draft = ref(savedDraft?.text ?? '')
+const conversation = computed(() => store.recent.find(row => row.id === 'compat:' + conversationKey))
+const draftKey = nwtDraftKey(props.view.mode, conversationKey)
+const draft = ref('')
 const composing = ref(false)
 const notice = ref('')
 const showFaces = ref(false)
 const busy = ref(false)
 const log = ref<HTMLElement | null>(null)
+const msgsContent = ref<HTMLElement | null>(null)
 const inputEl = ref<HTMLTextAreaElement | null>(null)
-defineExpose({ focusInput: () => inputEl.value?.focus() })
+const findButton = ref<HTMLButtonElement | null>(null)
+defineExpose({ focusInput: () => inputEl.value?.focus(), focusFind: () => findButton.value?.focus(), locate })
 const loadedImageReads = new Set<string>()
 const attachments = usePendingAttachments()
 const { items: pendingAttachments, busy: attachmentsSending, failed: attachmentsFailed } = attachments
-const { inputShellHeight, startInputResize } = useChatInputResize()
-for (const item of savedDraft?.attachments ?? []) attachments.add(item.file, item.name, item.path, item.size)
-store.drafts.delete(conversationKey)
+const { inputShellHeight, inputResizer } = useChatInputResize()
+// 编辑器按协议和联系人重建，先保存草稿，再释放预览并使待处理的异步操作失效。
+const saveDraft = store.drafts.bind(draftKey, { draft, attachments })
 onBeforeUnmount(() => {
-  const pending = attachmentsSending.value ? [] : pendingAttachments.value
-  if (draft.value || pending.length) store.drafts.set(conversationKey, {
-    text: draft.value, attachments: pending.map(({ file, name, path, size }) => ({ file, name, path, size }))
-  })
+  saveDraft()
+  pasteEpoch++
+  attachments.clear()
 })
-let atBottom = true
+const scrollState = ref<ReturnType<typeof chatScrollState>>('bottom')
 let pasteEpoch = 0
+let hitPosition: ReturnType<typeof centerNwtHit> | undefined
 
 function nearBottom(): boolean {
-  const el = log.value
-  return !el || el.scrollHeight - el.clientHeight - el.scrollTop <= 24
+  return !log.value || chatScrollState(log.value) === 'bottom'
 }
-function onScroll(): void { atBottom = nearBottom() }
+function onScroll(): void {
+  if (!log.value) return
+  if (hitPosition?.moved()) hitPosition = undefined
+  scrollState.value = chatScrollState(log.value)
+  if (following()) read()
+}
 async function onImageLoaded(readId?: string): Promise<void> {
+  if (locatedId.value) {
+    hitPosition?.align()
+    return
+  }
   if (readId) { loadedImageReads.add(readId); read() }
-  if (!atBottom) return
+  if (!following()) return
   await nextTick()
-  if (log.value && atBottom) log.value.scrollTop = log.value.scrollHeight
+  if (log.value && following()) log.value.scrollTop = log.value.scrollHeight
 }
 const key = computed(() => nwtKey(props.peer))
 const group = computed(() => isNwtGroup(props.peer) ? props.peer : undefined)
 const direct = computed(() => isNwtGroup(props.peer) ? undefined : props.peer)
-const memberPhotos = computed(() => new Map(props.view.peers.filter(p => p.uid && p.avatarDigest)
+const peers = computed(() => props.view.peers)
+const selfUid = computed(() => props.view.selfUid)
+const mode = computed(() => props.view.mode)
+const running = computed(() => props.view.running)
+const memberPhotos = computed(() => new Map(peers.value.filter(p => p.uid && p.avatarDigest)
   .map(p => [p.uid, nwtAvatarUrl(p)] as const)))
 const waitingForMember = computed(() => group.value?.pendingInvitations !== undefined && group.value.members.length < 2)
-const { messages, before, loading, loadOlder } = useNwtHistory(() => props.view, () => key.value)
-async function earlier(): Promise<void> {
-  const el = log.value
-  if (!el) return
-  const height = el.scrollHeight, top = el.scrollTop
-  if (await loadOlder()) { await nextTick(); el.scrollTop = top + el.scrollHeight - height }
-}
-type DisplayBubble = NwtMessage & { sourceId?: string; imageKey?: string; viewerId?: string; loadingImage?: boolean; imageReadId?: string; imageError?: string; imagePort?: number; retryKey?: string }
-const bubbles = computed(() => messages.value.flatMap<DisplayBubble>(m => {
-  if (!m.parts?.length) return [m]
-  return m.parts.map((part, index) => ({
-    ...m, sourceId: m.id, id: m.id + '/' + index,
-    text: part.kind === 'text' ? part.text : '',
-    imageKey: part.kind === 'image' && part.state === 'ready' ? part.key : undefined,
-    viewerId: part.kind === 'image' ? part.viewerId : undefined,
-    imageReadId: part.kind === 'image' && !m.text && m.state === 'received' && !group.value ? m.id : undefined,
-    loadingImage: part.kind === 'image' && part.state === 'loading',
-    imageError: part.kind === 'image' && part.state === 'failed' && part.reason ? nwtImageFailureText[part.reason]
-      : part.kind === 'unavailable' && part.image ? '无法识别对方发送的图片引用' : undefined,
-    retryKey: part.kind === 'image' && canRetryNwtImage(part) ? part.key : undefined,
-    imagePort: part.kind === 'image' && part.state === 'failed' && ['connect', 'refused', 'unreachable', 'timeout', 'permission'].includes(part.reason ?? '') ? part.port : undefined,
-    notice: (part.kind === 'image' && part.state === 'failed' ? 'native-image-unavailable'
-      : part.kind === 'unavailable' ? (part.image ? 'native-image-unavailable' : 'native-media') : undefined) as NwtMessage['notice']
-  })).filter(part => part.text || part.imageKey || part.loadingImage || part.imageError || part.notice || part.file)
-}))
+const {
+  messages, before, loading, loadOlder, caughtUp, locatedId, locate: loadContext, leaveContext, latest,
+  canRetryLatest, retryLatest
+} = useNwtHistory(() => props.view, () => key.value, nearBottom)
+const following = () => !locatedId.value && scrollState.value === 'bottom'
+const showLatest = computed(() => !!locatedId.value || canRetryLatest.value || scrollState.value === 'far' ||
+  (scrollState.value !== 'bottom' && !!conversation.value?.unread))
+useChatViewport(log, msgsContent, following, onScroll)
+const splitMessage = createNwtBubbles(isNwtGroup(props.peer))
+const bubbles = computed(() => messages.value.flatMap(splitMessage))
+const continues = computed(() => bubbles.value.map((m, i, list) => continuesNwtText(m, list[i + 1])))
 const knownDirect = computed(() => props.view.mode === 'native' && isKnownNwtPeer(direct.value))
+const pendingPresence = computed(() => direct.value?.profilePending ? tr('等待资料')
+  : direct.value?.presencePending || props.view.starting && knownDirect.value ? tr('待确认') : undefined)
+const subtitle = computed(() => direct.value && chatSubtitle(props.peer.name, direct.value, pendingPresence.value))
 const available = computed(() => (props.view.running || (props.view.starting === true && knownDirect.value)) &&
   (props.peer.online || knownDirect.value) && !direct.value?.nativeOnly &&
   (!group.value || group.value.state === 'joined' && !waitingForMember.value))
@@ -127,6 +142,7 @@ const composerStatus = computed(() => {
   if (!props.peer.online && knownDirect.value) return tr('对方当前离线，发送时会重新连接。')
   if (!props.peer.online) return tr(group.value
     ? '其他群成员均离线，有人上线后即可发送。' : '对方离线，上线后才能发送消息。')
+  if (available.value && !canSendAttachments.value) return tr('此会话不支持部分附件，请移除后发送。')
   return group.value?.offlineMembers ? tr('部分群成员离线') : ''
 })
 const fileCap = computed(() => !!direct.value && (props.view.mode !== 'native' || direct.value.supportsFile === true))
@@ -137,12 +153,10 @@ const { dragging, onDragOver, onDragLeave, onDrop } = useChatFileDrop(
   () => available.value && (fileCap.value || imageCap.value), sendDropped
 )
 const nudgeCap = computed(() => props.view.mode === 'native' && direct.value?.supportsNudge === true)
-const ownerName = computed(() => group.value ? props.view.peers.find(p => p.uid === group.value!.owner)?.name : '')
+const ownerName = computed(() => group.value ? peers.value.find(p => p.uid === group.value!.owner)?.name : '')
 const memberSummary = computed(() => group.value ? tr('{0} 位成员', { 0: group.value.members.length }) : '')
 const mac = /Mac/i.test(navigator.platform)
-const sendHint = computed(() => props.sendKey === 'ctrlEnter'
-  ? mac ? tr('⌘+Enter 发送，Enter 换行') : tr('Ctrl+Enter 发送，Enter 换行')
-  : tr('Enter 发送，Shift+Enter 换行'))
+const sendHint = computed(() => chatEnterHint(props.sendKey, mac))
 function inlineAttachment(item: PendingAttachment): boolean {
   return !item.path || (clipboardImageCap.value && item.image && item.size > 0 && item.size <= NWT_MAX_INLINE_IMAGE_BYTES)
 }
@@ -153,7 +167,7 @@ const canSendAttachments = computed(() => available.value && pendingAttachments.
 const pasteHint = computed(() => fileCap.value
   ? clipboardImageCap.value ? '可粘贴截图或文件' : '可粘贴文件'
   : clipboardImageCap.value ? '可粘贴截图' : '输入消息')
-const sendDisabled = computed(() => busy.value || attachmentsSending.value || !available.value ||
+const sendDisabled = computed(() => attachments.selecting.value || busy.value || attachmentsSending.value || !available.value ||
   (!draft.value.trim() && !pendingAttachments.value.length) ||
   !canSendAttachments.value)
 const states: Record<NwtMessage['state'], string> = {
@@ -167,31 +181,105 @@ async function answer(accept: boolean): Promise<void> {
   }
 }
 function read(): void {
-  if (document.visibilityState !== 'visible' || !document.hasFocus()) return
+  if (!log.value || !caughtUp.value || !nearBottom() || document.visibilityState !== 'visible' || !document.hasFocus()) return
   emit('read', key.value)
   for (const id of loadedImageReads) void api.readNwt(key.value, id)
   loadedImageReads.clear()
 }
-watch(() => messages.value[messages.value.length - 1]?.id, async (next, previous) => {
-  if (!next) return
-  const mine = messages.value[messages.value.length - 1]?.state !== 'received'
-  const follow = !previous || mine || nearBottom()
+// 在 DOM 更新前记录可见气泡。头部补页和尾部收信可能同时发生，不能用总高度之差恢复位置。
+function readingAnchor(el: HTMLElement) {
+  const top = el.getBoundingClientRect().top
+  for (const row of el.querySelectorAll<HTMLElement>('[data-message-id]')) {
+    const rect = row.getBoundingClientRect()
+    if (rect.bottom > top) return { id: row.dataset.messageId, offset: rect.top - top }
+  }
+}
+function restoreAnchor(el: HTMLElement, anchor: ReturnType<typeof readingAnchor>): void {
+  if (!anchor) return
+  const row = Array.from(el.querySelectorAll<HTMLElement>('[data-message-id]')).find(r => r.dataset.messageId === anchor.id)
+  if (row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.offset
+}
+
+const highlighted = ref('')
+let original: ReturnType<typeof readingAnchor>
+let followLatest = false
+function jumpToLatest(): void {
+  const el = log.value
+  if (!el) return
+  el.focus({ preventScroll: true })
+  // 同时作废查找面板里尚未返回的定位请求。关闭查找本身仍应还原原来的阅读位置。
+  if (props.historyOpen) emit('closeFind', true)
+  if (locatedId.value) {
+    followLatest = true
+    return
+  }
+  el.scrollTop = el.scrollHeight
+  onScroll()
+  retryLatest()
+}
+async function locate(id: string, query: string, current: () => boolean): Promise<boolean> {
+  if (!await loadContext(id, () => props.historyOpen && current())) return false
+  highlighted.value = nwtHitBubbleId(bubbles.value, id, query)
   await nextTick()
-  if (log.value && follow) { atBottom = true; log.value.scrollTop = log.value.scrollHeight }
-  read()
-}, { immediate: true })
-watch([key, () => props.view.mode], () => {
-  showFaces.value = false
-  pasteEpoch++
-  attachments.clear()
-  notice.value = ''
+  const el = log.value
+  if (!el || locatedId.value !== id || !current()) return false
+  const row = el.querySelector<HTMLElement>('.row.highlight')
+  if (!row) return false
+  const details = row.querySelector('details')
+  if (details) details.open = true
+  hitPosition = centerNwtHit(el, row)
+  return true
+}
+watch(() => props.historyOpen, open => {
+  if (!open) {
+    hitPosition = undefined
+    highlighted.value = ''
+    leaveContext()
+  }
 })
+watch(() => latest.value?.id, (last, previous) => {
+  if (locatedId.value && previous && last && latest.value?.state !== 'received') {
+    followLatest = true
+    emit('closeFind', true)
+  }
+})
+watch(
+  [() => messages.value[0]?.id, () => messages.value.at(-1)?.id, caughtUp, locatedId],
+  async ([first, last, , located], [oldFirst, oldLast, , oldLocated]) => {
+    if (located && !oldLocated && log.value) {
+      original = readingAnchor(log.value)
+    }
+    if (located !== oldLocated) {
+      if (!located) {
+        await nextTick()
+        const el = log.value
+        if (!el || locatedId.value) return
+        if (followLatest || !original) el.scrollTop = el.scrollHeight
+        else restoreAnchor(el, original)
+        original = undefined
+        if (followLatest) retryLatest()
+        followLatest = false
+        onScroll()
+      }
+      return
+    }
+    if (!last) return
+    const mine = messages.value.at(-1)?.state !== 'received'
+    const follow = !located && (!oldLast || (last !== oldLast && (mine || nearBottom())))
+    const anchor = !follow && first !== oldFirst && log.value ? readingAnchor(log.value) : undefined
+    await nextTick()
+    const el = log.value
+    if (!el || locatedId.value !== located) return
+    if (follow) el.scrollTop = el.scrollHeight
+    else restoreAnchor(el, anchor)
+    onScroll()
+  },
+  { immediate: true }
+)
 onMounted(() => { window.addEventListener('focus', read); document.addEventListener('visibilitychange', read) })
 onUnmounted(() => {
   window.removeEventListener('focus', read)
   document.removeEventListener('visibilitychange', read)
-  pasteEpoch++
-  attachments.clear()
 })
 async function action(run: () => Promise<NwtResult>): Promise<boolean> {
   notice.value = ''
@@ -251,27 +339,10 @@ async function send(): Promise<void> {
   notice.value = ''
   const target = key.value
   const text = draft.value
-  const originalDraft = draft.value
   showFaces.value = false
-  const generation = attachments.token()
   await attachments.send((item, valid) => submitAttachment(target, item, valid), text.trim() ? async () => {
     draft.value = ''
-    const restore = (): void => {
-      if (!attachments.isCurrent(generation) || key.value !== target) return
-      draft.value = originalDraft + (draft.value ? '\n' + draft.value : '')
-    }
-    try {
-      const result = await api.sendNwt(target, text)
-      const ok = result === 'ok' || result === 'partial-group'
-      const current = attachments.isCurrent(generation) && key.value === target
-      if (result !== 'ok' && current) notice.value = nwtErrors[result]
-      if (!ok) restore()
-      return ok
-    } catch (error) {
-      notice.value = nwtErrors.network
-      restore()
-      throw error
-    }
+    return store.drafts.sendText(draftKey, { text }, () => action(() => api.sendNwt(target, text)))
   } : undefined)
 }
 
@@ -390,11 +461,6 @@ function cancelAttachments(): void {
   notice.value = ''
   inputEl.value?.focus()
 }
-function messageTextParts(text: string) {
-  return textParts(text).flatMap<{ text: string; url?: string; emoji?: boolean }>(
-    span => span.url ? [span] : splitNwtEmojiText(span.text)
-  )
-}
 function emojiProps(text: string) {
   const face = nwtFace(text)
   return { emoji: face?.symbol ?? text, text, label: face && tr(face.label) }
@@ -444,7 +510,7 @@ function onKey(event: KeyboardEvent): void {
     }
     return
   }
-  if (event.key === 'Escape') {
+  if (isPlainEscape(event)) {
     if (showFaces.value) {
       event.preventDefault()
       showFaces.value = false
@@ -453,21 +519,17 @@ function onKey(event: KeyboardEvent): void {
     }
     if (pendingAttachments.value.length && !attachmentsSending.value) {
       event.preventDefault()
-      cancelAttachments()
+      if (attachments.selecting.value) attachments.selecting.value = false
+      else cancelAttachments()
     }
     return
   }
-  if (event.key !== 'Enter' || event.shiftKey || event.altKey) return
-  const modified = event.ctrlKey || event.metaKey
-  if ((props.sendKey === 'ctrlEnter') === modified) {
-    event.preventDefault()
-    void send()
-    return
-  }
-  if (props.sendKey !== 'ctrlEnter' && modified) {
-    event.preventDefault()
-    insertNewline()
-  }
+  if (event.key !== 'Enter') return
+  const action = chatEnterAction(event, props.sendKey)
+  if (action === 'native') return
+  event.preventDefault()
+  if (action === 'send') void send()
+  else insertNewline()
 }
 </script>
 
@@ -478,7 +540,7 @@ function onKey(event: KeyboardEvent): void {
     <div v-if="dragging" class="drop-mask">{{ tr('松手发送给 {0}', { 0: peer.name }) }}</div>
     <header class="head">
       <GroupAvatar v-if="group" class="head-avatar" :icon-size="24" />
-      <AvatarMark v-else class="head-avatar" :name="peer.name" :avatar="-1" :compat-ready="direct?.chatConnected" :compat-photo="nwtAvatarUrl(peer)" :presence="direct?.profilePending || direct?.presencePending ? undefined : peer.online ? 'online' : 'offline'" />
+      <AvatarMark v-else class="head-avatar" :name="peer.name" :avatar="-1" :compat-ready="direct?.chatConnected" :compat-photo="nwtAvatarUrl(peer)" :presence="pendingPresence ? undefined : peer.online ? 'online' : 'offline'" />
       <div class="title-text">
         <div class="peer-heading">
           <h2 class="title" :title="peer.name">{{ peer.name }}</h2>
@@ -489,29 +551,38 @@ function onKey(event: KeyboardEvent): void {
           {{ group.state === 'invited' ? tr('群邀请') : group.state === 'waiting' ? tr('等待群主同步成员名单') : memberSummary }}
           <template v-if="group.pendingInvitations"> · {{ tr('{0} 人待接受邀请', { 0: group.pendingInvitations }) }}</template>
         </span>
-        <span v-else class="subtitle" :title="direct?.ip">
-          <span class="state-word" :class="{ on: peer.online }">{{ direct?.profilePending ? tr('等待资料') : direct?.presencePending || view.starting && knownDirect ? tr('待确认') : peer.online ? tr('在线') : tr('离线') }}</span>
-          <template v-if="direct?.ip"> · {{ direct.ip }}</template>
-        </span>
+        <span v-else-if="subtitle" class="subtitle" :title="subtitle.full">{{ subtitle.text }}</span>
       </div>
+      <slot v-if="locatedId" name="history-status" :message-id="locatedId" />
+      <button v-if="locatedId" type="button" class="inline-action" @click="emit('closeFind')">
+        {{ tr('返回原位置') }}
+      </button>
+      <button v-if="view.mode" ref="findButton" type="button" class="icon-control find-button"
+        :aria-label="tr('查找聊天记录')" :aria-expanded="historyOpen"
+        :title="tr('查找聊天记录') + (mac ? ' (⌘F)' : ' (Ctrl+F)')" @click="emit('find')">
+        <PantryIcon name="search" size="action" />
+      </button>
       <button v-if="group?.state === 'joined'" class="roster-button icon-control" type="button" :disabled="attachmentsSending"
         :aria-label="tr('查看群成员')" :title="tr('查看群成员')" @click="showRoster = true"><PantryIcon name="users" /></button>
     </header>
     <NwtGroupMembers v-if="showRoster && group?.state === 'joined'" :group="group" :view="view" @chat="emit('chat', $event)" @close="showRoster = false" />
 
-    <div ref="log" class="msgs" role="log" @scroll.passive="onScroll" :aria-label="tr('兼容会话')">
+    <div class="body-wrap">
+      <div ref="log" class="msgs" role="log" tabindex="-1" @scroll.passive="onScroll" :aria-label="tr('兼容会话')">
+      <div ref="msgsContent" class="msgs-content">
       <p v-if="view.historyStorageError" class="contextual" role="alert">{{ tr('本机聊天记录保存异常，请检查磁盘空间和数据目录权限。') }}</p>
-      <button v-if="before" type="button" class="history-earlier" :disabled="loading" @click="earlier">{{ tr('加载更早的记录') }}</button>
+      <button v-if="before" type="button" class="history-earlier" :disabled="loading" @click="loadOlder">{{ tr('加载更早的记录') }}</button>
       <MessageTimeline>
       <template v-for="(m, index) in bubbles" :key="m.id">
         <div v-if="shouldShowSeparator(m.at, index ? bubbles[index - 1].at : null)" class="sep">{{ separatorTime(m.at) }}</div>
-        <div v-if="m.notice === 'nudge' || m.notice === 'outgoing-nudge'" class="system-line">{{ tr(nwtNoticeText[m.notice]) }}</div>
-        <article v-else class="row" :class="m.state === 'received' ? 'peer' : 'mine'">
+        <div v-if="m.notice === 'nudge' || m.notice === 'outgoing-nudge'" class="system-line" :data-message-id="m.id">{{ tr(nwtNoticeText[m.notice]) }}</div>
+        <article v-else class="row" :data-message-id="m.id"
+          :class="[m.state === 'received' ? 'peer' : 'mine', { highlight: m.id === highlighted, continues: continues[index] }]">
           <AvatarMark v-if="group && m.sender && m.state === 'received'" class="msg-avatar" :avatar="-1" :name="m.sender"
             :compat-photo="m.senderUid ? memberPhotos.get(m.senderUid) : undefined" />
           <div class="message-stack" :class="{ 'file-stack': m.file }">
             <template v-if="group && m.sender && m.state === 'received'">
-              <button v-if="m.senderUid && m.senderUid !== view.selfUid" type="button" class="sender" :disabled="attachmentsSending"
+              <button v-if="m.senderUid && m.senderUid !== selfUid" type="button" class="sender" :disabled="attachmentsSending"
                 :title="tr('与{0}私聊', { 0: m.sender })" @click="emit('chat', m.senderUid, { id: m.sourceId ?? m.id, name: m.sender })">{{ m.sender }}</button>
               <span v-else class="sender">{{ m.sender }}</span>
             </template>
@@ -524,23 +595,31 @@ function onKey(event: KeyboardEvent): void {
             <details v-else-if="m.notice && m.text" class="bubble notice-details"><summary>{{ tr(nwtNoticeText[m.notice]) }}</summary><p>{{ m.text }}</p></details>
             <p v-else-if="m.notice" class="bubble image-notice">{{ tr(nwtNoticeText[m.notice]) }}</p>
             <p v-else-if="m.text" class="bubble" data-copy-message>
-              <template v-for="(part, i) in messageTextParts(m.text)" :key="i">
+              <template v-for="(part, i) in m.segments" :key="i">
                 <button v-if="part.url" class="text-link" type="button" @click.stop="api.openUrl(part.url)">{{ part.text }}</button>
                 <CompatEmoji v-else-if="part.emoji" v-bind="emojiProps(part.text)" />
                 <template v-else>{{ part.text }}</template>
               </template>
             </p>
-            <NwtFileCard v-if="m.file" :id="m.id" :file="m.file" :received="m.state === 'received'" :mode="view.mode ?? 'ipmsg'"
-              :available="available" :can-cancel="direct?.client === 'nwt'" :running="view.running" @action="action" />
-            <small v-if="m.state !== 'received' && !m.file" class="message-meta">{{ tr(states[m.state]) }}</small>
+            <NwtFileCard v-if="m.file" :id="m.id" :file="m.file" :received="m.state === 'received'" :mode="mode ?? 'ipmsg'"
+              :available="available" :can-cancel="direct?.client === 'nwt'" :running="running" @action="action" />
           </div>
+          <template v-if="m.state !== 'received' && !m.file">
+            <MessageReceipt v-if="m.state === 'sent' || m.state === 'acknowledged'" :class="m.state"
+              :label="tr(states[m.state])" :at="m.at" :acknowledged="m.state === 'acknowledged'" />
+            <small v-else class="text-receipt attention" :class="m.state">{{ tr(states[m.state]) }}</small>
+          </template>
         </article>
       </template>
       </MessageTimeline>
+      </div>
+      </div>
+      <ChatNavigation :unread="conversation?.unread ?? 0" :muted="!!conversation?.muted"
+        :notice="canRetryLatest ? tr('无法加载最新消息，请重试。') : ''"
+        :show-latest="showLatest" @latest="jumpToLatest" />
     </div>
 
     <footer class="input-area">
-      <div class="input-resizer" aria-hidden="true" @pointerdown="startInputResize"></div>
       <div v-if="direct?.nativeOnly" class="contextual" role="status">{{ tr(nwtErrors['native-only']) }}</div>
       <div v-else-if="waitingForMember" class="contextual" role="status">
         {{ tr(group?.pendingInvitations ? '群邀请已发出，等待对方接受。' : '群内尚无其他成员。') }}
@@ -555,7 +634,8 @@ function onKey(event: KeyboardEvent): void {
         <small v-if="notice" role="status">{{ tr(notice) }}</small>
       </div>
       <template v-else>
-        <div v-if="fileCap || nudgeCap || view.mode === 'native'" class="toolbar" role="toolbar" :aria-label="tr('兼容会话')">
+        <div class="input-resizer" v-bind="inputResizer"></div>
+        <div v-if="fileCap || nudgeCap || view.mode === 'native'" class="toolbar" role="toolbar" :aria-label="tr('消息工具')">
           <EmojiPicker v-if="view.mode === 'native' && (group || direct?.uid)" v-model:open="showFaces" :composing="composing"
             :disabled="!available" :sticker-enabled="available && clipboardImageCap && !busy"
             :sections="nwtEmojiSections" @select="chooseFace" @sticker="sendSticker" />
@@ -567,15 +647,19 @@ function onKey(event: KeyboardEvent): void {
             <button class="icon-control tool" type="button" :aria-label="tr('发送文件')" :disabled="!available"
               @click="action(() => api.offerNwtFile(key))"><PantryIcon name="file" size="action" /></button>
           </span>
-          <ChatNudgeButton v-if="nudgeCap" :online="available && peer.online" :send="() => api.nudgeNwt(key)" />
+          <template v-if="nudgeCap">
+            <span class="tool-divider" aria-hidden="true"></span>
+            <ChatNudgeButton :online="available && peer.online" :send="() => api.nudgeNwt(key)" />
+          </template>
         </div>
-        <p v-if="composerStatus" id="nwt-composer-status" class="contextual" role="status">{{ composerStatus }}</p>
+        <p v-if="composerStatus" id="nwt-composer-status" class="tool-hint" role="status">{{ composerStatus }}</p>
         <PendingAttachments
           v-if="pendingAttachments.length"
+          v-model:selecting="attachments.selecting.value"
           :items="pendingAttachments"
           :busy="attachmentsSending"
           :failed="attachmentsFailed"
-          :available="canSendAttachments"
+          @remove-many="attachments.removeMany"
           @remove="attachments.remove"
           @cancel="cancelAttachments"
         />
@@ -597,8 +681,13 @@ function onKey(event: KeyboardEvent): void {
         </div>
         <div class="input-bar">
           <small v-if="notice" class="notice" role="status">{{ tr(notice) }}</small>
-          <span v-if="available" id="nwt-composer-send-hint" class="send-hint">{{ sendHint }}</span>
-          <button class="send" type="button" :disabled="sendDisabled" @click="send">{{ attachmentsSending ? tr('正在发送…') : pendingAttachments.length ? tr('发送（{0}）', { 0: pendingAttachments.length }) : tr('发送') }}</button>
+          <span v-if="available" id="nwt-composer-send-hint" hidden>{{ sendHint }}</span>
+          <span class="send-wrap" :class="{ 'tool-wrap': available && !attachments.selecting.value }" :data-tip="sendHint">
+            <button type="button" class="send" :aria-describedby="available ? 'nwt-composer-send-hint' : undefined" :disabled="sendDisabled" @click="send">
+              <PantryIcon name="send" size="inline" />
+              {{ attachmentsSending ? tr('正在发送…') : pendingAttachments.length ? tr('发送（{0}）', { 0: pendingAttachments.length }) : tr('发送') }}
+            </button>
+          </span>
         </div>
       </template>
     </footer>
@@ -607,7 +696,6 @@ function onKey(event: KeyboardEvent): void {
 </template>
 
 <style scoped src="../styles/chat-surface.css"></style>
-<style scoped src="../styles/message-surface.css"></style>
 <style scoped>
 .nwt-chat { width: 100%; }
 .nwt-chat .head { flex-shrink: 0; }
@@ -615,9 +703,15 @@ function onKey(event: KeyboardEvent): void {
 .source { flex: none; border: 1px solid var(--primary-border); border-radius: 5px; padding: 0 5px; color: var(--primary-hover); white-space: nowrap; font-size: 11px; }
 .nwt-chat .title { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nwt-chat .title-text { flex: 1; }
-.nwt-chat .subtitle { display: block; overflow: hidden; text-overflow: ellipsis; }
 .history-earlier { display: block; margin: 8px auto; color: var(--primary); background: transparent; border: none; font: inherit; cursor: pointer; }
 .msgs { background: var(--bg-chat); }
+.row.highlight .message-stack,
+.peer.continues + .peer.highlight .msg-avatar + .message-stack .bubble {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+  border-radius: var(--radius-control);
+}
+.head .inline-action { flex: none; white-space: nowrap; }
 .bubble { margin: 0; }
 .bubble.image-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-2); font-size: var(--font-sm); }
 .notice-details summary { cursor: pointer; color: var(--text-2); }
@@ -634,22 +728,13 @@ function onKey(event: KeyboardEvent): void {
 }
 .inline-action:hover:enabled, .file-action:hover:enabled { background: var(--primary-weak); }
 .inline-action:disabled, .file-action:disabled { color: var(--text-3); cursor: default; }
-.message-meta, .contextual, .invite-state small { color: var(--text-2); font-size: var(--font-xs); }
-.message-meta { align-self: flex-end; margin: 1px 3px 0; }
-.row.peer .message-meta { align-self: flex-start; }
-.input { position: relative; display: block; width: 100%; height: 100%; border: 0; outline: 0; resize: none; font: inherit; font-size: 14px; line-height: 1.5; background: transparent; color: var(--text-1); padding: 5px 0 0; user-select: text; }
-.input::placeholder { color: var(--text-3); }
+.contextual, .invite-state small { color: var(--text-2); font-size: var(--font-xs); }
 .contextual { margin: 0 0 7px; }
 .nwt-chat .head-avatar.group-avatar { color: var(--primary-hover); }
 .roster-button { flex: none; margin-inline-start: auto; }
-.contextual[role='status'] { margin: 0; }
 .invite-state p { margin: 0 0 10px; color: var(--text-1); }
 .invite-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .invite-button { min-width: 88px; }
 .notice { margin-right: auto; color: var(--danger); font-size: var(--font-xs); }
 button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) {
-  .send { transition: none; }
-  .send:active:not(:disabled) { transform: none; }
-}
 </style>

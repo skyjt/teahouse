@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { tr, language, applyLanguage } from './utils/i18n'
+import { chatEnterHint } from './utils/chat-enter'
 import { shortcutLabel } from './utils/shortcut-label'
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   darkTheme,
   dateZhCN,
@@ -29,7 +30,10 @@ import {
 import { LANGUAGE_OPTIONS } from '../../shared/i18n'
 import { DEFAULT_TCP_PORT, DEFAULT_UDP_PORT } from '../../shared/protocol'
 import { applyAppearance } from './utils/appearance'
+import { DEFAULT_APPEARANCE } from '../../shared/appearance'
+import { isImeCompositionKey } from './utils/ime'
 import { formatBytes } from './utils/format'
+import { filterPersonOption } from './utils/person-filter'
 import { applyPerformanceProfile } from './utils/performance-profile'
 import {
   AVATAR_COLORS,
@@ -52,70 +56,88 @@ import ScanRangeImport from './components/ScanRangeImport.vue'
 import WindowControls from './components/WindowControls.vue'
 import WindowDragStrip from './components/WindowDragStrip.vue'
 
-import {
-  teahouseDarkThemeOverrides,
-  teahouseLightThemeOverrides
-} from './ui/naive-theme'
+import { themeOverrides } from './ui/naive-theme'
 
 const NwtCompatibilitySwitch = defineAsyncComponent(() => import('./components/NwtCompatibilitySwitch.vue'))
-
-// 设置独立小窗（ui-design §8）：按 7 组承载本地设置（决议 #150 重组，端口归网络、发送键归聊天、去掉杂物抽屉）。
+const AppearanceSettings = defineAsyncComponent(() => import('./components/AppearanceSettings.vue'))
 
 type Section =
   | 'profile'
   | 'general'
+  | 'appearance'
   | 'notify'
   | 'storage'
   | 'network'
   | 'shortcuts'
   | 'about'
 
-const sections = computed<Array<{ id: Section; icon: string; label: string; summary: string }>>(() => ([
+const sections = computed<Array<{ id: Section; icon: string; label: string }>>(() => ([
   {
     id: 'profile',
     icon: 'settings-profile',
-    label: tr('账号资料'),
-    summary: tr('昵称、头像等会展示在通讯录和聊天窗口。')
+    label: tr('账号资料')
   },
   {
     id: 'general',
     icon: 'settings-general',
-    label: tr('通用'),
-    summary: tr('启动方式、窗口行为与外观主题。')
+    label: tr('通用')
+  },
+  {
+    id: 'appearance',
+    icon: 'settings-appearance',
+    label: tr('外观')
   },
   {
     id: 'notify',
     icon: 'settings-notify',
-    label: tr('通知'),
-    summary: tr('新消息的桌面提醒与提示音。')
+    label: tr('通知')
   },
   {
     id: 'storage',
     icon: 'settings-storage',
-    label: tr('聊天与文件'),
-    summary: tr('文件保存、发送键、聊天记录导出与传输记录。')
+    label: tr('聊天与文件')
   },
   {
     id: 'network',
     icon: 'settings-network',
-    label: tr('网络'),
-    summary: tr('管理客户端互通、联系人发现和端口。')
+    label: tr('网络')
   },
   {
     id: 'shortcuts',
     icon: 'settings-shortcuts',
-    label: tr('快捷键'),
-    summary: tr('截图与主窗口的全局快捷键。')
+    label: tr('快捷键')
   },
   {
     id: 'about',
     icon: 'settings-about',
-    label: tr('关于'),
-    summary: tr('版本、许可与纯内网安全说明。')
+    label: tr('关于')
   }
 ]))
 
 const section = ref<Section>(location.hash === '#/settings/network' ? 'network' : 'profile')
+const body = ref<HTMLElement | null>(null)
+watch(section, () => {
+  if (body.value) body.value.scrollTop = 0
+}, { flush: 'post' })
+
+function navigateSection(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+      isImeCompositionKey(event, false) || !(event.currentTarget instanceof HTMLElement)) return
+  const items = sections.value
+  const index = items.findIndex(item => item.id === section.value)
+  let next: number
+  switch (event.key) {
+    case 'ArrowDown': next = (index + 1) % items.length; break
+    case 'ArrowUp': next = (index + items.length - 1) % items.length; break
+    case 'Home': next = 0; break
+    case 'End': next = items.length - 1; break
+    default: return
+  }
+  event.preventDefault()
+  section.value = items[next].id
+  event.currentTarget.querySelectorAll('button')[next]?.focus()
+}
+
 const compatHeading = ref<HTMLElement | null>(null)
 const settings = ref<SettingsView | null>(null)
 const info = ref<AppInfo | null>(null)
@@ -219,7 +241,7 @@ const scanTip = ref('')
 const confirmingCidr = ref<string | null>(null)
 const transfers = ref<TransferView[]>([])
 const conversations = ref<ConversationView[]>([])
-const contactNames = ref<Record<string, string>>({})
+const contactNames = ref<Record<string, string[]>>({})
 const groupNames = ref<Record<string, string>>({})
 const backupNotice = ref('')
 const backupError = ref(false)
@@ -262,15 +284,8 @@ const hasManualPeers = computed(() => (settings.value?.manualPeers.length ?? 0) 
 const hasScanRanges = computed(() => (settings.value?.scanRangeItems.length ?? 0) > 0)
 const hasTransfers = computed(() => transfers.value.length > 0)
 const naiveTheme = computed(() => (settings.value?.theme === 'dark' ? darkTheme : null))
-const naiveThemeOverrides = computed(() =>
-  settings.value?.theme === 'dark' ? teahouseDarkThemeOverrides : teahouseLightThemeOverrides
-)
+const naiveThemeOverrides = computed(() => themeOverrides(settings.value?.theme, settings.value?.accentColor))
 const languageOptions = [...LANGUAGE_OPTIONS]
-const fontScaleOptions = [
-  { label: '100%', value: 100 },
-  { label: '110%', value: 110 },
-  { label: '125%', value: 125 }
-]
 const soundOptions = computed(() => ([
   { label: tr('关闭提示音'), value: 'none' },
   { label: tr('水滴'), value: 'drop' },
@@ -279,7 +294,11 @@ const soundOptions = computed(() => ([
 ]))
 const conversationOptions = computed(() => [
   { label: tr('全部会话'), value: '' },
-  ...conversations.value.map((conv) => ({ label: convLabel(conv), value: conv.id }))
+  ...conversations.value.map((conv) => ({
+    label: convLabel(conv),
+    value: conv.id,
+    personNames: conv.type === 'single' ? contactNames.value[conv.peerId] : undefined
+  }))
 ])
 
 async function navigateNetworkSettings(): Promise<void> {
@@ -319,7 +338,7 @@ async function reload(): Promise<void> {
     window.pantry.listConversations(), window.pantry.getPeers(), window.pantry.listGroups(), window.pantry.listTransfers(30)
   ])
   conversations.value = convs
-  contactNames.value = Object.fromEntries(peers.map((p) => [p.nodeId, p.remark || p.nick]))
+  contactNames.value = Object.fromEntries(peers.map(p => [p.nodeId, [p.remark, p.nick].filter(Boolean)]))
   groupNames.value = Object.fromEntries(groups.map((g) => [g.groupId, g.name]))
   transfers.value = latestTransfers
 }
@@ -510,18 +529,10 @@ function openCabinet(): void {
   void window.pantry.openCabinet()
 }
 
-async function changeFontScale(value: string | number | null): Promise<void> {
-  if (value === 100 || value === 110 || value === 125) await saveApp({ fontScale: value })
-}
-
 async function changeSound(value: string | number | null): Promise<void> {
   if (value === 'none' || value === 'drop' || value === 'wood' || value === 'ding') {
     await saveApp({ sound: value })
   }
-}
-
-async function changeTheme(value: 'light' | 'dark'): Promise<void> {
-  await saveApp({ theme: value })
 }
 
 async function changeSendKey(value: 'enter' | 'ctrlEnter'): Promise<void> {
@@ -540,8 +551,7 @@ async function resetAppSettings(): Promise<void> {
       hideOnCapture: true,
       autoLaunch: true,
       closeToTray: true,
-      theme: 'light',
-      fontScale: 100,
+      ...DEFAULT_APPEARANCE,
       showMessagePreview: true,
       allowDirectFileSend: true,
       sound: 'none',
@@ -701,8 +711,13 @@ async function exportData(format: 'backup' | 'html' | 'txt'): Promise<void> {
     backupNotice.value = path ? tr('已导出') : tr('导出已取消')
   } catch (error) {
     backupError.value = true
-    backupNotice.value = String(error).includes('backup-storage-unavailable')
-      ? tr('本机聊天数据库不可用，请检查存储状态。') : tr('导出失败，请选择可写入的位置后重试。')
+    const reason = String(error)
+    if (reason.includes('backup-storage-unavailable')) backupNotice.value = tr('本机聊天数据库不可用，请检查存储状态。')
+    else if (reason.includes('backup-source-changed')) backupNotice.value = tr('备份中的媒体文件已变化或无法读取，请检查后重新导出。')
+    else if (reason.includes('backup-target-conflict')) backupNotice.value = tr('不能覆盖源文件或数据库，请选择其他保存位置。')
+    else if (reason.includes('zip-too-large') || reason.includes('zip-too-many-entries')) {
+      backupNotice.value = tr('备份超出大小或文件数量限制，请按日期或会话分批导出。')
+    } else backupNotice.value = tr('导出失败，请选择可写入的位置后重试。')
   } finally {
     backupBusy.value = false
   }
@@ -732,7 +747,7 @@ function dateEnd(value: string): number | null {
 
 function convLabel(conv: ConversationView): string {
   const prefix = conv.type === 'group' ? tr('讨论组') : tr('单聊')
-  const name = (conv.type === 'group' ? groupNames.value : contactNames.value)[conv.peerId]
+  const name = conv.type === 'group' ? groupNames.value[conv.peerId] : contactNames.value[conv.peerId]?.[0]
   return `${name || prefix + ' ' + conv.peerId.slice(0, 8)}${conv.preview ? ` · ${conv.preview.slice(0, 18)}` : ''}`
 }
 
@@ -749,6 +764,7 @@ async function importData(): Promise<void> {
     backupError.value = true
     const reason = String(error)
     if (reason.includes('backup-storage-unavailable')) backupNotice.value = tr('本机聊天数据库不可用，请检查存储状态。')
+    else if (reason.includes('backup-corrupt')) backupNotice.value = tr('备份校验失败，未导入任何内容。请重新复制或导出备份。')
     else if (reason.includes('backup-storage-full')) backupNotice.value = tr('本机存储空间不足，请腾出空间后重试。')
     else if (reason.includes('backup-permission-denied')) backupNotice.value = tr('权限不足，请检查备份文件及本机存储目录的访问权限。')
     else backupNotice.value = tr('备份文件无法读取，请重新选择或重新导出。')
@@ -859,14 +875,14 @@ async function confirmRemove(cidr: string): Promise<void> {
     <aside class="sidebar">
       <header class="sidebar-heading">
         <h2>{{ tr('设置') }}</h2>
-        <p>{{ tr('茶话间') }}<span v-if="info"> v{{ info.version }}</span></p>
       </header>
-      <nav class="nav" :aria-label="tr('设置分组')">
+      <nav class="nav" :aria-label="tr('设置分组')" @keydown="navigateSection">
         <button
           v-for="item in sections"
           :key="item.id"
           :title="item.label"
           :aria-label="item.label"
+          :tabindex="section === item.id ? 0 : -1"
           :aria-current="section === item.id ? 'page' : undefined"
           :class="{ on: section === item.id }"
           @click="section = item.id"
@@ -877,12 +893,9 @@ async function confirmRemove(cidr: string): Promise<void> {
       </nav>
     </aside>
 
-    <main class="body">
+    <main ref="body" class="body">
       <header class="page-head">
-        <div>
-          <h1>{{ currentSection.label }}</h1>
-          <p>{{ currentSection.summary }}</p>
-        </div>
+        <h1>{{ currentSection.label }}</h1>
         <span v-if="activeNotice" class="notice">{{ activeNotice }}</span>
       </header>
 
@@ -891,10 +904,6 @@ async function confirmRemove(cidr: string): Promise<void> {
       <template v-else>
         <section v-if="section === 'profile'" class="page-section">
           <div class="panel">
-            <div class="panel-head">
-              <h2>{{ tr('个人身份') }}</h2>
-              <p>{{ tr('昵称必填。公司、部门、团队会用于通讯录树形分组。') }}</p>
-            </div>
             <!-- 头像编辑器（决议 #50/#245）：三种模式按需展示动物、色板或上传入口 -->
             <div class="avatar-editor">
               <div class="avatar-stage">
@@ -934,14 +943,8 @@ async function confirmRemove(cidr: string): Promise<void> {
                     @click="selectCustomAvatarMode"
                   >{{ tr('自定义头像') }}</button>
                 </div>
-                <p class="avatar-mode-hint">
-                  {{
-                    avatarMode === 'custom'
-                      ? tr('上传本地图片并裁剪；图片只会在局域网内按需同步。')
-                      : avatarMode === 'initial'
-                      ? tr('使用昵称第一个字作头像，并从下方选择背景色。')
-                      : tr('从下方挑一个动物表情，再配一个背景色。')
-                  }}
+                <p v-if="avatarMode === 'custom'" class="avatar-mode-hint">
+                  {{ tr('上传本地图片并裁剪；图片只会在局域网内按需同步。') }}
                 </p>
               </div>
               <div v-if="avatarMode !== 'custom'" class="avatar-pick">
@@ -980,6 +983,9 @@ async function confirmRemove(cidr: string): Promise<void> {
               <div v-else class="avatar-pick avatar-picture-actions">
                 <button type="button" :disabled="avatarSaving" @click="pickCustomAvatar">{{ tr('上传图片') }}</button>
               </div>
+            </div>
+            <div class="panel-head">
+              <p>{{ tr('昵称必填。头像和资料会显示在同事的通讯录里。') }}</p>
             </div>
             <div class="field-grid">
               <label class="field">
@@ -1024,90 +1030,27 @@ async function confirmRemove(cidr: string): Promise<void> {
 
         <section v-else-if="section === 'general'" class="page-section">
           <div class="panel">
-            <div class="panel-head">
-              <h2>{{ tr('启动与窗口') }}</h2>
-              <p>{{ tr('办公内网常驻使用，默认保持后台在线。') }}</p>
+            <div class="setting-line">
+              <strong>{{ tr('开机自启') }}</strong>
+              <NSwitch :aria-label="tr('开机自启')" :value="settings.autoLaunch" @update:value="toggleAutoLaunch" />
+            </div>
+            <div class="setting-line has-help">
+              <strong>{{ tr('关闭到托盘') }}</strong>
+              <NSwitch
+                :aria-label="tr('关闭到托盘')"
+                aria-describedby="tray-help"
+                :value="settings.closeToTray"
+                @update:value="toggleCloseToTray"
+              />
+              <span id="tray-help" class="help-pop" role="tooltip">{{ tr('点关闭按钮时保持在线，仍可接收消息。') }}</span>
             </div>
             <div class="setting-line">
-              <div>
-                <strong>{{ tr('开机自启') }}</strong>
-                <small>{{ tr('登录系统后自动启动茶话间。') }}</small>
-              </div>
-              <NSwitch :value="settings.autoLaunch" @update:value="toggleAutoLaunch" />
-            </div>
-            <div class="setting-line">
-              <div>
-                <strong>{{ tr('关闭到托盘') }}</strong>
-                <small>{{ tr('点关闭按钮时保持在线，仍可接收消息。') }}</small>
-              </div>
-              <NSwitch :value="settings.closeToTray" @update:value="toggleCloseToTray" />
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <h2>{{ tr('外观') }}</h2>
-              <p>{{ tr('主题和字体缩放会同步到主窗口，调整后立即生效。') }}</p>
-            </div>
-            <div class="setting-line">
-              <div>
-                <strong>语言 / Language</strong>
-                <small>{{ tr('立即应用到所有窗口。') }}</small>
-              </div>
+              <strong>语言 / Language</strong>
               <NSelect class="language-select" :value="settings.language" :options="languageOptions"
                 aria-label="语言 / Language" @update:value="changeLanguage" />
             </div>
-            <div class="setting-line">
-              <div>
-                <strong>{{ tr('主题') }}</strong>
-                <small>{{ tr('深色主题适合弱光环境。') }}</small>
-              </div>
-              <div
-                class="preference-segment theme-segment"
-                role="radiogroup"
-                :aria-label="tr('主题')"
-                :data-second="settings.theme === 'dark'"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  :aria-label="tr('浅色主题')"
-                  :aria-checked="settings.theme === 'light'"
-                  :class="{ on: settings.theme === 'light' }"
-                  @click="changeTheme('light')"
-                >
-                  <PantryIcon name="sun" :size="16" /><span>{{ tr('浅色') }}</span>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  :aria-label="tr('深色主题')"
-                  :aria-checked="settings.theme === 'dark'"
-                  :class="{ on: settings.theme === 'dark' }"
-                  @click="changeTheme('dark')"
-                >
-                  <PantryIcon name="moon" :size="16" /><span>{{ tr('深色') }}</span>
-                </button>
-              </div>
-            </div>
-            <label class="setting-line">
-              <div>
-                <strong>{{ tr('字体缩放') }}</strong>
-                <small>{{ tr('适配投屏、远距离办公和高分屏。') }}</small>
-              </div>
-              <NSelect
-                class="control-select"
-                :value="settings.fontScale"
-                :options="fontScaleOptions"
-                @update:value="changeFontScale"
-              />
-            </label>
-            <div class="panel-actions">
-              <NButton secondary @click="saveApp({ theme: 'light', fontScale: 100 })">{{ tr('恢复默认外观') }}</NButton>
-            </div>
           </div>
-          <div class="panel">
-            <div class="panel-head"><h2>{{ tr('重置应用设置') }}</h2></div>
+          <div class="button-row">
             <NButton secondary @click="resetDialog?.showModal()">{{ tr('恢复默认设置…') }}</NButton>
             <dialog ref="resetDialog" class="reset-dialog" :aria-label="tr('重置应用设置')">
               <h2>{{ tr('重置应用设置') }}</h2>
@@ -1121,33 +1064,37 @@ async function confirmRemove(cidr: string): Promise<void> {
           </div>
         </section>
 
+        <AppearanceSettings v-else-if="section === 'appearance'" :settings="settings" @save="saveApp" />
+
         <section v-else-if="section === 'notify'" class="page-section">
           <div class="panel">
-            <div class="panel-head">
-              <h2>{{ tr('提醒') }}</h2>
-              <p>{{ tr('通知开关只影响桌面提醒，不影响消息接收。') }}</p>
-            </div>
-            <div class="setting-line">
-              <div>
-                <strong>{{ tr('系统通知') }}</strong>
-                <small>{{ tr('新消息到达时显示系统通知。') }}</small>
-              </div>
-              <NSwitch :value="settings.notifications" @update:value="toggleNotifications" />
+            <div class="setting-line has-help">
+              <strong>{{ tr('系统通知') }}</strong>
+              <NSwitch
+                :aria-label="tr('系统通知')"
+                aria-describedby="notification-help"
+                :value="settings.notifications"
+                @update:value="toggleNotifications"
+              />
+              <span id="notification-help" class="help-pop" role="tooltip">{{ tr('通知开关只影响桌面提醒，不影响消息接收。') }}</span>
             </div>
             <div class="setting-line">
               <div>
                 <strong>{{ tr('通知内容预览') }}</strong>
-                <small>{{ tr('关闭后通知只显示会话名称。') }}</small>
+                <small id="preview-info">{{ tr('关闭后通知只显示会话名称。') }}</small>
               </div>
-              <NSwitch :value="settings.showMessagePreview" @update:value="toggleMessagePreview" />
+              <NSwitch
+                :aria-label="tr('通知内容预览')"
+                aria-describedby="preview-info"
+                :value="settings.showMessagePreview"
+                @update:value="toggleMessagePreview"
+              />
             </div>
             <label class="setting-line">
-              <div>
-                <strong>{{ tr('提示音') }}</strong>
-                <small>{{ tr('默认关闭，减少办公环境打扰。') }}</small>
-              </div>
+              <strong>{{ tr('提示音') }}</strong>
               <NSelect
                 class="control-select"
+                :aria-label="tr('提示音')"
                 :value="settings.sound"
                 :options="soundOptions"
                 @update:value="changeSound"
@@ -1158,50 +1105,40 @@ async function confirmRemove(cidr: string): Promise<void> {
 
         <section v-else-if="section === 'storage'" class="page-section">
           <div class="panel">
-            <div class="panel-head">
-              <h2>{{ tr('文件接收') }}</h2>
-              <p>{{ tr('茶话间联系人发来的文件默认按联系人名称分目录保存。') }}</p>
-            </div>
-            <div class="setting-line">
+            <div class="setting-line has-help">
               <div>
                 <strong>{{ tr('保存位置') }}</strong>
                 <small class="path">{{ fileDir || settings.defaultFileDir }}</small>
               </div>
-              <NButton secondary size="small" @click="pickFileDir">{{ tr('更改') }}</NButton>
+              <NButton secondary size="small" aria-describedby="file-dir-help" @click="pickFileDir">{{ tr('更改') }}</NButton>
+              <span id="file-dir-help" class="help-pop" role="tooltip">{{ tr('茶话间联系人发来的文件默认按联系人名称分目录保存。') }}</span>
             </div>
             <div class="setting-line">
               <div>
                 <strong>{{ tr('允许同事直接发送文件') }}</strong>
-                <small>{{ tr('开启后，私聊文件可免确认接收。内网通主动发送的文件会保存到你在上方手动选择的目录。') }}</small>
+                <small id="direct-file-info">{{ tr('开启后，私聊文件可免确认接收。内网通主动发送的文件会保存到你在上方手动选择的目录。') }}</small>
               </div>
               <NSwitch
+                :aria-label="tr('允许同事直接发送文件')"
+                aria-describedby="direct-file-info"
                 :value="settings.allowDirectFileSend"
                 @update:value="toggleDirectFileReceive"
               />
             </div>
             <!-- 我的文件柜已迁到文件柜窗口（决议 #283）：此处只留指路，不摆重复控件 -->
-            <div class="setting-line">
-              <div>
-                <strong>{{ tr('我的文件柜') }}</strong>
-                <small>{{ tr('选择本机文件夹，并设置哪些同事可以下载或上传。') }}</small>
-              </div>
-              <NButton secondary size="small" @click="openCabinet">{{ tr('管理共享') }}</NButton>
+            <div class="setting-line has-help">
+              <strong>{{ tr('我的文件柜') }}</strong>
+              <NButton secondary size="small" aria-describedby="cabinet-help" @click="openCabinet">{{ tr('管理共享') }}</NButton>
+              <span id="cabinet-help" class="help-pop" role="tooltip">{{ tr('选择本机文件夹，并设置哪些同事可以下载或上传。') }}</span>
             </div>
-          </div>
-          <div class="panel">
-            <div class="panel-head">
-              <h2>{{ tr('发送') }}</h2>
-              <p>{{ tr('发送键影响所有单聊和讨论组输入框，调整后立即生效。') }}</p>
-            </div>
-            <div class="setting-line">
-              <div>
-                <strong>{{ tr('发送键') }}</strong>
-                <small>{{ tr('另一组组合键用于换行。') }}</small>
-              </div>
+            <div class="setting-line has-help">
+              <strong>{{ tr('发送键') }}</strong>
+              <span id="send-key-help" class="help-pop" role="tooltip">{{ chatEnterHint(settings.sendKey, isMacPlatform) }}</span>
               <div
                 class="preference-segment send-key-segment"
                 role="radiogroup"
                 :aria-label="tr('发送键')"
+                aria-describedby="send-key-help"
                 :data-second="settings.sendKey === 'ctrlEnter'"
               >
                 <button
@@ -1247,6 +1184,7 @@ async function confirmRemove(cidr: string): Promise<void> {
                 v-model:value="exportConvId"
                 :options="conversationOptions"
                 filterable
+                :filter="filterPersonOption"
               />
             </label>
             <div class="field">
@@ -1269,7 +1207,7 @@ async function confirmRemove(cidr: string): Promise<void> {
           <div class="panel">
             <div class="panel-head">
               <h2>{{ tr('传输记录') }}</h2>
-              <p>{{ tr('显示最近 30 条文件传输。') }}</p>
+              <p v-if="transfers.length === 30">{{ tr('显示最近 30 条文件传输。') }}</p>
             </div>
             <div v-if="!hasTransfers" class="empty-state">{{ tr('暂无传输记录') }}</div>
             <ul v-else class="transfer-list">
@@ -1411,50 +1349,51 @@ async function confirmRemove(cidr: string): Promise<void> {
           <div class="panel">
             <div class="panel-head">
               <h2>{{ tr('全局快捷键') }}</h2>
-              <p>{{ tr('点击输入框后直接按下组合键（需包含 Ctrl/Alt 等修饰键）；Esc 或退格清空表示禁用。') }}</p>
             </div>
-            <label class="field">
-              <span>{{ tr('截图') }}</span>
-              <input
-                class="shortcut-input"
-                :class="{ recording: recordingShortcut === 'capture' }"
-                :value="
-                  recordingShortcut === 'capture' && !captureShortcut
-                    ? ''
-                    : shortcutLabel(captureShortcut, isMacPlatform)
-                "
-                :placeholder="recordingShortcut === 'capture' ? tr('按下新组合键…') : tr('未设置（已禁用）')"
-                readonly
-                @focus="recordingShortcut = 'capture'"
-                @blur="onShortcutBlur"
-                @keydown="onShortcutKeydown($event, 'capture')"
-              />
-              <small v-if="settings.shortcutStatus && !settings.shortcutStatus.capture" class="shortcut-warn">{{ tr('注册失败：组合键可能已被系统或其他程序占用（如 UOS 系统截图），请换一个组合后保存。') }}</small>
-            </label>
-            <label class="field">
-              <span>{{ tr('显示/隐藏主窗') }}</span>
-              <input
-                class="shortcut-input"
-                :class="{ recording: recordingShortcut === 'showHide' }"
-                :value="
-                  recordingShortcut === 'showHide' && !showHideShortcut
-                    ? ''
-                    : shortcutLabel(showHideShortcut, isMacPlatform)
-                "
-                :placeholder="recordingShortcut === 'showHide' ? tr('按下新组合键…') : tr('未设置（已禁用）')"
-                readonly
-                @focus="recordingShortcut = 'showHide'"
-                @blur="onShortcutBlur"
-                @keydown="onShortcutKeydown($event, 'showHide')"
-              />
-              <small v-if="settings.shortcutStatus && !settings.shortcutStatus.showHide" class="shortcut-warn">{{ tr('注册失败：组合键可能已被系统或其他程序占用，请换一个组合后保存。') }}</small>
-            </label>
+            <div class="has-help">
+              <p id="shortcut-help" class="help-pop" role="tooltip">{{ tr('点击输入框后直接按下组合键（需包含 Ctrl/Alt 等修饰键）；Esc 或退格清空表示禁用。') }}</p>
+              <label class="field">
+                <span>{{ tr('截图') }}</span>
+                <input
+                  class="shortcut-input"
+                  aria-describedby="shortcut-help"
+                  :class="{ recording: recordingShortcut === 'capture' }"
+                  :value="
+                    recordingShortcut === 'capture' && !captureShortcut
+                      ? ''
+                      : shortcutLabel(captureShortcut, isMacPlatform)
+                  "
+                  :placeholder="recordingShortcut === 'capture' ? tr('按下新组合键…') : tr('未设置（已禁用）')"
+                  readonly
+                  @focus="recordingShortcut = 'capture'"
+                  @blur="onShortcutBlur"
+                  @keydown="onShortcutKeydown($event, 'capture')"
+                />
+                <small v-if="settings.shortcutStatus && !settings.shortcutStatus.capture" class="shortcut-warn">{{ tr('注册失败：组合键可能已被系统或其他程序占用（如 UOS 系统截图），请换一个组合后保存。') }}</small>
+              </label>
+              <label class="field">
+                <span>{{ tr('显示/隐藏主窗') }}</span>
+                <input
+                  class="shortcut-input"
+                  aria-describedby="shortcut-help"
+                  :class="{ recording: recordingShortcut === 'showHide' }"
+                  :value="
+                    recordingShortcut === 'showHide' && !showHideShortcut
+                      ? ''
+                      : shortcutLabel(showHideShortcut, isMacPlatform)
+                  "
+                  :placeholder="recordingShortcut === 'showHide' ? tr('按下新组合键…') : tr('未设置（已禁用）')"
+                  readonly
+                  @focus="recordingShortcut = 'showHide'"
+                  @blur="onShortcutBlur"
+                  @keydown="onShortcutKeydown($event, 'showHide')"
+                />
+                <small v-if="settings.shortcutStatus && !settings.shortcutStatus.showHide" class="shortcut-warn">{{ tr('注册失败：组合键可能已被系统或其他程序占用，请换一个组合后保存。') }}</small>
+              </label>
+            </div>
             <div class="setting-line">
-              <div>
-                <strong>{{ tr('截图时隐藏窗口') }}</strong>
-                <small>{{ tr('避免把茶话间主窗口截进去。') }}</small>
-              </div>
-              <NSwitch :value="settings.hideOnCapture" @update:value="toggleHideOnCapture" />
+              <strong>{{ tr('截图时隐藏窗口') }}</strong>
+              <NSwitch :aria-label="tr('截图时隐藏窗口')" :value="settings.hideOnCapture" @update:value="toggleHideOnCapture" />
             </div>
             <div class="panel-actions">
               <NButton secondary @click="resetShortcuts">{{ tr('恢复默认') }}</NButton>
@@ -1500,7 +1439,7 @@ async function confirmRemove(cidr: string): Promise<void> {
                   <div class="about-update-main">
                     <span class="about-update-status">
                       <strong>{{ updateCheckSummary }}</strong>
-                      <span class="about-update-help">
+                      <span class="about-update-help has-help">
                         <button
                           type="button"
                           class="about-help-trigger"
@@ -1509,7 +1448,7 @@ async function confirmRemove(cidr: string): Promise<void> {
                         >
                           ?
                         </button>
-                        <span id="about-update-help" class="about-help-pop" role="tooltip">
+                        <span id="about-update-help" class="help-pop" role="tooltip">
                           {{ updateHelpText }}
                         </span>
                       </span>
@@ -1650,7 +1589,7 @@ async function confirmRemove(cidr: string): Promise<void> {
   box-shadow: inset 0 0 0 1px rgba(45, 63, 88, 0.26);
 }
 
-:global(html[data-theme='dark']) .settings::after {
+html[data-theme='dark'] .settings::after {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
 }
 
@@ -1658,6 +1597,7 @@ async function confirmRemove(cidr: string): Promise<void> {
   width: 188px;
   flex: 0 0 188px;
   overflow-y: auto;
+  scroll-padding-top: 32px;
   overscroll-behavior: contain;
   border-right: 1px solid var(--line);
   background: var(--material-panel);
@@ -1668,16 +1608,12 @@ async function confirmRemove(cidr: string): Promise<void> {
 }
 
 .sidebar-heading {
-  padding: 0 12px 18px;
+  padding: 4px 12px 20px;
 }
 .sidebar-heading h2 {
-  margin: 0 0 2px;
+  margin: 0;
   font-size: 20px;
   font-weight: 700;
-}
-.sidebar-heading p {
-  color: var(--text-3);
-  font-size: 12px;
 }
 .nav {
   display: flex;
@@ -1739,7 +1675,7 @@ async function confirmRemove(cidr: string): Promise<void> {
 }
 
 .page-head {
-  min-height: 56px;
+  min-height: 40px;
   display: flex;
   justify-content: space-between;
   gap: var(--sp-4);
@@ -1755,7 +1691,6 @@ async function confirmRemove(cidr: string): Promise<void> {
   letter-spacing: -0.02em;
 }
 
-.page-head p,
 .panel-head p {
   color: var(--text-3);
   font-size: var(--fs-aux);
@@ -1819,7 +1754,7 @@ async function confirmRemove(cidr: string): Promise<void> {
 }
 
 .setting-line {
-  min-height: 50px;
+  min-height: 56px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1828,9 +1763,14 @@ async function confirmRemove(cidr: string): Promise<void> {
   border-top: 1px solid var(--line);
 }
 
+.setting-line:first-child,
 .panel-head + .setting-line {
   border-top: none;
   padding-top: 0;
+}
+
+.setting-line:last-child {
+  padding-bottom: 0;
 }
 
 .setting-line > div:first-child {
@@ -1860,10 +1800,6 @@ async function confirmRemove(cidr: string): Promise<void> {
   flex: 0 0 auto;
 }
 
-.is-disabled {
-  opacity: 0.72;
-}
-
 .field {
   display: flex;
   flex-direction: column;
@@ -1886,7 +1822,7 @@ async function confirmRemove(cidr: string): Promise<void> {
   min-width: 0;
 }
 
-.preference-segment {
+:deep(.preference-segment) {
   position: relative;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1897,7 +1833,7 @@ async function confirmRemove(cidr: string): Promise<void> {
   isolation: isolate;
 }
 
-.preference-segment::before {
+:deep(.preference-segment)::before {
   content: '';
   position: absolute;
   z-index: 0;
@@ -1912,11 +1848,11 @@ async function confirmRemove(cidr: string): Promise<void> {
   transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.preference-segment[data-second='true']::before {
+:deep(.preference-segment)[data-second='true']::before {
   transform: translateX(100%);
 }
 
-.preference-segment button {
+:deep(.preference-segment) button {
   position: relative;
   z-index: 1;
   height: 28px;
@@ -1935,26 +1871,18 @@ async function confirmRemove(cidr: string): Promise<void> {
   transition: color var(--motion-feedback) ease, background-color var(--motion-feedback) ease;
 }
 
-.preference-segment button.on {
+:deep(.preference-segment) button.on {
   color: var(--primary);
   font-weight: 600;
 }
 
-.preference-segment button:focus-visible {
+:deep(.preference-segment) button:focus-visible {
   outline: 2px solid rgba(var(--primary-rgb), 0.55);
   outline-offset: -2px;
 }
 
-.preference-segment button:active {
+:deep(.preference-segment) button:active {
   background: var(--surface-pressed);
-}
-
-.theme-segment {
-  width: 140px;
-}
-
-.theme-segment button {
-  gap: 5px;
 }
 
 .send-key-segment {
@@ -1990,11 +1918,10 @@ async function confirmRemove(cidr: string): Promise<void> {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .preference-segment::before,
-  .preference-segment button {
+  :deep(.preference-segment)::before,
+  :deep(.preference-segment) button {
     transition: none;
   }
-
 }
 
 .field-grid {
@@ -2008,10 +1935,8 @@ async function confirmRemove(cidr: string): Promise<void> {
 }
 
 .field input,
-.field select,
 .inline-form input,
-.date-range input,
-.setting-line select {
+.date-range input {
   height: 32px;
   min-width: 0;
   border: 1px solid var(--line);
@@ -2025,22 +1950,17 @@ async function confirmRemove(cidr: string): Promise<void> {
 }
 
 .field input,
-.field select,
 .date-range input {
   width: 100%;
 }
 
 .field input:focus,
-.field select:focus,
 .inline-form input:focus,
-.date-range input:focus,
-.setting-line select:focus {
+.date-range input:focus {
   border-color: var(--primary);
 }
 
-.field input:disabled,
-.field select:disabled,
-.setting-line select:disabled {
+.field input:disabled {
   background: var(--bg-list);
   color: var(--text-3);
 }
@@ -2548,12 +2468,6 @@ async function confirmRemove(cidr: string): Promise<void> {
   margin-top: 4px;
 }
 
-.port-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
 /* 关于页（决议 #90 重设计）：单卡片承载——居中品牌标识 + 键值信息行 + 折叠开发者托盘 */
 .about-panel {
   border: 1px solid var(--line);
@@ -2704,8 +2618,11 @@ async function confirmRemove(cidr: string): Promise<void> {
   line-height: 1.35;
 }
 
-.about-update-help {
+.has-help {
   position: relative;
+}
+
+.about-update-help {
   display: inline-flex;
   flex: 0 0 auto;
 }
@@ -2739,7 +2656,7 @@ async function confirmRemove(cidr: string): Promise<void> {
   box-shadow: 0 0 0 2px rgba(var(--primary-rgb), 0.1);
 }
 
-.about-help-pop {
+.help-pop {
   position: absolute;
   bottom: calc(100% + 8px);
   right: 0;
@@ -2776,7 +2693,7 @@ async function confirmRemove(cidr: string): Promise<void> {
   background: rgba(22, 34, 52, 0.28);
 }
 
-:global(html[data-theme='dark']) .port-warning-mask {
+html[data-theme='dark'] .port-warning-mask {
   background: rgba(0, 0, 0, 0.48);
 }
 
@@ -2799,7 +2716,7 @@ async function confirmRemove(cidr: string): Promise<void> {
   border-radius: var(--r-card);
   outline: none;
   background: var(--material-strong);
-  box-shadow: var(--highlight-edge), var(--shadow-float);
+  box-shadow: var(--shadow-float);
 }
 
 .port-warning-icon {
@@ -2862,11 +2779,32 @@ async function confirmRemove(cidr: string): Promise<void> {
   transform: translateY(4px);
 }
 
-.about-update-help:hover .about-help-pop,
-.about-update-help:focus-within .about-help-pop {
+.panel .help-pop {
+  left: 0;
+  width: fit-content;
+  max-width: 100%;
+  bottom: 100%;
+}
+
+.setting-line > .help-pop {
+  margin-inline: auto;
+  padding: 4px 8px;
+  bottom: calc(100% - 11px);
+}
+
+.setting-line:first-child > .help-pop {
+  bottom: calc(100% - 4px);
+}
+
+.has-help:hover > .help-pop,
+.has-help:focus-within > .help-pop {
   opacity: 1;
   visibility: visible;
   transform: none;
+}
+
+.has-help:hover:not(:focus-within) > .help-pop {
+  transition-delay: .45s;
 }
 
 .about-update-row small {
@@ -2949,6 +2887,12 @@ async function confirmRemove(cidr: string): Promise<void> {
   }
 }
 
+@media (max-height: 430px) {
+  .sidebar { padding-bottom: 8px; }
+  .sidebar-heading { padding-bottom: 8px; }
+  .nav button { height: 32px; }
+}
+
 @media (max-width: 660px) {
   .settings {
     min-width: 0;
@@ -2960,7 +2904,7 @@ async function confirmRemove(cidr: string): Promise<void> {
   }
 
   .body {
-    padding: 12px;
+    padding: 4px 12px 12px;
   }
 
   .panel { padding: var(--sp-3); }
@@ -2972,11 +2916,6 @@ async function confirmRemove(cidr: string): Promise<void> {
   .setting-line { flex-wrap: wrap; }
   .setting-line > div:first-child { flex-basis: 15em; }
   .page-head { flex-wrap: wrap; }
-
-  .field-grid,
-  .port-grid {
-    grid-template-columns: 1fr;
-  }
 
   .about-update-row {
     align-items: flex-start;
@@ -2995,15 +2934,18 @@ async function confirmRemove(cidr: string): Promise<void> {
     justify-content: space-between;
   }
 
-  .about-help-pop {
+  .about-update-help .help-pop {
     right: auto;
     left: 0;
   }
 }
 
-@media (max-height: 420px) {
-  .sidebar { padding-bottom: 8px; }
-  .sidebar-heading { padding-bottom: 10px; }
+@media (max-width: 600px) {
+  .avatar-mode button { height: 36px; white-space: normal; line-height: 1.25; }
+}
+
+@media (max-width: 560px) {
+  .field-grid { grid-template-columns: 1fr; }
 }
 
 /* 「设置已保存」浮层 toast（决议 #152/#216/#218）：
