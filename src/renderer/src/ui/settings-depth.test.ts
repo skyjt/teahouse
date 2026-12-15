@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest'
 
 const appSource = readFileSync(new URL('../App.vue', import.meta.url), 'utf8')
 const settingsSource = readFileSync(new URL('../SettingsApp.vue', import.meta.url), 'utf8')
+const controlsSource = readFileSync(new URL('../components/WindowControls.vue', import.meta.url), 'utf8')
 
-describe('设置窗口视觉层级', () => {
+describe('窗口边线与设置窗口视觉层级', () => {
   it('主窗口订阅设置窗状态并用纯色 scrim 阻断交互', () => {
     expect(appSource).toContain('onSettingsWindowState')
     expect(appSource).toContain('v-if="settingsWindowOpen" class="settings-scrim"')
@@ -15,11 +16,30 @@ describe('设置窗口视觉层级', () => {
     expect(scrimRule).not.toContain('backdrop-filter')
   })
 
-  it('设置窗口用顶层内描边提供平台无关边界', () => {
-    expect(settingsSource).toContain('.settings::after')
-    expect(settingsSource).toContain('inset 0 0 0 1px rgba(45, 63, 88, 0.26)')
-    expect(settingsSource).toContain('inset 0 0 0 1px rgba(255, 255, 255, 0.18)')
-    expect(settingsSource).toContain('pointer-events: none')
+  it('设置窗保留单层内描边，边线独立于内容布局和鼠标命中区', () => {
+    expect(settingsSource).toContain('<WindowControls buttons="close"')
+    expect(settingsSource).not.toContain('.settings::after')
+    const edge = controlsSource.match(/\.window-edge \{[^}]*\}/)?.[0] ?? ''
+    expect(edge).toContain('position: fixed')
+    expect(edge).toContain('inset: 0')
+    expect(edge).toContain('pointer-events: none')
+    expect(edge).toContain('border: 1px solid rgba(45, 63, 88, 0.26)')
+    expect(controlsSource).toContain("html[data-theme='dark'] .window-edge { border-color: rgba(255, 255, 255, 0.18)")
+  })
+
+  it('Linux 主窗仅在非最大化时显示边线，两种主题均使用不透明灰色', () => {
+    expect(appSource).toContain('<WindowControls />')
+    expect(controlsSource).toContain("buttons === 'close' || (platform === 'linux' && !maximized)")
+    expect(controlsSource).toContain("linux: platform === 'linux'")
+    expect(controlsSource).toMatch(/\.window-edge\.linux \{ border-color: #[a-f0-9]{6};/)
+    expect(controlsSource).toMatch(/html\[data-theme='dark'\] \.window-edge\.linux \{ border-color: #[a-f0-9]{6};/)
+  })
+
+  it('窗口还原后不再用延迟返回的切换结果覆盖系统事件', () => {
+    expect(controlsSource).toContain('onWinMaximizeChanged')
+    expect(controlsSource).toContain('maximized.value = next')
+    expect(controlsSource).toContain('void window.pantry.toggleMaximizeWindow()')
+    expect(controlsSource).not.toMatch(/maximized\.value\s*=\s*await window\.pantry\./)
   })
 
   it('设置说明按需展示，悬停和键盘聚焦均可访问', () => {

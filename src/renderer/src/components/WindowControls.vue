@@ -1,24 +1,25 @@
 <script setup lang="ts">
 import { tr } from '../utils/i18n'
 // 沉浸式无标题栏（决议 #49）：Windows / Linux 右上角自绘窗口控制按钮。
-// macOS 使用系统红绿灯（hiddenInset），本组件自动不渲染。
+// macOS 使用系统红绿灯（hiddenInset），只保留设置窗的内描边。
 // 关闭走 window.close()，主窗复用「关闭进托盘」逻辑；最小化/最大化经 IPC。
 import { onMounted, onUnmounted, ref } from 'vue'
 
 const props = withDefaults(defineProps<{ buttons?: 'all' | 'close' }>(), { buttons: 'all' })
 
-const visible = ref(false)
-const maximized = ref(false)
+const platform = ref('')
+const maximized = ref<boolean>()
 let stopMaximize: (() => void) | null = null
 
 onMounted(async () => {
   const info = await window.pantry.getAppInfo()
-  visible.value = info.platform !== 'darwin'
-  if (!visible.value || props.buttons !== 'all') return
-  maximized.value = await window.pantry.isWindowMaximized()
+  platform.value = info.platform
+  if (info.platform === 'darwin' || props.buttons !== 'all') return
   stopMaximize = window.pantry.onWinMaximizeChanged((next) => {
     maximized.value = next
   })
+  const initial = await window.pantry.isWindowMaximized()
+  maximized.value ??= initial
 })
 
 onUnmounted(() => {
@@ -29,8 +30,9 @@ function minimize(): void {
   void window.pantry.minimizeWindow()
 }
 
-async function toggleMaximize(): Promise<void> {
-  maximized.value = await window.pantry.toggleMaximizeWindow()
+function toggleMaximize(): void {
+  // Linux 窗口管理器异步切换，IPC 的即时返回值可能滞后于 maximize / unmaximize 事件。
+  void window.pantry.toggleMaximizeWindow()
 }
 
 function close(): void {
@@ -41,7 +43,13 @@ function close(): void {
 </script>
 
 <template>
-  <div v-if="visible" class="win-controls">
+  <div
+    v-if="buttons === 'close' || (platform === 'linux' && !maximized)"
+    class="window-edge"
+    :class="{ linux: platform === 'linux' }"
+    aria-hidden="true"
+  ></div>
+  <div v-if="platform && platform !== 'darwin'" class="win-controls">
     <button
       v-if="buttons === 'all'"
       type="button"
@@ -84,6 +92,18 @@ function close(): void {
 </template>
 
 <style scoped>
+/* 边线跟随视口，避开内容尺寸和缩放的影响。保留边缘拖拽、缩放和按钮命中区。 */
+.window-edge {
+  position: fixed;
+  inset: 0;
+  z-index: 1201;
+  pointer-events: none;
+  border: 1px solid rgba(45, 63, 88, 0.26);
+}
+html[data-theme='dark'] .window-edge { border-color: rgba(255, 255, 255, 0.18); }
+/* UOS 等桌面可能没有合成器阴影，使用不透明灰线分隔同色窗口。 */
+.window-edge.linux { border-color: #9da4ad; }
+html[data-theme='dark'] .window-edge.linux { border-color: #68717d; }
 .win-controls {
   position: fixed;
   top: 0;

@@ -4,8 +4,8 @@
 
 | Field | Value |
 |---|---|
-| Current design | v2.08 · v0.83.0 Neiwangtong file delivery, message alerts and avatars |
-| Date | 2026-12-14 |
+| Current design | v2.09 · v0.83.1 Linux window borders and restore behavior |
+| Date | 2026-12-15 |
 | Main-window model | Three columns with Chat, Contacts, and File Cabinet tabs |
 | Authority | [ui-design.md](../ui-design.md) is the canonical UI and interaction record |
 
@@ -63,7 +63,9 @@ After setup, the content area for an empty conversation list shows **Start your 
 
 Main and Settings windows use an immersive frameless layout. macOS keeps native traffic-light controls; Windows/Linux draw minimize, maximize/restore, and close controls. A 32px top drag region supports dragging and double-click maximize/restore. Linux uses a JavaScript drag implementation where CSS drag regions are unreliable.
 
-Global overlays sit above the drag region. Settings is modal relative to the main window on Windows/Linux, with a static dim scrim and a visible 1px window inset for weak compositor shadows. macOS uses its native shadow without the main-window scrim. Esc closes history first. In global search it clears the query, then leaves the empty field.
+On Linux, including UOS 20, the main and Settings windows have a 1px gray inset border. It uses `#9da4ad` in light mode and `#68717d` in dark mode. Maximizing the main window hides the border. Restoring the window brings it back. The border leaves content size, dragging, resizing and clicks unchanged. On Windows and macOS, only Settings uses a translucent inset border.
+
+Global overlays sit above the drag region. Settings is modal relative to the main window on Windows/Linux, with a static dim scrim. macOS uses its native shadow without the main-window scrim. Esc closes history first. In global search it clears the query, then leaves the empty field.
 
 ## 3. Conversation list
 
@@ -374,6 +376,7 @@ Circular avatars, local line icons, file-type artwork, tray graphics, and brand 
 
 ## 10. Change record
 
+- 2026-12-15 v2.09, application **0.83.1**. Added a 1px gray border to the main and Settings windows on Linux. Fixed the border and maximize button sometimes failing to update after restoring the window.
 - 2026-12-14 v2.08, application **0.83.0**. Added direct delivery and progress for native Neiwangtong private files, restored compatibility notifications and tray counts, and adjusted image receipts and built-in avatar spacing.
 - 2026-12-14 v2.07, application **0.82.2**. Aligned recipient dialogs, reduced persistent labels and kept duplicate names distinct across the full directory.
 - 2026-12-14 v2.06, application **0.82.0**. Unified recipient selection for groups, invitations and forwarding, with duplicate name details, keyboard navigation and retries.

@@ -1580,19 +1580,6 @@ async function confirmRemove(cidr: string): Promise<void> {
   color: var(--text-1);
 }
 
-.settings::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 1000;
-  pointer-events: none;
-  box-shadow: inset 0 0 0 1px rgba(45, 63, 88, 0.26);
-}
-
-html[data-theme='dark'] .settings::after {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
-}
-
 .sidebar {
   width: 188px;
   flex: 0 0 188px;
