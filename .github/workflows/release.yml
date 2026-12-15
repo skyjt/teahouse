@@ -2,6 +2,12 @@ name: 构建发布包
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 手动构建范围（单平台只生成测试包）
+        type: choice
+        default: all
+        options: [all, linux, windows, macos]
   push:
     branches:
       - main
@@ -19,13 +25,17 @@ env:
   ELECTRON_MIRROR: "https://github.com/electron/electron/releases/download/"
   ELECTRON_BUILDER_BINARIES_MIRROR: "https://github.com/electron-userland/electron-builder-binaries/releases/download/"
 
-  ELECTRON_CACHE: ${{ github.workspace }}/.cache/electron
-  electron_config_cache: ${{ github.workspace }}/.cache/electron
-  ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
+  NWT_DOWNLOAD_CACHE: ${{ github.workspace }}/.cache/downloads/nwt
+  npm_config_logs_max: "0"
+  npm_config_cache: ${{ github.workspace }}/.cache/downloads/npm
+  ELECTRON_CACHE: ${{ github.workspace }}/.cache/downloads/electron
+  electron_config_cache: ${{ github.workspace }}/.cache/downloads/electron
+  ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/downloads/electron-builder
 
 jobs:
   linux-debian10-uos20-x64:
     name: Debian 10 / UOS 20 x64
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
     runs-on: ubuntu-22.04
     container:
       image: node:18-buster
@@ -54,36 +64,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: ./.github/actions/build-cache
+
       - name: 校验版本与 tag 一致性
-        run: npm run check:version
+        run: node scripts/check-version-consistency.mjs
 
-      - name: 缓存 Electron 与打包工具下载
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ env.ELECTRON_CACHE }}
-            ${{ env.ELECTRON_BUILDER_CACHE }}
-          key: downloads-v1-${{ github.job }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: downloads-v1-${{ github.job }}-
-
-      - name: 缓存 Linux npm 下载
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: npm-buster-v1-${{ github.job }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-buster-v1-${{ github.job }}-
-
-      - name: 安装依赖并只重建一次 Debian 10 native 模块
+      - name: 安装依赖并校验或重建 Debian 10 原生模块
         run: bash scripts/ci-install-linux.sh
 
       - name: 五连验证
         shell: bash
         run: |
           set -euo pipefail
-          npm test
-          npm run test:db
-          npm run typecheck
-          npm run build
+          node scripts/ci-verify.mjs
           # CI 容器以 root 运行，Electron 启动冒烟需关闭 Chromium sandbox；应用运行时安全配置不变。
           xvfb-run -a npx --no-install cross-env PANTRY_SMOKE=1 electron . --no-sandbox
 
@@ -92,7 +85,7 @@ jobs:
           # 决议 #60：禁用打包硬链接优化 —— deb 归档内跨 /usr 与 /opt 的硬链接
           # 条目会让 UOS 深度安装器解包失败（"断开的管道"）。
           USE_HARD_LINKS: "false"
-        run: npx --no-install electron-builder --linux deb:x64 AppImage:x64 --publish never
+        run: npx --no-install electron-builder --config.electronDist=node_modules/electron/dist --linux deb:x64 AppImage:x64 --publish never
 
       - name: 校验 Linux 打包 native 模块 glibc 基线
         run: node scripts/check-native-glibc.cjs
@@ -131,6 +124,7 @@ jobs:
           sha256sum "${files[@]}" > SHA256SUMS-debian10-uos20-x64.txt
 
       - name: 上传 Linux 产物
+        id: packages
         uses: actions/upload-artifact@v4
         with:
           name: pantry-debian10-uos20-x64
@@ -141,8 +135,15 @@ jobs:
             release/Teahouse-*-linux-x86_64.AppImage
             release/SHA256SUMS-debian10-uos20-x64.txt
 
+      - name: 提供本平台测试包
+        shell: bash
+        env:
+          ZIP_URL: ${{ steps.packages.outputs.artifact-url }}
+        run: echo "[下载 UOS 20 x64 测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
+
   linux-debian10-uos20-arm64:
     name: Debian 10 / UOS 20 arm64
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
     runs-on: ubuntu-22.04-arm
     container:
       image: node:18-buster
@@ -166,24 +167,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: ./.github/actions/build-cache
+
       - name: 校验版本与 tag 一致性
-        run: npm run check:version
-
-      - name: 缓存 Electron 与打包工具下载
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ env.ELECTRON_CACHE }}
-            ${{ env.ELECTRON_BUILDER_CACHE }}
-          key: downloads-v1-${{ github.job }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: downloads-v1-${{ github.job }}-
-
-      - name: 缓存 Linux npm 下载
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: npm-buster-v1-${{ github.job }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-buster-v1-${{ github.job }}-
+        run: node scripts/check-version-consistency.mjs
 
       # 决议 #206：ffi 1.15.5 每次都要编译 C 扩展 + fpm 全家约 46s，gem 目录跨 run 缓存
       - name: 缓存 fpm gem（决议 #206）
@@ -205,6 +192,7 @@ jobs:
           find release -maxdepth 1 -type f -print | sort
 
       - name: 上传 Linux arm64 产物
+        id: packages
         uses: actions/upload-artifact@v4
         with:
           name: pantry-debian10-uos20-arm64
@@ -215,8 +203,15 @@ jobs:
             release/Teahouse-*-linux-arm64.AppImage
             release/SHA256SUMS-debian10-uos20-arm64.txt
 
+      - name: 提供本平台测试包
+        shell: bash
+        env:
+          ZIP_URL: ${{ steps.packages.outputs.artifact-url }}
+        run: echo "[下载 UOS 20 ARM64 测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
+
   windows7-x64:
     name: Windows 7 x64
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows'
     runs-on: windows-2022
     steps:
       - name: 拉取源码
@@ -224,60 +219,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 安装 Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "18"
-          cache: npm
+      - uses: ./.github/actions/build-cache
 
       - name: 校验版本与 tag 一致性
-        run: npm run check:version
-
-      - name: 缓存 Electron 与打包工具下载
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ env.ELECTRON_CACHE }}
-            ${{ env.ELECTRON_BUILDER_CACHE }}
-          key: downloads-v1-${{ github.job }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: downloads-v1-${{ github.job }}-
+        run: node scripts/check-version-consistency.mjs
 
       - name: 安装 npm 依赖
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: 五连验证
-        shell: pwsh
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          function Invoke-Checked {
-            param([string]$Command, [string[]]$Arguments)
-            & $Command @Arguments
-            if ($LASTEXITCODE -ne 0) {
-              exit $LASTEXITCODE
-            }
-          }
+          set -euo pipefail
+          node scripts/ci-verify.mjs
+          PANTRY_SMOKE=1 node_modules/.bin/electron .
 
-          Invoke-Checked npm @('test')
-          Invoke-Checked npm @('run', 'test:db')
-          Invoke-Checked npm @('run', 'typecheck')
-          Invoke-Checked npm @('run', 'build')
-          Invoke-Checked npx @('--no-install', 'cross-env', 'PANTRY_SMOKE=1', 'electron', '.')
-
-      - name: 构建 Win7 x64 产物
-        run: npx --no-install electron-builder --win nsis:x64 portable:x64 --publish never
-
-      - name: 安装用于成品界面测试的 Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: 使用 Windows 文件剪贴板在成品聊天窗口发送文件
-        shell: pwsh
-        run: |
-          $bundle = 'release/win-unpacked'
-          node scripts/check-native-win-arch.cjs "$bundle/resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node" x64
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/test-nwt-desktop-images.mjs "$bundle/Teahouse.exe" "$bundle/resources/nwt"
+      - name: 打包 Win7 x64 并测试成品剪贴板及数据库架构
+        run: node scripts/ci-package-windows.mjs x64
 
       - name: 生成 SHA-256 清单
         shell: pwsh
@@ -296,6 +254,7 @@ jobs:
           $lines | Set-Content release/SHA256SUMS-win7-x64.txt -Encoding ascii
 
       - name: 上传 Windows 产物
+        id: packages
         uses: actions/upload-artifact@v4
         with:
           name: pantry-win7-x64
@@ -306,8 +265,15 @@ jobs:
             release/Teahouse-*-win-x64-portable.exe
             release/SHA256SUMS-win7-x64.txt
 
+      - name: 提供本平台测试包
+        shell: bash
+        env:
+          ZIP_URL: ${{ steps.packages.outputs.artifact-url }}
+        run: echo "[下载 Windows x64 测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
+
   windows7-ia32:
     name: Windows 7 ia32（32 位）
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows'
     runs-on: windows-2022
     steps:
       - name: 拉取源码
@@ -315,44 +281,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 安装 Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "18"
-          cache: npm
+      - uses: ./.github/actions/build-cache
 
       - name: 校验版本与 tag 一致性
-        run: npm run check:version
-
-      - name: 缓存 Electron 与打包工具下载
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ env.ELECTRON_CACHE }}
-            ${{ env.ELECTRON_BUILDER_CACHE }}
-          key: downloads-v1-${{ github.job }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: downloads-v1-${{ github.job }}-
+        run: node scripts/check-version-consistency.mjs
 
       - name: 安装 npm 依赖
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: 五连验证
-        shell: pwsh
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          function Invoke-Checked {
-            param([string]$Command, [string[]]$Arguments)
-            & $Command @Arguments
-            if ($LASTEXITCODE -ne 0) {
-              exit $LASTEXITCODE
-            }
-          }
-
-          Invoke-Checked npm @('test')
-          Invoke-Checked npm @('run', 'test:db')
-          Invoke-Checked npm @('run', 'typecheck')
-          Invoke-Checked npm @('run', 'build')
-          Invoke-Checked npx @('--no-install', 'cross-env', 'PANTRY_SMOKE=1', 'electron', '.')
+          set -euo pipefail
+          node scripts/ci-verify.mjs
+          PANTRY_SMOKE=1 node_modules/.bin/electron .
 
       # npm ci 的 postinstall 先生成 runner 可执行的 x64 native 模块，五连验证完成后
       # 再明确重建为 ia32；electron-builder 已关闭 npmRebuild，打包时会原样带入该模块。
@@ -365,32 +307,8 @@ jobs:
           node scripts/check-native-win-arch.cjs node_modules/better-sqlite3/build/Release/better_sqlite3.node ia32
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: 构建 Win7 ia32 产物
-        run: npx --no-install electron-builder --win nsis:ia32 portable:ia32 --publish never
-
-      - name: 安装用于成品界面测试的 Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: 使用 Windows 文件剪贴板在成品聊天窗口发送文件
-        shell: pwsh
-        run: |
-          $bundle = 'release/win-ia32-unpacked'
-          node scripts/test-nwt-desktop-images.mjs "$bundle/Teahouse.exe" "$bundle/resources/nwt"
-
-      - name: 校验打包后的 ia32 native 模块
-        shell: pwsh
-        run: |
-          $native = Get-ChildItem release -Recurse -Filter better_sqlite3.node | Where-Object {
-            $_.FullName -like '*win-ia32-unpacked*'
-          } | Select-Object -First 1
-          if (-not $native) {
-            Get-ChildItem release -Recurse | Select-Object FullName
-            throw "未找到 Win32 ia32 解包产物中的 better_sqlite3.node。"
-          }
-          node scripts/check-native-win-arch.cjs $native.FullName ia32
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 打包 Win7 ia32 并测试成品剪贴板及数据库架构
+        run: node scripts/ci-package-windows.mjs ia32
 
       - name: 生成 SHA-256 清单
         shell: pwsh
@@ -409,6 +327,7 @@ jobs:
           $lines | Set-Content release/SHA256SUMS-win7-ia32.txt -Encoding ascii
 
       - name: 上传 Windows ia32 产物
+        id: packages
         uses: actions/upload-artifact@v4
         with:
           name: pantry-win7-ia32
@@ -419,8 +338,15 @@ jobs:
             release/Teahouse-*-win-ia32-portable.exe
             release/SHA256SUMS-win7-ia32.txt
 
+      - name: 提供本平台测试包
+        shell: bash
+        env:
+          ZIP_URL: ${{ steps.packages.outputs.artifact-url }}
+        run: echo "[下载 Windows 32 位 测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
+
   macos:
     name: macOS ${{ matrix.arch }}
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -436,26 +362,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 安装 Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "18"
-          cache: npm
+      - uses: ./.github/actions/build-cache
 
       - name: 校验版本与 tag 一致性
-        run: npm run check:version
-
-      - name: 缓存 Electron 与打包工具下载
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ env.ELECTRON_CACHE }}
-            ${{ env.ELECTRON_BUILDER_CACHE }}
-          key: downloads-v1-${{ github.job }}-${{ matrix.arch }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: downloads-v1-${{ github.job }}-${{ matrix.arch }}-
+        run: node scripts/check-version-consistency.mjs
 
       - name: 安装 npm 依赖
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: 为本机协议测试配置三个回环地址
         run: |
@@ -466,29 +379,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npm test
-          npm run test:db
-          npm run typecheck
-          npm run build
+          node scripts/ci-verify.mjs
           npx --no-install cross-env PANTRY_SMOKE=1 electron .
 
-      - name: 构建 macOS 安装包
-        run: bash scripts/ci-package-macos.sh ${{ matrix.arch }}
-
-      - name: 安装用于成品界面测试的 Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: 用打包后的 Mac 聊天窗口接收并显示剪贴板截图
-        run: |
-          apps=(release/mac*/Teahouse.app)
-          node scripts/test-nwt-desktop-images.mjs "${apps[0]}/Contents/MacOS/Teahouse" "${apps[0]}/Contents/Resources/nwt"
-
-      - name: 验证首次启用、端口冲突和重启后的兼容设置
-        run: |
-          apps=(release/mac*/Teahouse.app)
-          node scripts/test-nwt-optin-ui.mjs "${apps[0]}/Contents/MacOS/Teahouse" "$RUNNER_TEMP/nwt-ui"
+      - name: 打包 macOS 并测试成品剪贴板及兼容设置
+        run: bash scripts/ci-package-macos.sh ${{ matrix.arch }} --test-ui
 
       - name: 生成 SHA-256 清单
         shell: bash
@@ -505,6 +400,7 @@ jobs:
           shasum -a 256 "${files[@]}" > SHA256SUMS-mac-${{ matrix.arch }}.txt
 
       - name: 上传 macOS 产物
+        id: packages
         uses: actions/upload-artifact@v4
         with:
           name: pantry-mac-${{ matrix.arch }}
@@ -515,9 +411,17 @@ jobs:
             release/Teahouse-*-mac-${{ matrix.arch }}.zip
             release/SHA256SUMS-mac-${{ matrix.arch }}.txt
 
+      - name: 提供本平台测试包
+        shell: bash
+        env:
+          ZIP_URL: ${{ steps.packages.outputs.artifact-url }}
+        run: echo "[下载 macOS ${{ matrix.arch }} 测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
+
   publish-nwt-test:
     name: 发布内网通兼容测试包
-    if: github.ref == 'refs/heads/codex/nwt-compat-lab' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[nwt-release]'))
+    if: >-
+      github.ref == 'refs/heads/codex/nwt-compat-lab' &&
+      (inputs.platform == 'all' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[nwt-release]')))
     needs: [linux-debian10-uos20-x64, linux-debian10-uos20-arm64, windows7-x64, windows7-ia32, macos]
     runs-on: ubuntu-22.04
     concurrency:
@@ -553,7 +457,9 @@ jobs:
       - windows7-x64
       - windows7-ia32
       - macos
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: >-
+      (github.event_name == 'push' || inputs.platform == 'all') &&
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     steps:
       - name: 拉取源码（获取完整提交历史与 tag）
         uses: actions/checkout@v4

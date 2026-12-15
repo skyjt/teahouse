@@ -1,0 +1,43 @@
+name: Prepare release dependencies
+description: Reuse verified downloads across app versions and keep native builds architecture-specific.
+runs:
+  using: composite
+  steps:
+    # Linux 保留 Debian 10 容器的 Node 18。Windows 和 macOS 构建与成品测试共用 Node 22。
+    - if: runner.os != 'Linux'
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+
+    - name: 计算依赖指纹
+      id: deps
+      shell: bash
+      run: |
+        hash=$(node scripts/ci-cache-key.mjs)
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+        # GitHub 的 Electron 标签带 v。显式配置镜像时 app-builder 不会补这个前缀。
+        version=$(node -p "require('./package.json').build.electronVersion")
+        echo "ELECTRON_CUSTOM_DIR=v$version" >> "$GITHUB_ENV"
+        echo "npm_config_electron_mirror=$ELECTRON_MIRROR" >> "$GITHUB_ENV"
+        echo "npm_config_electron_builder_binaries_mirror=$ELECTRON_BUILDER_BINARIES_MIRROR" >> "$GITHUB_ENV"
+
+    # 不同 tag 之间看不到对方写入的缓存。tag 只读默认分支的下载缓存。
+    - if: github.ref_type == 'tag'
+      uses: actions/cache/restore@v4
+      with:
+        path: .cache/downloads
+        key: downloads-v2-${{ github.job }}-${{ runner.arch }}-${{ steps.deps.outputs.hash }}-${{ hashFiles('scripts/prepare-nwt-native.py') }}
+        restore-keys: downloads-v2-${{ github.job }}-${{ runner.arch }}-
+
+    - if: github.ref_type != 'tag'
+      uses: actions/cache@v4
+      with:
+        path: .cache/downloads
+        key: downloads-v2-${{ github.job }}-${{ runner.arch }}-${{ steps.deps.outputs.hash }}-${{ hashFiles('scripts/prepare-nwt-native.py') }}
+        restore-keys: downloads-v2-${{ github.job }}-${{ runner.arch }}-
+
+    - if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: .cache/linux-native
+        key: sqlite-buster-v1-${{ github.job }}-${{ runner.arch }}-${{ steps.deps.outputs.hash }}-${{ hashFiles('scripts/ci-install-linux.sh', 'scripts/rebuild-linux-native.sh', 'scripts/check-native-glibc.cjs') }}

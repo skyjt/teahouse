@@ -14,7 +14,8 @@ from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
-CACHE = ROOT / "node_modules" / ".cache" / "nwt"
+# CI restores downloads before npm ci, which removes the local node_modules cache.
+CACHE = Path(os.environ.get("NWT_DOWNLOAD_CACHE") or ROOT / "node_modules" / ".cache" / "nwt")
 ENET = "2662c0de09e36f2a2030ccc2c528a3e4c9e8138a"
 SOURCES = "callbacks compress host list packet peer protocol".split()
 STANDALONE = "20261201"

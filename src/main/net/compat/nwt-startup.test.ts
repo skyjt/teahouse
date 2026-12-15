@@ -2,6 +2,7 @@ import { createSocket, type Socket as UdpSocket } from 'node:dgram'
 import { createServer, type Server } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NwtSession } from './nwt'
+import { bindLoopbackPeer } from './test/loopback-peer'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn() })
@@ -14,7 +15,15 @@ function closeTcp(server: Server): Promise<void> {
   return new Promise(resolve => server.close(() => resolve()))
 }
 
-async function bindUdp(port = 0): Promise<UdpSocket> {
+// Windows may hand UDP a port excluded for TCP. Probe both transports on 127.0.0.1
+// and retain the peer on 127.0.0.2 so parallel compatibility fixtures avoid this port.
+async function sessionPort(): Promise<number> {
+  const peer = await bindLoopbackPeer()
+  cleanup.push(() => closeUdp(peer))
+  return peer.address().port
+}
+
+async function bindUdp(port: number): Promise<UdpSocket> {
   const socket = createSocket('udp4')
   await new Promise<void>((resolve, reject) => {
     socket.once('error', reject)
@@ -54,8 +63,8 @@ function sessionFor(port: number): NwtSession {
 
 describe('legacy compatibility atomic startup', () => {
   it('fails closed on a UDP collision without leaking the primary socket, then retries cleanly', async () => {
-    const blocker = await bindUdp()
-    const port = blocker.address().port
+    const port = await sessionPort()
+    const blocker = await bindUdp(port)
     const session = sessionFor(port)
     await session.setEnabled(true)
     expect(session.snapshot()).toMatchObject({ running: false, error: 'port-busy' })
@@ -75,9 +84,7 @@ describe('legacy compatibility atomic startup', () => {
   })
 
   it('fails closed on a TCP collision after UDP acquisition and releases every acquired handle', async () => {
-    const reservation = await bindUdp()
-    const port = reservation.address().port
-    await closeUdp(reservation)
+    const port = await sessionPort()
     const blocker = await listenTcp(port)
     const session = sessionFor(port)
 
@@ -94,9 +101,7 @@ describe('legacy compatibility atomic startup', () => {
   })
 
   it('detaches the startup error listener and cleans up after a post-bind socket failure', async () => {
-    const reservation = await bindUdp()
-    const port = reservation.address().port
-    await closeUdp(reservation)
+    const port = await sessionPort()
     const session = sessionFor(port)
     await session.setEnabled(true)
     expect(session.snapshot().running).toBe(true)

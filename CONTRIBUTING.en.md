@@ -127,13 +127,17 @@ Keep `package.json`, the root and top-level versions in `package-lock.json`, the
 
 ## Packaging and releases
 
-`.github/workflows/release.yml` builds and validates:
+In GitHub Actions, select **构建发布包 → Run workflow** and choose the branch to test. The default `all` builds all six targets. To test one operating system, choose `linux` (Debian 10 / UOS 20 x64 and arm64), `windows` (x64 and 32-bit) or `macos` (Apple Silicon and Intel). Once a job passes, sign in to GitHub and use the link in the run summary to download its packages and SHA-256 manifest. Single-platform runs never publish a release.
 
-- Windows 7 SP1+ x64 and ia32: NSIS and portable executables;
-- Debian 10 / UOS 20 x64 and arm64: deb and AppImage;
-- macOS Apple Silicon: dmg and zip.
+To build just the Windows packages on the current branch after pushing it, run the following from the repository root.
 
-After a push to `main`, once every platform builds and the artifact counts, versions and SHA-256 digests match, the workflow creates an annotated `v<version>` tag from `package.json` and publishes a GitHub Release; publication is skipped if that tag already exists remotely. Pushing a `v*` tag still creates or updates the Release, and the tag must match the package version. Manual dispatch publishes only on a `v*` tag. Publishing jobs run serially; builds remain unrestricted and are not canceled. Platform packages still require smoke tests on the target operating systems before a production rollout.
+```bash
+gh workflow run release.yml --ref "$(git branch --show-current)" -f platform=windows
+```
+
+Pushes to `main` and `v*` tags build every target. Publishing requires 12 packages and 6 matching SHA-256 manifests. A push to `main` creates an annotated tag from the package version unless that tag already exists, in which case publication is skipped. Version tags must match the package version. A full manual build on a version tag can create or update that release. The Neiwangtong test branch retains its separate prerelease process.
+
+Smoke-test the packages on the target systems, especially Windows 7 SP1, Debian 10 and UOS 20.
 
 ## Troubleshooting
 

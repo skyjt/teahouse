@@ -334,11 +334,15 @@ electron-builder settings:
 |---|---|---|
 | Windows | NSIS and portable | x64 and ia32; Windows 7 SP1+ |
 | Linux | deb and AppImage | x64 and arm64; Debian 10 / UOS 20 glibc baseline |
-| macOS | dmg and zip | Apple Silicon arm64 |
+| macOS | dmg and zip | Apple Silicon arm64 and Intel x64 |
 
 `productName` is ASCII `Teahouse` for safe installation paths while platform display/shortcut names use 茶话间. Linux packaging disables hard-link copy optimization and validates that the deb archive has no cross-directory hard link or Chinese installation path.
 
-GitHub Actions runs five platform jobs. Each validates package/tag versions, installs exact dependencies, rebuilds/checks native binaries, runs the standard five checks, builds artifacts, and emits SHA-256 manifests. A tag-triggered publish job downloads all artifacts, verifies artifact versions, generates bilingual release headings and package guidance, and creates/updates the GitHub Release with write permission limited to that job.
+GitHub Actions runs six builds. Windows and macOS use Node 22 for CI and Linux uses the Debian 10 Node 18 container. The application runtime stays pinned. Each job runs npm ci and reuses downloaded dependencies across app version bumps. Linux restores a separate SQLite binary only for the exact platform, toolchain, dependency and build script fingerprint. It checks the ELF architecture, GLIBC limit and Electron database load before reuse. Any mismatch triggers a rebuild.
+
+Type checking runs alongside tests. The database check and application build write to the same output directory in sequence. Windows and macOS run packaged tests on a separate copy while archiving. Desktop tests sharing the clipboard run one at a time. Both tasks must pass before upload.
+
+Manual runs can target one operating system for testing. Each completed job provides an artifact link. Publishing requires all six builds and verifies 12 packages against 6 SHA-256 manifests.
 
 `package.json` is the version source. `package-lock.json`, `v<version>` tag, and every `Teahouse-<version>-...` artifact must match. Documentation/refinement increments patch; user-visible features increment minor and reset patch.
 

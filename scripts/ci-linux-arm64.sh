@@ -18,10 +18,7 @@ rm -rf /var/lib/apt/lists/*
 
 bash scripts/ci-install-linux.sh
 
-npm test
-npm run test:db
-npm run typecheck
-npm run build
+node scripts/ci-verify.mjs
 # CI 容器以 root 运行，Electron 启动冒烟需关闭 Chromium sandbox；应用运行时安全配置不变。
 xvfb-run -a npx --no-install cross-env PANTRY_SMOKE=1 electron . --no-sandbox
 
@@ -32,7 +29,7 @@ else
   gem install --no-document ffi -v 1.15.5
   gem install --no-document fpm -v 1.9.3
 fi
-USE_SYSTEM_FPM=true USE_HARD_LINKS=false npx --no-install electron-builder --linux deb:arm64 AppImage:arm64 --publish never
+USE_SYSTEM_FPM=true USE_HARD_LINKS=false npx --no-install electron-builder --config.electronDist=node_modules/electron/dist --linux deb:arm64 AppImage:arm64 --publish never
 
 deb=$(ls release/Teahouse-*-linux-arm64.deb)
 verify=$(mktemp -d)
