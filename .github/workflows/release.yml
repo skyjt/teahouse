@@ -139,7 +139,7 @@ jobs:
         shell: bash
         env:
           ZIP_URL: ${{ steps.packages.outputs.artifact-url }}
-        run: echo "[下载 UOS 20 x64测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "[下载 UOS 20 x64 测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
 
   linux-debian10-uos20-arm64:
     name: Debian 10 / UOS 20 arm64
@@ -207,7 +207,7 @@ jobs:
         shell: bash
         env:
           ZIP_URL: ${{ steps.packages.outputs.artifact-url }}
-        run: echo "[下载 UOS 20 ARM64测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "[下载 UOS 20 ARM64 测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
 
   windows7-x64:
     name: Windows 7 x64
@@ -269,7 +269,7 @@ jobs:
         shell: bash
         env:
           ZIP_URL: ${{ steps.packages.outputs.artifact-url }}
-        run: echo "[下载 Windows x64测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "[下载 Windows x64 测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
 
   windows7-ia32:
     name: Windows 7 ia32（32 位）
@@ -342,7 +342,7 @@ jobs:
         shell: bash
         env:
           ZIP_URL: ${{ steps.packages.outputs.artifact-url }}
-        run: echo "[下载 Windows 32 位测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "[下载 Windows 32 位 测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
 
   macos:
     name: macOS ${{ matrix.arch }}
@@ -415,7 +415,7 @@ jobs:
         shell: bash
         env:
           ZIP_URL: ${{ steps.packages.outputs.artifact-url }}
-        run: echo "[下载 macOS ${{ matrix.arch }}测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "[下载 macOS ${{ matrix.arch }} 测试包及 SHA-256 清单]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
 
   publish-nwt-test:
     name: 发布内网通兼容测试包

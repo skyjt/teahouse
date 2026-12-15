@@ -15,6 +15,11 @@ runs:
       run: |
         hash=$(node scripts/ci-cache-key.mjs)
         echo "hash=$hash" >> "$GITHUB_OUTPUT"
+        # GitHub 的 Electron 标签带 v。显式配置镜像时 app-builder 不会补这个前缀。
+        version=$(node -p "require('./package.json').build.electronVersion")
+        echo "ELECTRON_CUSTOM_DIR=v$version" >> "$GITHUB_ENV"
+        echo "npm_config_electron_mirror=$ELECTRON_MIRROR" >> "$GITHUB_ENV"
+        echo "npm_config_electron_builder_binaries_mirror=$ELECTRON_BUILDER_BINARIES_MIRROR" >> "$GITHUB_ENV"
 
     # 不同 tag 之间看不到对方写入的缓存。tag 只读默认分支的下载缓存。
     - if: github.ref_type == 'tag'
