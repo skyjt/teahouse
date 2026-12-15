@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 // Exercise the actual bash control flow without requiring macOS or building Electron.
-function run(arch, { ui = true, busy = false, fail = '' } = {}) {
+function run(arch, { ui = true, busy = false, zip = 'missing', fail = '' } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'mac package-'))
   try {
     const stub = `#!/usr/bin/env bash
@@ -14,24 +14,51 @@ step() {
   echo "$1" >> events
   if [[ "$FAIL" == "$1" ]]; then exit 7; fi
 }
+write_zip() {
+  python3 - "$archive" "$1" <<'PY'
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+path, kind = Path(sys.argv[1]), sys.argv[2]
+with ZipFile(path, "w") as package:
+    if kind != "no-app":
+        package.writestr("Teahouse.app/Contents/MacOS/Teahouse", "wrong" if kind == "wrong-app" else "app")
+    package.writestr("Teahouse.app/Contents/Resources/data", "good")
+if kind == "corrupt":
+    path.write_bytes(path.read_bytes().replace(b"good", b"oops"))
+PY
+}
 case "$(basename "$0")" in
   npx)
+    archive="release/Teahouse-test-mac-$ARCH.zip"
     app=release/mac/Teahouse.app
     if [[ "$ARCH" == arm64 ]]; then app=release/mac-arm64/Teahouse.app; fi
     case "$*" in
       *"--mac dir --$ARCH --config.electronDist=node_modules/electron/dist")
         step build
         mkdir -p "$app/Contents/MacOS"
-        touch "$app/Contents/MacOS/Teahouse"
+        printf app > "$app/Contents/MacOS/Teahouse"
         chmod +x "$app/Contents/MacOS/Teahouse"
+        if [[ "$ZIP_STATE" == stale ]]; then write_zip valid; fi
         exit 0 ;;
       *"--mac --$ARCH --prepackaged $app")
         step archive
-        if [[ "$BUSY" == true ]]; then echo 'hdiutil detach: Resource busy'; exit 1; fi ;;
-      *"--mac zip --$ARCH --prepackaged $app") step retry ;;
+        if [[ "$BUSY" == true ]]; then
+          if [[ "$ZIP_STATE" != missing && "$ZIP_STATE" != stale ]]; then write_zip "$ZIP_STATE"; fi
+          echo 'hdiutil detach: Resource busy'
+          exit 1
+        fi ;;
+      *"--mac zip --$ARCH --prepackaged $app")
+        step retry
+        [[ ! -e "$archive" ]]
+        write_zip valid
+        exit 0 ;;
       *) exit 2 ;;
     esac
-    if [[ "$FAIL" != missing-zip ]]; then echo zip > "release/Teahouse-test-mac-$ARCH.zip"; fi ;;
+    if [[ "$FAIL" != missing-zip ]]; then write_zip valid; fi ;;
+  osascript)
+    [[ "$*" == '-l JavaScript -e ObjC.import("AppKit"); $.NSPasteboard.generalPasteboard.changeCount' ]]
+    step warmup ;;
   ditto) step copy; cp -R "$1" "$2" ;;
   hdiutil) step "$1"; echo "$*" >> events ;;
   node)
@@ -45,12 +72,12 @@ case "$(basename "$0")" in
     esac ;;
 esac
 `
-    for (const cmd of ['node', 'npx', 'ditto', 'hdiutil']) {
+    for (const cmd of ['node', 'npx', 'ditto', 'hdiutil', 'osascript']) {
       writeFileSync(join(cwd, cmd), stub, { mode: 0o755 })
     }
     const result = spawnSync('bash', [resolve('scripts/ci-package-macos.sh'), arch, ...(ui ? ['--test-ui'] : [])], {
       cwd, encoding: 'utf8', timeout: 10000,
-      env: { ...process.env, PATH: cwd + ':' + process.env.PATH, TMPDIR: cwd, RUNNER_TEMP: cwd, ARCH: arch, BUSY: String(busy), FAIL: fail }
+      env: { ...process.env, PATH: cwd + ':' + process.env.PATH, TMPDIR: cwd, RUNNER_TEMP: cwd, ARCH: arch, BUSY: String(busy), ZIP_STATE: zip, FAIL: fail }
     })
     if (result.error) throw result.error
     return { status: result.status, events: readFileSync(join(cwd, 'events'), 'utf8') }
@@ -64,6 +91,7 @@ describe.skipIf(process.platform === 'win32')('macOS 成品打包', () => {
     const { status, events } = run('x64', { ui: false })
     expect(status).toBe(0)
     expect(events).toMatch(/^build\narchive\nverify\n/)
+    expect(events).not.toContain('warmup')
     expect(events).not.toContain('images')
   })
 
@@ -71,7 +99,7 @@ describe.skipIf(process.platform === 'win32')('macOS 成品打包', () => {
     const { status, events } = run('arm64')
     expect(status).toBe(0)
     expect(events).toMatch(/build.*archive.*verify/s)
-    expect(events).toMatch(/build.*copy.*images.*optin/s)
+    expect(events).toMatch(/build.*copy.*warmup.*images.*optin/s)
     expect(events).not.toContain('retry')
   })
 
@@ -84,10 +112,24 @@ describe.skipIf(process.platform === 'win32')('macOS 成品打包', () => {
     expect(events).toMatch(/images.*optin/s)
   })
 
-  it.each(['build', 'archive', 'verify', 'missing-zip', 'copy', 'images', 'optin', 'retry', 'create'])('%s 失败会阻止发布', fail => {
+  it('镜像忙时复用本轮完整且包含对应主程序的 ZIP', () => {
+    const { status, events } = run('x64', { busy: true, zip: 'valid' })
+    expect(status).toBe(0)
+    expect(events).not.toContain('retry')
+    expect(events).toMatch(/archive.*create.*verify/s)
+  })
+
+  it.each(['stale', 'no-app', 'wrong-app', 'corrupt'])('镜像忙时重建不符合要求的 ZIP (%s)', zip => {
+    const { status, events } = run('x64', { busy: true, zip })
+    expect(status).toBe(0)
+    expect(events).toMatch(/archive.*retry.*create.*verify/s)
+  })
+
+  it.each(['build', 'archive', 'verify', 'missing-zip', 'copy', 'warmup', 'images', 'optin', 'retry', 'create'])('%s 失败会阻止发布', fail => {
     const { status, events } = run('x64', { fail, busy: ['retry', 'create'].includes(fail) })
     expect(status).toBe(fail === 'build' ? 7 : 1)
     if (fail === 'archive') expect(events).not.toContain('retry')
+    if (fail === 'warmup') expect(events).not.toContain('images')
     if (fail === 'images') expect(events).not.toContain('optin')
     if (fail === 'build') expect(events).toBe('build\n')
   })
