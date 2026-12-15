@@ -19,7 +19,11 @@ version=$(node -p "require('./package.json').version")
 image="release/Teahouse-$version-mac-$arch.dmg"
 
 # Build once, including afterPack's native runtime checks and any signing.
-"${builder[@]}" --mac dir "--$arch"
+build=("${builder[@]}" --mac dir "--$arch")
+if [[ "$arch" == "$(node -p 'process.arch')" ]]; then
+  build+=(--config.electronDist=node_modules/electron/dist)
+fi
+"${build[@]}"
 test -x "$app/Contents/MacOS/Teahouse"
 
 package_archives() {

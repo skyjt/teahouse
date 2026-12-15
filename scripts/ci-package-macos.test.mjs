@@ -19,7 +19,7 @@ case "$(basename "$0")" in
     app=release/mac/Teahouse.app
     if [[ "$ARCH" == arm64 ]]; then app=release/mac-arm64/Teahouse.app; fi
     case "$*" in
-      *"--mac dir --$ARCH")
+      *"--mac dir --$ARCH --config.electronDist=node_modules/electron/dist")
         step build
         mkdir -p "$app/Contents/MacOS"
         touch "$app/Contents/MacOS/Teahouse"
@@ -35,6 +35,7 @@ case "$(basename "$0")" in
   ditto) step copy; cp -R "$1" "$2" ;;
   hdiutil) step "$1"; echo "$*" >> events ;;
   node)
+    if [[ "$1" == -p && "$2" == process.arch ]]; then echo "$ARCH"; exit 0; fi
     if [[ "$1" == -p ]]; then echo test; exit 0; fi
     [[ "$2" == "$TMPDIR/"* && -x "$2" ]]
     case "$1" in

@@ -34,16 +34,16 @@ describe('并行验证', () => {
       seen.push(args.join(' '))
       if (args[1] === 'typecheck') await types
     })
-    expect(seen).toEqual(['run typecheck', 'test'])
+    expect(seen).toEqual(['run typecheck', 'test -- --pool=vmThreads'])
     resume()
     await checked
-    expect(seen).toEqual(['run typecheck', 'test', 'run test:db', 'run build'])
+    expect(seen).toEqual(['run typecheck', 'test -- --pool=vmThreads', 'run test:db', 'run build'])
   })
 
   it.each(['typecheck', 'test', 'test:db', 'build'])('%s 失败会阻止打包', async failed => {
     const seen = []
     await expect(verify(async args => {
-      const step = args.at(-1)
+      const step = args[0] === 'test' ? 'test' : args.at(-1)
       seen.push(step)
       if (step === failed) throw new Error(step)
     })).rejects.toThrow('CI verification failed')

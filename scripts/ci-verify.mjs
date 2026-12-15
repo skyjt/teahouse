@@ -21,7 +21,8 @@ export async function verify(run = npm) {
   const results = await Promise.allSettled([
     run(['run', 'typecheck']),
     (async () => {
-      await run(['test'])
+      // 每个测试文件仍有独立的 VM 上下文，复用工作线程以减少进程启动开销。
+      await run(['test', '--', '--pool=vmThreads'])
       await run(['run', 'test:db'])
       await run(['run', 'build'])
     })()

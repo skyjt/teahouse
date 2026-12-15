@@ -39,7 +39,9 @@ async function testDesktop() {
 }
 
 // The directory build performs afterPack and app signing. Both installers reuse it.
-await run(builder, '--win', '--dir', `--${arch}`, '--publish', 'never')
+// The Win32 job runs on x64, so only the native target can reuse npm's checked distribution.
+const runtime = process.arch === arch ? ['--config.electronDist=node_modules/electron/dist'] : []
+await run(builder, '--win', '--dir', `--${arch}`, '--publish', 'never', ...runtime)
 checkNativeWinArch(join(bundle, 'resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node'), arch)
 
 const results = await Promise.allSettled([

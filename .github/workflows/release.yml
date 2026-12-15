@@ -85,7 +85,7 @@ jobs:
           # 决议 #60：禁用打包硬链接优化 —— deb 归档内跨 /usr 与 /opt 的硬链接
           # 条目会让 UOS 深度安装器解包失败（"断开的管道"）。
           USE_HARD_LINKS: "false"
-        run: npx --no-install electron-builder --linux deb:x64 AppImage:x64 --publish never
+        run: npx --no-install electron-builder --config.electronDist=node_modules/electron/dist --linux deb:x64 AppImage:x64 --publish never
 
       - name: 校验 Linux 打包 native 模块 glibc 基线
         run: node scripts/check-native-glibc.cjs

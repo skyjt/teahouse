@@ -99,8 +99,17 @@ pantry/
 
 ## 打包与发布
 
-- GitHub Actions `release.yml`：构建 Windows 7 x64、Debian 10 / UOS 20 x64 等产物并上传；推送 `main` 后，全部平台构建通过，并核对安装包数量、版本与 SHA-256 后，按 `package.json` 版本创建带注释的 `v<version>` tag 并发布 Release；远端已有该 tag 则跳过发布。推送 `v*` tag 仍会创建或更新 Release，tag 必须与包版本一致；手动触发仅在 `v*` tag 上发布。发布任务串行执行，构建不受限制且不会被取消。
-- 各平台产物仍需在对应真机 / VM 上冒烟验证（Win7 SP1 x64、Debian 10 / UOS 20）。
+在 GitHub Actions 选择「构建发布包 → Run workflow」，选择要测试的分支。默认的 `all` 同时构建六个架构。只测一个系统时，按需选择 `linux`（UOS 20 / Debian 10 x64 和 ARM64）、`windows`（x64 和 32 位）或 `macos`（Apple Silicon 和 Intel）。每个任务通过后，登录 GitHub 即可在运行摘要下载对应的测试包和 SHA-256 清单，无需等待其他平台。单平台构建不发布版本。
+
+也可以在仓库根目录使用 GitHub CLI。例如，只构建当前远端分支的 Windows 测试包。
+
+```bash
+gh workflow run release.yml --ref "$(git branch --show-current)" -f platform=windows
+```
+
+推送 `main` 或 `v*` 标签仍会构建所有平台。发布前核对 12 个安装包及 6 份 SHA-256 清单。推送 `main` 时按 `package.json` 版本创建带注释的标签，远端已有相同标签时跳过发布。版本标签必须与包版本一致。手动在版本标签上运行完整构建时，可创建或更新对应的 Release。内网通专项测试分支沿用独立的预发布流程。
+
+安装包还要在目标系统上检查，尤其是 Win7 SP1、Debian 10 和 UOS 20。
 
 ## 常见问题
 

@@ -29,7 +29,7 @@ else
   gem install --no-document ffi -v 1.15.5
   gem install --no-document fpm -v 1.9.3
 fi
-USE_SYSTEM_FPM=true USE_HARD_LINKS=false npx --no-install electron-builder --linux deb:arm64 AppImage:arm64 --publish never
+USE_SYSTEM_FPM=true USE_HARD_LINKS=false npx --no-install electron-builder --config.electronDist=node_modules/electron/dist --linux deb:arm64 AppImage:arm64 --publish never
 
 deb=$(ls release/Teahouse-*-linux-arm64.deb)
 verify=$(mktemp -d)
