@@ -383,6 +383,9 @@ jobs:
           npx --no-install cross-env PANTRY_SMOKE=1 electron .
 
       - name: 打包 macOS 并测试成品剪贴板及兼容设置
+        env:
+          # 仍使用 Deflate ZIP 和 UDZO 镜像。默认 ZIP 7 级在 Intel 上比 5 级慢很多。
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: "5"
         run: bash scripts/ci-package-macos.sh ${{ matrix.arch }} --test-ui
 
       - name: 生成 SHA-256 清单
