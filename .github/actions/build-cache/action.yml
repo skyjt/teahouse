@@ -26,14 +26,14 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: .cache/downloads
-        key: downloads-v2-${{ github.job }}-${{ runner.arch }}-${{ steps.deps.outputs.hash }}
+        key: downloads-v2-${{ github.job }}-${{ runner.arch }}-${{ steps.deps.outputs.hash }}-${{ hashFiles('scripts/prepare-nwt-native.py') }}
         restore-keys: downloads-v2-${{ github.job }}-${{ runner.arch }}-
 
     - if: github.ref_type != 'tag'
       uses: actions/cache@v4
       with:
         path: .cache/downloads
-        key: downloads-v2-${{ github.job }}-${{ runner.arch }}-${{ steps.deps.outputs.hash }}
+        key: downloads-v2-${{ github.job }}-${{ runner.arch }}-${{ steps.deps.outputs.hash }}-${{ hashFiles('scripts/prepare-nwt-native.py') }}
         restore-keys: downloads-v2-${{ github.job }}-${{ runner.arch }}-
 
     - if: runner.os == 'Linux'

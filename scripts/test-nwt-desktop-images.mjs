@@ -16,7 +16,11 @@ let app, peer, socket, sequence = 0
 
 async function until(check, message) {
   for (let i = 0; i < 200; i++) {
-    if (app?.exitCode != null || peer?.exitCode != null) throw Error('Clipboard test process exited early')
+    for (const [name, child] of [['desktop', app], ['peer', peer]]) {
+      if (child?.exitCode != null || child?.signalCode != null) {
+        throw Error(`Clipboard test ${name} exited early (${child.exitCode ?? child.signalCode}) while waiting: ${message}`)
+      }
+    }
     const result = await check()
     if (result) return result
     await pause(250)

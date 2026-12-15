@@ -27,30 +27,26 @@ function run(script, ...args) {
   })
 }
 
-async function testDesktop() {
-  // Run only the copy so clipboard tests cannot lock or change files being archived.
-  const copy = await mkdtemp(join(tmpdir(), 'teahouse-win-'))
-  try {
-    await cp(bundle, copy, { recursive: true })
-    await run('scripts/test-nwt-desktop-images.mjs', join(copy, 'Teahouse.exe'), join(copy, 'resources', 'nwt'))
-  } finally {
-    await rm(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
-  }
-}
-
 // The directory build performs afterPack and app signing. Both installers reuse it.
 // The Win32 job runs on x64, so only the native target can reuse npm's checked distribution.
 const runtime = process.arch === arch ? ['--config.electronDist=node_modules/electron/dist'] : []
 await run(builder, '--win', '--dir', `--${arch}`, '--publish', 'never', ...runtime)
 checkNativeWinArch(join(bundle, 'resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node'), arch)
 
-const results = await Promise.allSettled([
-  run(builder, '--win', `nsis:${arch}`, `portable:${arch}`, '--prepackaged', bundle, '--publish', 'never'),
-  testDesktop()
-])
-for (const result of results) {
-  if (result.status === 'rejected') {
-    console.error(result.reason)
-    process.exitCode = 1
+// NSIS may add resources/elevate.exe. Finish copying before it modifies the directory.
+const copy = await mkdtemp(join(tmpdir(), 'teahouse-win-'))
+try {
+  await cp(bundle, copy, { recursive: true })
+  const results = await Promise.allSettled([
+    run(builder, '--win', `nsis:${arch}`, `portable:${arch}`, '--prepackaged', bundle, '--publish', 'never'),
+    run('scripts/test-nwt-desktop-images.mjs', join(copy, 'Teahouse.exe'), join(copy, 'resources', 'nwt'))
+  ])
+  for (const result of results) {
+    if (result.status === 'rejected') {
+      console.error(result.reason)
+      process.exitCode = 1
+    }
   }
+} finally {
+  await rm(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
 }
