@@ -463,7 +463,7 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--line);
 }
 
-.main-window.linux .head {
+.inline-titlebar .head {
   --avatar-heading: 38px;
   height: var(--window-bar);
   margin-top: 0;
@@ -471,8 +471,8 @@ onUnmounted(() => {
   line-height: 1.25;
 }
 @media (max-width: 900px) {
-  .main-window.linux .head { gap: 6px; }
-  .main-window.linux .head-title { font-size: 17px; }
+  .inline-titlebar .head { gap: 6px; }
+  .inline-titlebar .head-title { font-size: 17px; }
 }
 
 .head-avatar, .head-icon {
@@ -519,10 +519,10 @@ onUnmounted(() => {
   color: var(--primary);
 }
 
-/* Linux 窗控占据标题栏右侧。窄窗将权限放在第二行，悬停仍能核对部门和状态。 */
+/* Windows / Linux 窗控占据标题栏右侧。窄窗将权限放在第二行，悬停仍能核对部门和状态。 */
 @media (max-width: 1024px) {
-  .main-window.linux .head-txt:has(.perm) .head-sub { display: none; }
-  .main-window.linux .perm {
+  .inline-titlebar .head-txt:has(.perm) .head-sub { display: none; }
+  .inline-titlebar .perm {
     grid-area: 2 / 1;
     margin: 0;
     padding: 0;

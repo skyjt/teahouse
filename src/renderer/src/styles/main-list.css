@@ -25,9 +25,9 @@
   padding: 42px 8px 14px 12px;
 }
 .list-heading.compact { padding-block: 40px 21px; }
-/* Linux 标题与头像、窗口按钮共用 64px 顶栏的中线。 */
-.main-window.linux .list-heading { padding-block: 20px 12px; }
-.main-window.linux .list-heading.compact { padding-block: 16px; }
+/* Windows / Linux 标题与头像、窗口按钮共用 64px 顶栏的中线。 */
+.inline-titlebar .list-heading { padding-block: 20px 12px; }
+.inline-titlebar .list-heading.compact { padding-block: 16px; }
 .chat-heading {
   position: absolute;
   width: 1px;

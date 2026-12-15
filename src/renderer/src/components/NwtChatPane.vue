@@ -716,7 +716,7 @@ function onKey(event: KeyboardEvent): void {
 .row.highlight .message-stack { border-radius: var(--radius-control); }
 .head .inline-action { flex: none; white-space: nowrap; }
 @container (max-width: 400px) {
-  .main-window.linux .head .inline-action { max-width: 7em; white-space: normal; line-height: 1.3; }
+  .inline-titlebar .head .inline-action { max-width: 7em; white-space: normal; line-height: 1.3; }
 }
 .bubble { margin: 0; }
 .bubble.image-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-2); font-size: var(--font-sm); }

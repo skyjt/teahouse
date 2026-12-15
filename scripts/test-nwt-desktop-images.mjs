@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { basename, join, resolve } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
+import checkMainHeader from './check-main-header.cjs'
 
 const [executable, runtime] = process.argv.slice(2).map(p => resolve(p))
 const profile = await mkdtemp(join(tmpdir(), 'nwt-clipboard-'))
@@ -296,6 +297,7 @@ try {
         mark.innerText === '通' && mark.offsetWidth === 16 && mark.offsetHeight === 16
     })
   })()`), 'The open conversation and its selected row must both identify the native Neiwangtong peer')
+  await checkMainHeader(evaluate)
   await command('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] })
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.nwt-row.active')).borderLeftWidth"), '2px')
   await command('Emulation.setEmulatedMedia', { features: [] })

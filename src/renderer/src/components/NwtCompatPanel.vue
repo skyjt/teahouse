@@ -77,7 +77,7 @@ function openNetworkSettings(): void { void api.openSettings('network') }
 </template>
 <style scoped>
 .nwt-pane { width: 100%; height: 100%; overflow: auto; color: var(--text-1); padding: 40px clamp(12px, 3vw, 32px) 24px; }
-.main-window.linux .nwt-pane { padding-top: 56px; }
+.inline-titlebar .nwt-pane { padding-top: 56px; }
 .panel-body { max-width: 620px; margin-inline: auto; }
 .nwt-head, .settings-link, form, .targets li, .actions, .status-line { display: flex; align-items: center; gap: 8px; }
 .nwt-head { gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }

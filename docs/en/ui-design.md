@@ -4,7 +4,7 @@
 
 | Field | Value |
 |---|---|
-| Current design | v2.09 · v0.83.1 Linux window borders and restore behavior |
+| Current design | v2.10 · v0.84.0 Main window header, chat and contact search |
 | Date | 2026-12-15 |
 | Main-window model | Three columns with Chat, Contacts, and File Cabinet tabs |
 | Authority | [ui-design.md](../ui-design.md) is the canonical UI and interaction record |
@@ -59,9 +59,9 @@ After setup, the content area for an empty conversation list shows **Start your 
 
 ### 2.2 Frameless desktop behavior
 
-Main and Settings windows use an immersive frameless layout. macOS keeps native traffic-light controls; Windows/Linux draw minimize, maximize/restore, and close controls. Windows and macOS keep a 32px drag area at the top. Linux uses pointer capture and keeps the 32px area in Settings. Full-screen overlays take precedence over these drag areas.
+Main and Settings windows use an immersive frameless layout. macOS keeps native traffic-light controls. Windows and Linux draw minimize, maximize/restore, and close controls. Windows and macOS use native drag regions. Linux uses pointer capture. The macOS main window and Settings on all platforms keep a 32px drag area at the top. Full-screen overlays take precedence over these drag areas.
 
-On Linux, the main window aligns the navigation avatar, search box, conversation title, actions and window controls in a single 64px row. The three window controls occupy the last 126px. Drag from the top 12px or a blank part of the header. Double-click there to maximize or restore the window. Buttons and inputs keep their entire hit areas. Pages without a heading, such as the welcome page and contact profiles, keep a 32px drag area above the content. In narrow windows, locating a history result puts the contact name and department on separate lines.
+On Windows and Linux, the main window aligns the navigation avatar, search box, conversation title, actions and window controls in a single 64px row. The three window controls occupy the last 126px. Drag from the top 12px or a blank part of the header, avoiding the window controls and system resize borders. Double-click there to maximize or restore the window. Buttons and inputs keep their entire hit areas. Pages without a heading, such as the welcome page and contact profiles, keep a 32px drag area above the content. In narrow windows, locating a history result puts the contact name and department on separate lines.
 
 In both regular and Neiwangtong chats, 38px list and header avatars have 9px corners. The 32px sender avatars in group messages have 8px corners. The presence dot stays outside the clipping mask.
 
@@ -171,7 +171,7 @@ Windows 7 uses a system-font `contenteditable` composer with non-editable 1.3em 
 
 ### 5.4 In-chat file cabinet panel
 
-The private-chat cabinet panel overlays a 320px right column and can coexist with the conversation. On Linux, both this panel and the group member panel open below the shared header. The cabinet panel includes the following controls.
+The private-chat cabinet panel overlays a 320px right column and can coexist with the conversation. On Windows and Linux, both this panel and the group member panel open below the shared header. The cabinet panel includes the following controls.
 
 1. peer avatar/name, current permission badge, Open in File Cabinet, and Close;
 2. parent/back, breadcrumb, and refresh controls;
@@ -327,11 +327,11 @@ Port inputs stay read-only until a modal explains that discovery, messaging, and
 
 The third main-window tab replaces the list and content columns while preserving the rail.
 
-The usual list width applies. On Linux, the File cabinet heading aligns with the window controls. Other platforms keep a 32px drag area above the heading. Only contacts advertising `shr1` appear, online first and then by display name. Filter by local note, nickname, initials, department or IP. Offline contacts remain selectable. The content area explains unavailable access. Permissions are checked when opening the directory, without probing the full list.
+The usual list width applies. On Windows and Linux, the File cabinet heading aligns with the window controls. macOS keeps a 32px drag area above the heading. Only contacts advertising `shr1` appear, online first and then by display name. Filter by local note, nickname, initials, department or IP. Offline contacts remain selectable. The content area explains unavailable access. Permissions are checked when opening the directory, without probing the full list.
 
 **Browser content:**
 
-- Peer header with permissions, list and grid controls, and refresh. The header is 64px high on Linux and 52px elsewhere.
+- Peer header with permissions, list and grid controls, and refresh. The header is 64px high on Windows and Linux and 52px on macOS.
 - 40px breadcrumb row;
 - 28px details header;
 - 40px list rows or an adaptive five-column grid;
@@ -347,7 +347,7 @@ Desktop file-manager semantics apply: single-click select, double-click enter, C
 
 Light with Mist blue is the default. Mist blue, Tea green and Graphite use primary colors `#416D9F`, `#08745E` and `#495768` in light mode, and `#86ADE0`, `#71D7B5` and `#C2CDDD` in dark mode.
 
-Chat, Contacts, File cabinet and Settings share 18px headings with a 24px line height. Narrow chat panels and narrow Linux cabinet windows use 17px headings. Contact profiles display the name at 20px.
+Chat, Contacts, File cabinet and Settings share 18px headings with a 24px line height. Narrow chat panels use 17px headings, as do narrow File cabinet windows on Windows and Linux. Contact profiles display the name at 20px.
 
 In both chat types, messages and the composer use 16px text with a 24px line height and normal letter spacing. Text bubbles have 16px of padding on each side. Message spacing adjusts only vertical measurements. Values below are in CSS pixels.
 
@@ -386,6 +386,7 @@ The 26px navigation rail icons and the File cabinet view share the same drawer a
 
 ## 10. Change record
 
+- 2026-12-15 v2.10, application **0.84.0**. Windows and Linux share one header row. Updated the composer, avatar shapes and receipt placement. Enter opens the highlighted contact in search results.
 - 2026-12-15 v2.09, application **0.83.1**. Added a 1px gray border to the main and Settings windows on Linux. Fixed the border and maximize button sometimes failing to update after restoring the window.
 - 2026-12-14 v2.08, application **0.83.0**. Added direct delivery and progress for native Neiwangtong private files, restored compatibility notifications and tray counts, and adjusted image receipts and built-in avatar spacing.
 - 2026-12-14 v2.07, application **0.82.2**. Aligned recipient dialogs, reduced persistent labels and kept duplicate names distinct across the full directory.

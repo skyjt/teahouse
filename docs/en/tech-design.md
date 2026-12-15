@@ -79,7 +79,9 @@ nodeIntegration: false
 
 All navigation is blocked, `setWindowOpenHandler` denies new windows, and renderer CSP permits only required local schemes/resources. Main process adds `no-proxy-server` before networking starts.
 
-macOS uses hidden-inset traffic lights. Windows/Linux draw client controls and use IPC for minimize, maximize/restore, and close. Renderer DOM never calls `window.close()` for the main window because that can bypass the hide-to-tray close path.
+macOS uses hidden-inset traffic lights. Windows and Linux use `frame: false` and draw client controls. Windows keeps the default `thickFrame` for edge resizing and Aero Snap. Both platforms use IPC for minimize, maximize/restore, and close. Renderer DOM never calls `window.close()` for the main window because that can bypass the hide-to-tray close path.
+
+On Windows and Linux, the main window reserves the rightmost 126px of the 64px header for window controls. Users can drag from the top 12px and blank header areas, excluding the window controls and system resize borders. The welcome and profile panes, the macOS main window and Settings on all platforms keep a 32px drag area at the top. Windows and macOS use `-webkit-app-region: drag`. Linux uses pointer capture and sends `win:begin-drag` and `win:end-drag` to the main process.
 
 ## 3. Module boundaries
 

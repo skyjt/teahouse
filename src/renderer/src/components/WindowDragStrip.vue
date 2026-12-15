@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 沉浸式拖拽带（决议 #49/#52）：Linux 主窗还允许在标题行的空白处拖动。
+// 沉浸式拖拽带（决议 #49/#52）：Windows 和 Linux 主窗还允许在标题行的空白处拖动。
 // macOS / Windows 用 CSS 拖拽区（-webkit-app-region: drag，系统级实现）；
 // Linux 上 Electron 的 CSS 拖拽区命中计算不可靠（UOS 实测会吞掉客户区点击），
 // 改为 Pointer Capture + 主进程光标跟随的 JS 拖拽，行为对用户无差异。
@@ -44,7 +44,6 @@ function onDoubleClick(event: MouseEvent): void {
 <template>
   <div
     class="window-drag"
-    :class="{ linux: jsDrag }"
     @pointerdown="onPointerDown"
     @pointerup="endDrag"
     @pointercancel="endDrag"

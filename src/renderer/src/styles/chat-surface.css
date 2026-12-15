@@ -62,35 +62,35 @@
   margin-top: 14px;
 }
 
-.main-window.linux .head {
+.inline-titlebar .head {
   padding-top: 0;
   padding-right: var(--window-buttons);
 }
-.main-window.linux .head-actions {
+.inline-titlebar .head-actions {
   margin-top: 0;
   padding-right: 12px;
   position: relative;
 }
-.main-window.linux .head-actions::after {
+.inline-titlebar .head-actions::after {
   content: '';
   position: absolute;
   right: 0;
   height: 18px;
   border-right: 1px solid var(--line);
 }
-.main-window.linux .chat > .side-panel {
+.inline-titlebar .chat > .side-panel {
   top: var(--window-bar);
   padding-top: 10px;
 }
 /* 历史定位时还要放下结果位置和返回入口，窄窗口分两行保留姓名与同名标识。 */
-.main-window.linux .head:has(.history-position) { gap: 6px; }
+.inline-titlebar .head:has(.history-position) { gap: 6px; }
 @container (max-width: 460px) {
-  .main-window.linux .head:has(.history-position) .title-text {
+  .inline-titlebar .head:has(.history-position) .title-text {
     flex-direction: column;
     align-items: stretch;
     gap: 0;
   }
-  .main-window.linux .head:has(.history-position) .title { line-height: 1.15; }
+  .inline-titlebar .head:has(.history-position) .title { line-height: 1.15; }
   .head-actions { gap: 4px; }
   .title-text { gap: 6px; }
   .title { font-size: 17px; }

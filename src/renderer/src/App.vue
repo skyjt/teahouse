@@ -254,6 +254,7 @@ async function requestUpdatePackage(): Promise<void> {
   }
 }
 const info = ref<AppInfo | null>(null)
+const inlineTitleBar = computed(() => info.value?.platform === 'win32' || info.value?.platform === 'linux')
 // 主界面空态随机名言（决议 #82）：组件创建（每次打开软件）时随机一条，纯本地内置
 const quote = ref(randomQuote())
 const settings = ref<SettingsView | null>(null)
@@ -648,8 +649,7 @@ onUnmounted(() => {
     :date-locale="language === 'en' ? dateEnUS : dateZhCN"
   >
   <SetupWizard v-if="showWizard && settings" :settings="settings" @done="showWizard = false" />
-  <!-- Linux 主窗可从标题行的空白处拖动，按钮和弹层保留完整的点击区域。 -->
-  <WindowDragStrip class="main-window">
+  <WindowDragStrip class="main-window" :class="{ 'inline-titlebar': inlineTitleBar, windows: info?.platform === 'win32' }">
   <WindowControls />
   <Transition name="settings-scrim">
     <div v-if="settingsWindowOpen" class="settings-scrim" aria-hidden="true"></div>
@@ -954,7 +954,7 @@ onUnmounted(() => {
           </NButton>
         </div>
       </div>
-      <div v-if="info?.platform === 'linux'" class="content-drag" data-window-drag></div>
+      <div v-if="inlineTitleBar" class="content-drag" data-window-drag></div>
     </main>
   </div>
   </WindowDragStrip>
@@ -1040,29 +1040,42 @@ html[data-theme='dark'] .settings-scrim {
   background: var(--bg-chat);
 }
 
-/* Linux 主窗三栏共用一行。顶部只留到头像上沿，其余拖动区采用标题行的空白。 */
-.main-window.linux {
+/* Windows 和 Linux 三栏共用一行。拖动区避开右上角，最大化时仍可顶边点关闭。 */
+.inline-titlebar {
   --window-bar: 64px;
   --window-buttons: 126px; /* 3 个 42px 窗口按钮 */
 }
-.main-window.linux :deep(.drag-strip) { height: 12px; }
+.inline-titlebar :deep(.drag-strip) { height: 12px; right: var(--window-buttons); }
 /* 欢迎页、通讯录资料页等没有标题行，保留原本的 32px 拖动区。 */
-.content-drag { position: absolute; inset: 0 0 auto; height: 32px; }
+.content-drag { position: absolute; inset: 0 var(--window-buttons) auto 0; height: 32px; }
 :is(.chat, .cabinet-pane) + .content-drag { display: none; }
-.main-window.linux :deep(.win-controls) {
+
+/* Windows 原生拖动区按矩形命中。只选标题区，避免覆盖搜索、会话操作和窗口按钮。 */
+.main-window.windows :deep(:is(
+  .content-drag, .directory-heading, .history-head h2,
+  .head > .title-text, .head-txt, .peer-profile-scope
+)) {
+  -webkit-app-region: drag;
+}
+/* 允许点击个人资料、悬停查看被截断的姓名和部门。 */
+.main-window.windows :deep(:is(.title-button, .title-text > *, .head-title, .online-count)) {
+  -webkit-app-region: no-drag;
+}
+
+.inline-titlebar :deep(.win-controls) {
   top: 16px;
   width: var(--window-buttons);
   align-items: center;
 }
-.main-window.linux :deep(.ctrl) { flex: 1; position: relative; }
+.inline-titlebar :deep(.ctrl) { flex: 1; position: relative; }
 /* 最大化时鼠标推到屏幕右上角仍能直接关闭。 */
-.main-window.linux :deep(.ctrl::before) {
+.inline-titlebar :deep(.ctrl::before) {
   content: '';
   position: absolute;
   inset: -16px 0 100%;
 }
-.main-window.linux .rail { padding-top: 12px; }
-.main-window.linux :deep(.history-head) { height: var(--window-bar); padding-top: 0; }
+.inline-titlebar .rail { padding-top: 12px; }
+.inline-titlebar :deep(.history-head) { height: var(--window-bar); padding-top: 0; }
 
 /* 栏① 导航 */
 .rail {

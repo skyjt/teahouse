@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
+const checkMainHeader = require('./check-main-header.cjs')
 const repo = path.resolve(__dirname, '..')
 
 if (!process.versions.electron) {
@@ -162,21 +163,7 @@ async function run() {
     })`)
     assert.deepEqual(textStyles[0], ['16px', '24px', 'normal'], '混排消息使用正常字距')
     assert.deepEqual(textStyles[1], textStyles[0], '输入和发送后的字号、行高与字距一致')
-    if (process.platform === 'linux') {
-      // Linux 英文主窗也要让出完整的窗口按钮，并验证头像上沿没有被拖动区遮挡。
-      const blocked = await main.webContents.executeJavaScript(`(() => {
-        const controls = document.querySelector('.win-controls').getBoundingClientRect()
-        const selectors = ['.avatar-wrap', '.search-box', '.title-button', '.find-button', '.more-button']
-        return selectors.filter(selector => {
-          const el = document.querySelector(selector)
-          const rect = el.getBoundingClientRect()
-          const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + 4)
-          return !el.contains(hit) || rect.right > controls.left ||
-            Math.abs(rect.top + rect.height / 2 - (controls.top + controls.height / 2)) > 1
-        })
-      })()`)
-      assert.deepEqual(blocked, [], 'Linux 标题行控件须对齐并可点击')
-    }
+    await checkMainHeader(expression => main.webContents.executeJavaScript(expression))
     const content = await main.webContents.executeJavaScript('document.body.innerText')
     assert.ok(content.includes('对方撤回了一条消息') && content.includes('设置、聊天、[图片]，均为用户原文。'))
     // 英文界面也按中文姓名首字母预选联系人，输入法确认候选词时不应打开会话或历史。
