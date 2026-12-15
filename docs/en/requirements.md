@@ -306,6 +306,17 @@ Official repository, download, issue and source links remain skyjt/teahouse; for
 - **Cost:** a bare digit is slightly less eye-catching than ①; the pill and the primary colour make up the clickable affordance. Worth it versus tofu boxes and cross-font jitter.
 - **Version:** a tweak takes patch +1, application **0.73.0 → 0.73.1**.
 
+## Decision #324: fix read-receipt outbound batching (2026-12-15)
+
+2026-12-15: real-machine reports showed that **own** messages in both group and private chats kept displaying "Unread" even when the peer had the conversation open with the window visible and focused. The fault was the outbound batching size, not the read judgement: the whole decision #220 gate (visible and focused, unread reset, local bookkeeping) ran correctly on the reading side — the receipt packet was discarded before it ever left that machine.
+
+- **Root cause:** `fanOutReadReceipts` used the inbound allowlist `LIMITS.readMsgIds` (50) as its outbound batch size, but message IDs are 36-character UUID envelope IDs and 50 of them encode to about 2.1 KB (2103 B private / 2152 B group) — 1.8× the outbound limit `UDP_MAX_PAYLOAD` (1200). Both `messenger.sendBestEffort` and `udp.sendBuffer` **drop** an oversized packet outright (the best-effort channel never retries, queues or ACKs by decision #322), while the very same pass had already written `message_reads`, so `pendingForReader` never returns those IDs again and the unread counter was already zero — **no resend path exists**, and the peer's "Unread" marker stayed forever. Private and group chats share this code path, which is why both behaved identically.
+- **Decision:** outbound batching uses the new constant `READ_IDS_PER_PACKET = 20` (about 933 B private / 982 B group with 36-character IDs, leaving headroom) and additionally **shrinks by actual encoded size** — IDs are added one at a time, and when the next one would overflow, the current packet is sent and a new one started — so even IDs at the `LIMITS.id` (64) ceiling stay within `UDP_MAX_PAYLOAD`.
+- **Unchanged:** the inbound allowlist stays at `LIMITS.readMsgIds` (50), so old and new builds are unaffected. `read` remains a best-effort single send — no ACK, no dedup entry, no offline queue — and the decoupling of local bookkeeping from delivery stands; no retry queue is added, since retrying conflicts with the best-effort semantics of decision #322 and correct batching removes the drop in the first place. The renderer's read gate, the three display states, the SQLite v19 schema, the capability bit and the IPC contract are untouched.
+- **Cost:** reading a large backlog produces more packets (one per author per 20 IDs). Against the inbound token bucket of 30 packets/s per IP with a burst of 60, the 200-receipt maximum needs at most 10 packets — far below the limit.
+- **Verification:** `services/chat.test.ts` gained two regression cases — 36-character IDs past the cap, and IDs at the `LIMITS.id` ceiling — each asserting multiple packets, a per-packet ID cap, **every packet's encoded size ≤ `UDP_MAX_PAYLOAD`**, and that the union of sent IDs equals the pending set exactly. Both fail before the fix (a single oversized packet was produced) and pass after. Flipping "Unread" to "Read" across real machines still requires a two-host check.
+- **Version:** a fix takes patch +1, application **0.73.1 → 0.73.2**.
+
 ## Decision #321: Private-chat reply-to (2026-10-17)
 
 2026-10-17: extends the group reply-to feature (decision #288) to one-to-one conversations with identical semantics.

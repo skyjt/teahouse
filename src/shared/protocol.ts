@@ -103,6 +103,14 @@ export const PEERS_PER_PACKET = 8
 export const GOSSIP_FANOUT = 2
 /** scan-ranges 报文单包条目上限（CIDR + 元数据，保证 ≤ UDP_MAX_PAYLOAD） */
 export const SCAN_RANGES_PER_PACKET = 10
+/**
+ * `read` 回执出站单包条数上限（决议 #322 修复，v0.73.2）。
+ * 入站白名单 `LIMITS.readMsgIds`（50）只保证报文合法，不代表装得进一个 UDP 包：
+ * 36 位 UUID 下 50 条编码后约 2.1 KB，超过 `UDP_MAX_PAYLOAD`（1200）会被网络层整包丢弃。
+ * 20 条 ≈ 933 B（单聊）/ 982 B（群聊带 groupId），留出余量；id 接近 `LIMITS.id` 上限时
+ * 发送端再按实际字节数收缩（见 chat.fanOutReadReceipts）。
+ */
+export const READ_IDS_PER_PACKET = 20
 
 /** 字段长度上限（入站校验白名单，protocol §1 第 5 条） */
 export const LIMITS = {

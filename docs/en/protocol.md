@@ -4,8 +4,8 @@
 
 | Field | Value                                                               |
 |---|---------------------------------------------------------------------|
-| Current protocol | Custom JSON with envelope `v:1`; application v0.73.0 adds best-effort read receipts (`read`) and the `rr1` capability (#322) |
-| Updated | 2026-12-11, #322 read receipts: new message type, capability gate and SQLite v19 storage |
+| Current protocol | Custom JSON with envelope `v:1`; application v0.73.0 adds best-effort read receipts (`read`) and the `rr1` capability (#322), v0.73.2 corrects their outbound batching (#324) |
+| Updated | 2026-12-15, #324 read-receipt outbound batching: per-packet ID cap plus byte budget |
 | Transport | IPv4 UDP control/message plane and TCP data/control fallback        |
 | Authority | [protocol.md](../protocol.md) is the canonical wire-protocol record |
 
@@ -212,7 +212,7 @@ Profiles and groups announce a lowercase 64-character SHA-256 hash. Peers advert
 ### 7.5 Read receipts (decision #322)
 
 - Capability `CAPS.readReceipt = "rr1"`: `read` packets are sent and accepted only when both peers advertise it. Legacy peers mark an unknown `type` as `known:false` and ignore the packet **without ACKing it**, so `read` must use the best-effort single send (same as `avatar miss`, decision #249): one UDP datagram, no retry, no ACK wait, and no presence change. It must never join the reliable control types, which would mark legacy peers offline.
-- Payload `{ groupId?: string, msgIds: string[] }`: an omitted `groupId` means a private conversation. `msgIds` carries the original message envelope IDs newly judged as read — the same IDs used for deduplication. At most `LIMITS.readMsgIds` (50) IDs per packet, deduplicated and sorted, split into further packets in original order. The payload carries IDs only: no text, nicknames, or display strings.
+- Payload `{ groupId?: string, msgIds: string[] }`: an omitted `groupId` means a private conversation. `msgIds` carries the original message envelope IDs newly judged as read — the same IDs used for deduplication. The inbound allowlist accepts at most `LIMITS.readMsgIds` (50) IDs per packet. Outbound batches use `READ_IDS_PER_PACKET` (20), deduplicated and sorted, and additionally shrink by actual encoded size so every packet stays within `UDP_MAX_PAYLOAD` (decision #324: inbound legality does not mean the packet fits one datagram — 50 36-character IDs encode to about 2.1 KB and were dropped on the way out). The payload carries IDs only: no text, nicknames, or display strings.
 - Read timing reuses the unread semantics (decision #220): a conversation counts as read only while it is open and the window is visible and focused. Minimized, occluded, or a file-cabinet tab in front does not count. The receipt for messages that actually transitioned from visible to read is emitted in the same local action that clears the unread counter; re-entering the same conversation sends nothing again.
 - Coverage: own ordinary `text`, `image`, and `file` messages. System lines, recalls, PK, nudges, and screen-assist cards never produce receipts. Private and group conversations follow the same rule.
 - Receiver handling: `from` must be a currently known peer. In a private conversation only IDs of not-yet-recorded messages that **this node itself sent** (`sender_id = selfId`) inside that conversation are accepted; in a group, `groupId` must match a local group, `from` must be a current member, and each ID must belong to that group conversation and have been sent by this node. Rows are idempotent on `(msgId, readerId)`, so duplicates and late packets change nothing.
@@ -398,7 +398,8 @@ Measure 100ms between sampling starts. After consuming a frame, wait only the re
 | Cabinet get selections | 64 |
 | Cabinet request/auth timeout | 8s / 60s |
 | Cabinet upload maximum | 2 GiB |
-| Read receipt batch | 50 message IDs per `read` packet (decision #322) |
+| Read receipt inbound batch | 50 message IDs per `read` packet (decision #322) |
+| Read receipt outbound batch | 20 message IDs per packet, further shrunk to fit `UDP_MAX_PAYLOAD` (decision #324) |
 
 ## 10. Security and evolution checklist
 
@@ -458,3 +459,12 @@ Adds the top-level `read` packet, the `CAPS.readReceipt = "rr1"` capability and 
 - The three renderer states (nobody read / reader count / circled check) and the private-chat text form are pure projections; the main process keeps the authoritative state. The glyph form of the count is presentation only — decision #323 uses plain Arabic digits — and carries no wire semantics.
 
 Envelopes stay at `v:1`, with no new port or dependency. Protocol advances to v0.53, SQLite to v19, repository version **0.72.6 → 0.73.0**.
+
+## Decision #324: read-receipt outbound batching (application 0.73.2)
+
+Real-machine testing showed that **own** messages in both group and private chats kept showing "Unread" even after the peer had the conversation open with the window visible and focused. The cause was outbound batching: `fanOutReadReceipts` split by the inbound allowlist `LIMITS.readMsgIds` (50), while message IDs are 36-character UUID envelope IDs — 50 of them encode to about 2.1 KB (2103 B private / 2152 B group), 1.8× `UDP_MAX_PAYLOAD` (1200). Both `messenger.sendBestEffort` and `udp.sendBuffer` **drop** an oversized packet outright (the best-effort channel never retries or queues by design), yet the same pass had already written `message_reads`, so `pendingForReader` never returns those IDs again and the local unread counter was already zero → **no resend path exists**, and the peer's "Unread" marker stayed forever.
+
+- **Decision:** outbound batching uses a new constant `READ_IDS_PER_PACKET = 20` (about 933 B private / 982 B group with 36-character IDs, leaving headroom) and additionally **shrinks by actual encoded size**: IDs are added one at a time and the packet is flushed when the next one would exceed `UDP_MAX_PAYLOAD`, so no legal ID length (including `LIMITS.id` = 64) can overflow.
+- **Unchanged:** the inbound allowlist stays at `LIMITS.readMsgIds` (50), so legacy and new peers are unaffected. `read` remains a best-effort single send — no ACK, no dedup entry, no offline queue — and the decoupling of local bookkeeping from delivery stands (decision #322). Envelopes stay at `v:1`; no new capability, table, migration or dependency.
+- **Cost:** reading a large backlog produces more packets (one per author per 20 IDs). Against the per-IP token bucket of 30 packets/s with a burst of 60, 200 pending receipts need at most 10 packets, far below the limit.
+- **Version:** a fix takes patch +1, application **0.73.1 → 0.73.2**.

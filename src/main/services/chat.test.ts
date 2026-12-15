@@ -3,7 +3,8 @@ import { screenRecordText } from '../../i18n/messages'
 import { EventEmitter } from 'node:events'
 import { describe, expect, it } from 'vitest'
 import type { Envelope, GroupMeta, MsgPayload, ReadPayload } from '../../shared/protocol'
-import { LIMITS } from '../../shared/protocol'
+import { LIMITS, READ_IDS_PER_PACKET, UDP_MAX_PAYLOAD } from '../../shared/protocol'
+import { encode } from '../net/codec'
 import type { ConversationView, MsgReadEvent } from '../../shared/ipc'
 import { ChatService } from './chat'
 import type { Messenger, SendOutcome } from '../net/messenger'
@@ -670,6 +671,14 @@ describe('ChatService 已读回执（决议 #322）', () => {
     }))
   }
 
+  /** 与 messenger.sendBestEffort 同一口径的线上字节数：超过 UDP_MAX_PAYLOAD 会被整包丢弃 */
+  function readPackets(messenger: FakeMessenger): Array<{ payload: ReadPayload; bytes: number }> {
+    return messenger.bestEffort.map((item) => ({
+      payload: item.env.payload as ReadPayload,
+      bytes: encode(item.env).length
+    }))
+  }
+
   it('打开会话时按作者分组补发回执，并本地登记避免重发', () => {
     const { chat, readRepo, messenger } = setup({
       pending: [
@@ -712,17 +721,43 @@ describe('ChatService 已读回执（决议 #322）', () => {
     expect(readRepo.added).toEqual([])
   })
 
-  it('超过单包上限按 50 条一批拆分', () => {
+  it('超过单包上限按 UDP 字节预算拆分，不再产生会被网络层丢弃的超大回执包', () => {
+    // 回归（决议 #322）：消息 id 就是信封 id（36 位 UUID），按 LIMITS.readMsgIds=50 一批
+    // 编码后约 2.1 KB，超过 UDP_MAX_PAYLOAD 会被 messenger 静默丢弃，而本地已登记 → 永不重发，
+    // 对端界面上的「未读」永久停留。
     const pending = Array.from({ length: LIMITS.readMsgIds + 3 }, (_, i) => ({
-      id: `m${i}`,
+      id: String(i).padStart(36, '0'),
+      senderId: 'node-peer'
+    }))
+    const { chat, readRepo, messenger } = setup({ pending })
+
+    chat.markRead('single:node-peer')
+
+    const batches = readPackets(messenger)
+    expect(batches.length).toBeGreaterThan(1)
+    for (const batch of batches) {
+      expect(batch.payload.msgIds.length).toBeLessThanOrEqual(READ_IDS_PER_PACKET)
+      expect(batch.bytes).toBeLessThanOrEqual(UDP_MAX_PAYLOAD)
+    }
+    expect(batches.flatMap((b) => b.payload.msgIds).sort()).toEqual(pending.map((p) => p.id).sort())
+    expect(readRepo.added).toHaveLength(pending.length)
+  })
+
+  it('消息 id 接近长度上限时继续按实际字节收缩，单包仍不超过 UDP_MAX_PAYLOAD', () => {
+    const pending = Array.from({ length: READ_IDS_PER_PACKET + 5 }, (_, i) => ({
+      id: String(i).padStart(2, '0').padEnd(LIMITS.id, '0'),
       senderId: 'node-peer'
     }))
     const { chat, messenger } = setup({ pending })
 
-    chat.markRead('single:node-peer')
+    chat.markRead('group:g1')
 
-    const batches = readEnvs(messenger)
-    expect(batches.map((b) => b.payload.msgIds.length)).toEqual([LIMITS.readMsgIds, 3])
+    const batches = readPackets(messenger)
+    expect(batches.length).toBeGreaterThan(1)
+    for (const batch of batches) {
+      expect(batch.bytes).toBeLessThanOrEqual(UDP_MAX_PAYLOAD)
+    }
+    expect(batches.flatMap((b) => b.payload.msgIds).sort()).toEqual(pending.map((p) => p.id).sort())
   })
 
   it('自己发的消息与不在群里的自己都不产生回执', () => {

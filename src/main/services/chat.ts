@@ -8,8 +8,10 @@ import { EventEmitter } from 'node:events'
 import {
   LIMITS,
   MSG_TYPES,
+  READ_IDS_PER_PACKET,
   RECALL_WINDOW_MS,
   TEXT_TCP_LIMIT,
+  UDP_MAX_PAYLOAD,
   type Envelope,
   type MsgPayload,
   type ReadPayload
@@ -22,7 +24,7 @@ import type {
   NudgeEvent,
   NudgeResult
 } from '../../shared/ipc'
-import { makeEnvelope } from '../net/codec'
+import { encode, makeEnvelope } from '../net/codec'
 import type { Messenger } from '../net/messenger'
 import { ConvRepo, convRowToView, type ConvRow } from '../store/conv-repo'
 import { GroupRepo } from '../store/group-repo'
@@ -556,9 +558,11 @@ export class ChatService extends EventEmitter {
 
   /**
    * 已读回执出站（决议 #322）：未读清零的同一次操作里，为本会话「本机作为读者、尚未登记过」
-   * 的对方文本/图片/文件消息补发回执。按作者分组、每人每包最多 `LIMITS.readMsgIds` 条，
-   * 走 `sendBestEffort`（旧端不回 ACK，不能走可靠通道）。本地同步落库，
-   * 这样对端回执丢失时本机界面仍知道自己读过；对方是否显示由对端自己的落库决定。
+   * 的对方文本/图片/文件消息补发回执。按作者分组，每包条数取 `READ_IDS_PER_PACKET`，
+   * 并按实际编码字节数收缩到 `UDP_MAX_PAYLOAD` 以内（v0.73.2 修复：原按 `LIMITS.readMsgIds`
+   * 分批时 50 条 UUID 约 2.1 KB，超过出站上限被 `sendBestEffort` 静默丢弃，而本地已登记不再
+   * 重发，对端「未读」永久停留），走 `sendBestEffort`（旧端不回 ACK，不能走可靠通道）。
+   * 本地同步落库，这样对端回执丢失时本机界面仍知道自己读过；对方是否显示由对端自己的落库决定。
    */
   private fanOutReadReceipts(convId: string): void {
     const readRepo = this.deps.readRepo
@@ -584,17 +588,36 @@ export class ChatService extends EventEmitter {
     const ts = Date.now()
     for (const [peerId, ids] of byAuthor) {
       const unique = Array.from(new Set(ids)).sort()
-      for (let i = 0; i < unique.length; i += LIMITS.readMsgIds) {
-        const msgIds = unique.slice(i, i + LIMITS.readMsgIds)
-        const env = makeEnvelope<ReadPayload>(MSG_TYPES.read, this.deps.selfId, {
-          ...(groupId ? { groupId } : {}),
-          msgIds
-        })
-        this.deps.messenger.sendBestEffort(peerId, env)
+      const perPacket = Math.min(READ_IDS_PER_PACKET, LIMITS.readMsgIds)
+      let batch: string[] = []
+      for (const msgId of unique) {
+        // 条数上限之外再按线上字节数收口：入站白名单只保证报文合法，不保证装得进一个 UDP 包
+        const candidate = [...batch, msgId]
+        if (batch.length > 0 && (candidate.length > perPacket || !this.readFitsPacket(groupId, candidate))) {
+          this.sendReadPacket(peerId, groupId, batch)
+          batch = [msgId]
+          continue
+        }
+        batch = candidate
       }
+      if (batch.length > 0) this.sendReadPacket(peerId, groupId, batch)
       // 本地登记与线上投递解耦：发不出去也不重复骚扰，下次进入会话不再重发
       for (const msgId of unique) readRepo.add(msgId, this.deps.selfId, ts)
     }
+  }
+
+  private readFitsPacket(groupId: string, msgIds: string[]): boolean {
+    const env = makeEnvelope<ReadPayload>(MSG_TYPES.read, this.deps.selfId, this.readPayload(groupId, msgIds))
+    return encode(env).length <= UDP_MAX_PAYLOAD
+  }
+
+  private readPayload(groupId: string, msgIds: string[]): ReadPayload {
+    return { ...(groupId ? { groupId } : {}), msgIds }
+  }
+
+  private sendReadPacket(peerId: string, groupId: string, msgIds: string[]): void {
+    const env = makeEnvelope<ReadPayload>(MSG_TYPES.read, this.deps.selfId, this.readPayload(groupId, msgIds))
+    this.deps.messenger.sendBestEffort(peerId, env)
   }
 
   /**
