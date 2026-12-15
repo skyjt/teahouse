@@ -18,10 +18,7 @@ rm -rf /var/lib/apt/lists/*
 
 bash scripts/ci-install-linux.sh
 
-npm test
-npm run test:db
-npm run typecheck
-npm run build
+node scripts/ci-verify.mjs
 # CI 容器以 root 运行，Electron 启动冒烟需关闭 Chromium sandbox；应用运行时安全配置不变。
 xvfb-run -a npx --no-install cross-env PANTRY_SMOKE=1 electron . --no-sandbox
 

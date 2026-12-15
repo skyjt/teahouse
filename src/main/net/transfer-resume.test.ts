@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
+import type { TcpFrame } from '../../shared/protocol'
 import { encodeFrame, FrameReader } from './frame'
 import { pullTransfer, TransferServer, type ReadStreamFactory, type WriteStreamFactory } from './transfer'
 
@@ -98,15 +99,19 @@ describe('断点预哈希与终态回收（#53）', () => {
   })
 
   it('旧端拒绝 wait 时，逐个慢断点文件在预哈希后重连，整个传输只发送一次 finish', async () => {
-    const dst = directory(), frames: string[] = [], sockets = new Set<Socket>()
+    const dst = directory(), connections: TcpFrame[][] = [], sockets = new Set<Socket>()
+    const prehashTimeoutMs = 40
+    let hashing = false
     for (const name of ['file', 'second']) writeFileSync(join(dst, `${name}.part`), body.subarray(0, 8))
     const listener = createServer(socket => {
+      const frames: TcpFrame[] = []
+      connections.push(frames)
       sockets.add(socket)
       socket.on('close', () => sockets.delete(socket))
       socket.on('error', () => undefined)
-      socket.setTimeout(40, () => socket.destroy())
+      socket.setTimeout(hashing ? prehashTimeoutMs : 1000, () => socket.destroy())
       const reader = new FrameReader(frame => {
-        frames.push(frame.type)
+        frames.push(frame)
         if (frame.type === 'wait') { socket.destroy(); return }
         if (frame.type === 'pull') socket.write(Buffer.concat([
           encodeFrame({ type: 'pull-ok', fileId: frame.fileId, len: body.length - frame.offset }),
@@ -117,13 +122,26 @@ describe('断点预哈希与终态回收（#53）', () => {
       socket.on('data', bytes => reader.feed(bytes))
     })
     await new Promise<void>(resolve => listener.listen(0, '127.0.0.1', resolve))
-    cleanup.push(() => { for (const socket of sockets) socket.destroy(); return new Promise<void>(resolve => listener.close(() => resolve())) })
+    const close = () => new Promise<void>(resolve => listener.close(() => resolve()))
+    cleanup.push(() => { for (const socket of sockets) socket.destroy(); if (listener.listening) return close() })
     await pullTransfer({ ...options((listener.address() as import('node:net').AddressInfo).port, dst), supportsWait: false,
       files: ['file', 'second'].map(relPath => ({ fileId: relPath, relPath, size: body.length })),
-      openReadStream: () => slowRead(body.subarray(0, 8), 300)
+      openReadStream: () => {
+        // 只在预哈希期间模拟旧端的短空闲期限，避免把写盘和关闭文件描述符也限制在 40 ms 内。
+        hashing = true
+        for (const socket of sockets) socket.setTimeout(prehashTimeoutMs)
+        const stream = slowRead(body.subarray(0, 8), 300)
+        stream.once('close', () => { hashing = false })
+        return stream
+      }
     })
-    await delay(20)
-    expect(frames).toEqual(['pull', 'pull', 'finish'])
+    // 客户端写入 finish 后即返回，服务端读完所有连接后才核对帧。
+    await close()
+    expect(connections).toMatchObject([
+      [],
+      [{ type: 'pull', fileId: 'file', offset: 8 }],
+      [{ type: 'pull', fileId: 'second', offset: 8 }, { type: 'finish', transferId: 'resume' }]
+    ])
     for (const name of ['file', 'second']) expect(readFileSync(join(dst, name))).toEqual(body)
   })
 

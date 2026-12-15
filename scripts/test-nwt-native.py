@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 import queue
+import runpy
 import select
 import socket
 import struct
@@ -138,6 +139,26 @@ class Client:
         self.process.stdin.close()
         self.reader.join(1)
         self.process.stdout.close()
+
+
+class NativeBuildTest(unittest.TestCase):
+    def test_shared_download_cache_checks_restored_and_downloaded_bytes(self):
+        script = str(Path(__file__).with_name("prepare-nwt-native.py"))
+        data = b"pinned archive"
+        args = ("archive.tgz", "https://example.invalid/archive.tgz", hashlib.sha256(data).hexdigest())
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "shared downloads"
+            with patch.dict(os.environ, NWT_DOWNLOAD_CACHE=str(cache)), patch("urllib.request.urlopen") as download:
+                download.side_effect = [io.BytesIO(data), io.BytesIO(b"wrong archive"), io.BytesIO(data)]
+                path = runpy.run_path(script)["dependency"](*args)
+                self.assertEqual(path, cache / args[0])
+                dependency = runpy.run_path(script)["dependency"]
+                self.assertEqual(dependency(*args), path)
+                download.assert_called_once()
+                path.write_bytes(b"corrupt cache")
+                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                    dependency(*args)
+                self.assertEqual(dependency(*args).read_bytes(), data)
 
 
 class NativeTest(unittest.TestCase):
