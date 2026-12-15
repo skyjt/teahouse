@@ -5,11 +5,13 @@ import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { basename, join, resolve } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 
 const [executable, runtime] = process.argv.slice(2).map(p => resolve(p))
 const profile = await mkdtemp(join(tmpdir(), 'nwt-clipboard-'))
+const clipboardHelper = join(profile, 'test-file-clipboard')
 let app, peer, socket, sequence = 0
 
 async function until(check, message) {
@@ -177,25 +179,7 @@ async function checkImageViewer() {
 async function pasteLocalSelection(paths) {
   if (process.platform === 'darwin') {
     // Finder puts NSURL file objects on NSPasteboard. Exercise that system clipboard through a real editor paste.
-    execFileSync('/usr/bin/xcrun', ['swift', '-', String(app.pid), ...paths], {
-      input: `import AppKit
-        let pid = pid_t(CommandLine.arguments[1])!
-        NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps])
-        let paths = Array(CommandLine.arguments.dropFirst(2))
-        let board = NSPasteboard.general
-        let items = paths.map { path -> NSPasteboardItem in
-          let item = NSPasteboardItem()
-          item.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
-          return item
-        }
-        board.clearContents()
-        guard board.writeObjects(items) else { fatalError("Could not write Finder file URLs") }
-        let actual = (board.pasteboardItems ?? []).compactMap { $0.string(forType: .fileURL) }
-        guard actual.count == paths.count else {
-          fatalError("System pasteboard has "+String(actual.count)+" file URLs for "+String(paths.count)+" files")
-        }
-      `, timeout: 60000
-    })
+    execFileSync(clipboardHelper, [String(app.pid), ...paths], { timeout: 20000 })
     await command('Page.bringToFront', {})
     await evaluate("document.querySelector('.nwt-chat textarea.input').focus()")
     const status = await evaluate(`(async () => ({ focused: document.hasFocus(),
@@ -266,6 +250,11 @@ async function launchDesktop() {
 
 const watchdog = setTimeout(() => { peer?.kill(); app?.kill(); process.exit(1) }, process.platform === 'darwin' ? 230000 : 165000)
 try {
+  if (process.platform === 'darwin') {
+    // Compile once. Interpreting Swift for each paste can exhaust the timeout on a busy Intel runner.
+    const source = fileURLToPath(new URL('./test-macos-file-clipboard.m', import.meta.url))
+    execFileSync('/usr/bin/xcrun', ['clang', '-fobjc-arc', '-framework', 'AppKit', source, '-o', clipboardHelper], { timeout: 60000 })
+  }
   const nodeId = randomUUID(), self = nodeId.replaceAll('-', '')
   await writeFile(join(profile, 'identity.json'), JSON.stringify({ nodeId, createdAt: Date.now() }))
   await writeFile(join(profile, 'nwt-groups.json'), JSON.stringify({ self, groups: [{
