@@ -902,6 +902,12 @@ class NativeTest(unittest.TestCase):
                 {"url": {"t": "normal", "v": url}},
                 {"link": {"href": url, "v": "项目地址"}},
                 {"url": url},
+                {"lnk": url},
+                {"lnk": {"t": "normal", "v": url}},
+                {"lnk": {"v": {"href": url, "text": "项目地址"}}},
+                {"lnk": {"target": url, "v": "https://unrelated.invalid"}},
+                {"txt": {"t": "normal", "v": "显示名称", "href": url}},
+                {"txt": {"t": "lnk", "v": {"url": url}}},
             ):
                 with self.subTest(cmd=cmd, item=item):
                     rich = json.dumps(dict(app="shiyeline", type="1", dt=[item]), ensure_ascii=False)
@@ -919,6 +925,64 @@ class NativeTest(unittest.TestCase):
                     ep.images.offer.assert_not_called()
                     self.assertEqual(list(ep.receipts.values()), [(url, True)] if cmd == 1004 else [])
 
+    def test_classic_format_runs_and_link_order(self):
+        sender = dict(uid="a" * 32, ip="127.0.0.2", name="Sender")
+        url = "https://intranet.example.org:8443/文档?key=a%20b&name=test"
+        address = "10.0.0.8:8080/path#二"
+        entries = [
+            {"txt": {"v": "今日文档"}}, {"fmt": {"t": "nl"}}, {"lnk": {"v": url}},
+            {"fmt": {"t": "font"}}, {"txt": {"t": "normal", "v": ""}}, {"txt": "，查收"},
+            {"img": {"t": "feihu", "v": "1251"}}, {"fmt": "nl"}, {"lnk": address},
+            {"lnk": {"v": "www.example.org/team"}}, {"br": {}},
+            {"txt": {"t": "normal", "v": url[:14]}}, {"txt": {"t": "normal", "v": url[14:]}},
+        ]
+        expected = f"今日文档\n{url}，查收😀\n{address} www.example.org/team\n{url}"
+        for cmd, tag in ((1004, "X_SEND_MSG"), (3011, "X_QGROUP_SEND_MSG")):
+            rich = json.dumps(dict(app="shiyeline", type=0, dt=entries), ensure_ascii=False)
+            wire = encode_payload(cmd, doc(tag, fields(MSG_ID=19, QGROUP_ID="b" * 32, MSG=rich)))
+            ep = Endpoint.__new__(Endpoint)
+            ep.seen, ep.receipts = OrderedDict(), OrderedDict()
+            ep.groups, ep.images = Mock(), Mock()
+            ep.send_slot, ep.feedback = Mock(), Mock()
+            with patch("endpoint.emit") as emit:
+                ep.on_data(0, sender, wire)
+                emit.assert_called_once()
+                self.assertEqual(emit.call_args.kwargs["text"], expected)
+                self.assertIsNone(emit.call_args.kwargs["parts"])
+            ep.feedback.assert_not_called()
+            ep.images.offer.assert_not_called()
+
+    def test_recall_and_receipt_do_not_replay_the_original(self):
+        sender = dict(uid="a" * 32, ip="127.0.0.2", name="Sender")
+        entries = [
+            {"txt": {"t": "compatible", "v": "请升级"}},
+            {"retrieve": {"m": "https://private.example.org/a", "v": "c" * 32}},
+        ]
+        for cmd, tag in ((1004, "X_SEND_MSG"), (3011, "X_QGROUP_SEND_MSG")):
+            ep = Endpoint.__new__(Endpoint)
+            ep.seen, ep.receipts = OrderedDict(), OrderedDict()
+            ep.groups, ep.images = Mock(), Mock()
+            ep.send_slot, ep.feedback = Mock(), Mock()
+            with patch("endpoint.emit") as emit:
+                for kind in ("8", "4", "4"):
+                    rich = json.dumps(dict(app="shiyeline", type=kind, dt=entries))
+                    wire = encode_payload(cmd, doc(tag, fields(MSG_ID=19, QGROUP_ID="b" * 32, RECEIPT=1, MSG=rich)))
+                    ep.on_data(0, sender, wire)
+                emit.assert_called_once()
+                notice = emit.call_args.kwargs
+                self.assertEqual(notice["notice"], "native-recall-request")
+                self.assertEqual(notice["text"], "")
+                self.assertNotIn("parts", notice)
+                self.assertEqual(notice["gid"], "b" * 32 if cmd == 3011 else None)
+            ep.feedback.assert_not_called()
+            self.assertFalse(ep.receipts)
+            self.assertEqual(ep.send_slot.call_count, 3 if cmd == 1004 else 0)
+
+        for entry in ({"retrieve": {"v": "invalid"}}, {"lnk": "https://example.org"}):
+            msg = json.dumps(dict(app="shiyeline", type="4", dt=[entry]))
+            root = parse_doc(1004, doc("X_SEND_MSG", fields(MSG=msg)).encode())
+            self.assertEqual(read_content(root), ("unsupported", [{"kind": "unavailable"}]))
+
     def test_link_boundaries_and_unavailable_content(self):
         def parts(entries):
             msg = json.dumps(dict(app="shiyeline", type="0", dt=entries))
@@ -928,6 +992,16 @@ class NativeTest(unittest.TestCase):
         other = "https://example.org/plan"
         link = {"txt": {"t": "url", "v": url}}
         digest = "b" * 32
+        for address in ("office:8080/wiki", "oa-01:8443", "localhost:8000", "wiki.corp/page", "[::1]:8080/a"):
+            with self.subTest(address=address):
+                for entry in ({"lnk": {"v": address}}, {"txt": {"t": "link", "v": address}}):
+                    self.assertEqual(parts([entry]), [{"kind": "text", "text": address}])
+        for invalid in ("office:0/wiki", "office:65536", "office:not-port", "example.org:/", "a..b:8080",
+                        "javascript:1234", "file:55", "mailto:a@b.test", "foo@bar.local:8080", "-bad:4000"):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(parts([{"lnk": invalid}]), [{"kind": "unavailable", "image": False}])
+        self.assertEqual(parts([{"txt": {"t": "other", "v": "office:8080/wiki"}}]),
+                         [{"kind": "unavailable", "image": False}])
         self.assertEqual(parts([{"txt": {"t": "normal", "v": other + "/"}}, link]),
                          [{"kind": "text", "text": other + "/ " + url}])
         self.assertEqual(parts([link, {"txt": {"t": "normal", "v": "，请查收"}}]),
@@ -947,6 +1021,11 @@ class NativeTest(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 self.assertEqual(parts([{"txt": {"t": "link", "v": invalid}}]),
                                  [{"kind": "unavailable", "image": False}])
+                self.assertEqual(parts([{"lnk": {"href": invalid, "v": url}}]),
+                                 [{"kind": "unavailable", "image": False}])
+        for key in ("file", "file2", "retrieve"):
+            self.assertEqual(parts([{key: {"v": url}, "lnk": url}, link]),
+                             [{"kind": "unavailable", "image": False}, {"kind": "text", "text": url}])
         self.assertEqual(parts([{"img": {"t": "feihu", "v": url}}, {"unknown": {"url": url}}, link]), [
             {"kind": "unavailable", "image": True},
             {"kind": "unavailable", "image": False},
@@ -956,6 +1035,12 @@ class NativeTest(unittest.TestCase):
         prefix = "x" * 4080
         self.assertEqual(parts([{"txt": {"t": "normal", "v": prefix}}, link]),
                          [{"kind": "text", "text": prefix}, {"kind": "unavailable"}])
+        self.assertEqual(parts([{"txt": {"v": prefix + " " + url[:9]}}, {"txt": {"v": url[9:]}}]),
+                         [{"kind": "text", "text": prefix + " "}, {"kind": "unavailable"}])
+        image = {"img": {"t": "feihu", "v": "8|" + digest}}
+        full = parts([{"txt": {"v": prefix * 2}}] + [image] * 255)
+        self.assertEqual(len(full), 256)
+        self.assertEqual([part["kind"] for part in full], ["text"] + ["image"] * 255)
 
     def test_receipt_and_mixed_content(self):
         message = "中文 and English <&> 🍵😀😍👍🍎\n"
@@ -1468,8 +1553,9 @@ def send_desktop_fixtures(folder):
                     raise RuntimeError("Could not offer the private chat document")
                 sender.send_to(peer["uid"], 1007, doc("X_SEND_FLASH_SCREEN", fields(TYPE=1)))
                 rich = dict(app="shiyeline", type="0", ver="6.0", dt=[
-                    {"txt": {"t": "normal", "v": "项目地址 "}},
-                    {"txt": {"t": "url", "v": "https://example.org/team"}},
+                    {"txt": {"t": "normal", "v": "项目地址"}},
+                    {"fmt": {"t": "nl"}},
+                    {"lnk": {"t": "normal", "v": "https://example.org/team"}},
                 ])
                 sender.send_to(peer["uid"], 1004, doc("X_SEND_MSG", fields(MSG_ID="7790", MSG=json.dumps(rich))))
             # Accept only the local fixtures written by the packaged desktop check.

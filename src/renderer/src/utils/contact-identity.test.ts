@@ -38,14 +38,23 @@ describe('搜索结果的身份摘要', () => {
 })
 
 describe('私聊副标题', () => {
-  it('在线时保留完整身份提示，并省去已在标题显示的地址', () => {
-    expect(chatSubtitle(local.nick, local)).toEqual({ text: '192.0.2.1 · 财务部', full: '在线 · 192.0.2.1 · 财务部' })
+  it('在线时只显示组织，悬停仍可核对地址，省去已在标题显示的地址', () => {
+    expect(chatSubtitle(local.nick, local)).toEqual({ text: '财务部', full: '在线 · 192.0.2.1 · 财务部' })
     expect(chatSubtitle(compat.ip, { ...compat, online: true })).toEqual({ text: '设计部', full: '在线 · 设计部' })
-    expect(chatSubtitle(compat.ip, { ...compat, group: '', online: true }).text).toBe('在线')
+    expect(chatSubtitle(compat.ip, { ...compat, group: '', online: true }).text).toBe('')
+    expect(chatSubtitle(compat.name, { ...compat, group: '', online: true }).full).toBe('在线 · 192.0.2.2')
+  })
+  it('与目录共用跨协议同名标注，重名且同部门时直接显示地址', () => {
+    const other = { ...compat, group: local.dept }
+    const ids = contactIdentities([local, other])
+    expect(chatSubtitle(local.remark, local, ids.get(local)).text).toBe(local.ip)
+    expect(chatSubtitle(other.name, other, ids.get(other))).toEqual({
+      text: '离线 · 192.0.2.2', full: '离线 · 192.0.2.2 · 财务部'
+    })
   })
   it('离线或状态未定时明示原因，避免误判为在线', () => {
-    expect(chatSubtitle(compat.name, compat).text).toBe('离线 · 192.0.2.2 · 设计部')
-    expect(chatSubtitle(compat.name, { ...compat, online: true }, '待确认').text).toBe('待确认 · 192.0.2.2 · 设计部')
+    expect(chatSubtitle(compat.name, compat).text).toBe('离线 · 设计部')
+    expect(chatSubtitle(compat.name, { ...compat, online: true }, undefined, '待确认').text).toBe('待确认 · 设计部')
   })
 })
 

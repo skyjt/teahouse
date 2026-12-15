@@ -545,6 +545,13 @@ class Endpoint:
             kind, parts = read_content(root)
             if kind == "receipt":
                 return
+            if kind == "recall":
+                # Acknowledge transport, but never replay retrieve.m or mark it as read.
+                emit(
+                    "message", uid=uid, ip=ip, gid=gid, num=num, stamp=stamp, name=s["name"],
+                    text="", notice="native-recall-request",
+                )
+                return
             for part in parts:
                 if part["kind"] == "image":
                     self.images.offer(uid, ip, s.get("filePort", 0), part)

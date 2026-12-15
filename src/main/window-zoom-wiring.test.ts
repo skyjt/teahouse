@@ -25,7 +25,8 @@ describe('页面缩放主进程接线', () => {
     expect(mainSource).toContain("win.webContents.on('did-finish-load', syncMainWindowZoom)")
     expect(mainSource).toContain('syncMainWindowZoom()')
     expect(mainSource).toContain('syncSettingsWindowZoom(view.fontScale)')
-    expect(mainSource).toContain('const { fontScale, theme } = settingsView()')
+    expect(mainSource).toContain('const { fontScale, theme } = settingsWindowAppearance()')
+    expect(mainSource).toContain('...settingsWindowAppearance()')
     expect(mainSource).toContain('openSettingsWindow(mainWindow, fontScale, theme, network)')
   })
 

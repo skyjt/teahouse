@@ -4,9 +4,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: var(--font-xs);
+  font-size: var(--font-md);
   color: var(--text-3);
-  margin: 16px 0 12px;
+  margin: var(--msg-gap, 20px) 0;
 }
 .msgs .sep:first-child { margin-top: 0; }
 
@@ -14,10 +14,10 @@
   display: flex;
   align-items: flex-end;
   gap: 2px 9px;
-  margin-top: var(--msg-gap, 14px);
+  margin-top: var(--msg-gap, 17px);
 }
 
-.msgs .row.continues + .row { margin-top: var(--msg-joined-gap, 5px); }
+.msgs .row.continues + .row { margin-top: var(--msg-joined-gap, 6px); }
 .msgs .row.mine {
   flex-direction: row-reverse;
 }
@@ -25,7 +25,6 @@
 .msgs .msg-avatar {
   width: 32px;
   height: 32px;
-  border-radius: 50%;
   display: grid;
   place-items: center;
   font-size: 13px;
@@ -85,51 +84,48 @@
 .msgs .peer.continues + .peer:is(:hover, :focus-within, .highlight) .sender { opacity: 1; }
 
 .msgs .bubble {
+  min-width: 0;
   max-width: 100%;
-  padding: var(--msg-padding-y, 8px) 13px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-panel);
-  font-size: 15px;
-  line-height: 1.55;
-  word-break: break-word;
+  padding: var(--msg-padding-y, 8px) 16px;
+  border-radius: var(--radius-overlay);
+  font-size: var(--font-lg);
+  line-height: 1.5;
+  letter-spacing: .02em;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
   user-select: text;
 }
 
 .msgs .row.peer .bubble {
   background: var(--bubble-peer);
-  border-color: var(--bubble-peer-edge);
-  border-top-left-radius: 4px;
-  box-shadow: none;
 }
 
 .msgs .row.mine .bubble {
   background: var(--bubble-mine);
-  border-color: var(--bubble-mine-edge);
-  border-top-right-radius: 4px;
-  box-shadow: none;
+  color: var(--bubble-mine-text);
 }
 
-.msgs .row.peer.continues .bubble { border-bottom-left-radius: 4px; }
-.msgs .row.mine.continues .bubble { border-bottom-right-radius: 4px; }
-
-/* 成功时用气泡旁的空隙显示回执。异常与等待仍独占一行。 */
+/* 成功回执紧贴己方气泡或图片的左侧，异常与等待独占一行。 */
 .msgs .row:has(> .attention) { flex-wrap: wrap; }
 .msgs .text-receipt {
   color: var(--text-3);
   font-size: var(--font-xs);
   text-align: right;
   overflow-wrap: anywhere;
+  user-select: none;
 }
 .msgs .text-receipt.attention { flex-basis: 100%; color: var(--text-2); }
 .msgs .text-receipt.failed { color: var(--danger); }
-/* 保持在长气泡可见部分内，行内预留两行英文提示的高度。 */
-.msgs .text-receipt:not(.attention), .msgs .peer.continues + .peer .sender {
+.msgs .peer.continues + .peer .sender {
   position: sticky;
   top: 24px;
   bottom: 24px;
 }
+/* 抵消滚动区内边距，避免靠近上下边缘的短消息勾偏离中心。 */
 .msgs .text-receipt:not(.attention) {
+  position: sticky;
+  top: calc(0px - var(--msgs-pad-top, 0px));
+  bottom: calc(0px - var(--msgs-pad-bottom, 0px));
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -155,7 +151,23 @@
 .msgs .row:is(:hover, :focus-within) .receipt-detail,
 .msgs .continues:is(:hover, :focus-within) .text-receipt { opacity: 1; }
 .msgs .text-receipt:focus-visible { outline: none; }
-.msgs .text-receipt:focus-visible .pantry-icon { outline: 2px solid var(--primary); outline-offset: 2px; }
+.msgs .text-receipt:focus-visible .pantry-icon { outline: 2px solid currentColor; outline-offset: 2px; }
+
+.msgs .receipt-slot { display: contents; }
+/* 引用可能比正文更宽，单独排到下一行。用首行约束 sticky 回执，滚动时不会压住引用。 */
+.msgs .row.quoted-receipt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(68%);
+  justify-items: end;
+}
+.msgs .quoted-receipt .message-stack { display: contents; }
+.msgs .quoted-receipt .receipt-slot {
+  display: grid;
+  grid-area: 1 / 1;
+  place-self: stretch;
+}
+.msgs .quoted-receipt .bubble { grid-area: 1 / 2; }
+.msgs .quoted-receipt .reply-quote { grid-area: 2 / 1 / 3 / -1; max-width: 68%; }
 
 .msgs .system-line {
   text-align: center;
@@ -170,8 +182,24 @@
   color: var(--primary);
   font: inherit;
   line-height: inherit;
+  letter-spacing: inherit;
+  max-width: 100%;
+  white-space: inherit;
+  overflow-wrap: anywhere;
+  text-align: start;
   padding: 0;
   text-decoration: underline;
   cursor: pointer;
   user-select: text;
+}
+.msgs .mine .bubble .text-link,
+.msgs .mine .bubble summary {
+  color: inherit;
+  outline-color: currentColor;
+}
+@media (forced-colors: none) {
+  .msgs .mine .bubble::selection, .msgs .mine .bubble ::selection {
+    background-color: var(--bubble-mine-text);
+    color: var(--bubble-mine);
+  }
 }

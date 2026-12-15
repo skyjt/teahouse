@@ -58,6 +58,8 @@ async function run() {
   const quit = app.quit.bind(app)
   app.quit = () => { if (finished) quit() }
   const appState = fixture.loadAppState(data, app.getVersion(), appTcp, appUdp, [], 'zh-CN')
+  // 模拟已完成首次设置的用户，避免向导挡住输入区但脚本仍能派发事件。
+  appState.config.nwtEnabled = false
   fixture.saveProfile(appState, { nick: '本机测试', company: '', dept: '', team: '', avatar: -1, fileDir: '' })
   const peerId = 'paste-test-peer'
   const profile = { nodeId: peerId, nick: '林小满', company: '', dept: '', team: '', avatar: -1,
@@ -139,15 +141,36 @@ async function run() {
     await pause(120)
     fs.writeFileSync(path.join(output, name + '.png'), (await main.webContents.capturePage()).toPNG())
   }
+  const press = keyCode => {
+    main.webContents.sendInputEvent({ type: 'keyDown', keyCode })
+    main.webContents.sendInputEvent({ type: 'keyUp', keyCode })
+  }
   const bounds = () => js(`Array.from(document.querySelectorAll('.attachment-card, .remove-attachment, .cancel-attachments, .send')).every(el => {
-    const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+    const r = el.getBoundingClientRect()
+    return r.width && r.height && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+      el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
   })`)
+  await click('.composer-plus')
+  await until(() => js("document.activeElement.matches('.toolbar button')"), '键盘展开工具后聚焦可用操作')
+  press('Escape')
+  await until(() => js("document.activeElement.matches('.composer-plus') && !document.querySelector('.toolbar').offsetHeight"), '只关闭消息工具并恢复焦点')
+  await text('第一行\n第二行\n第三行')
+  await until(() => js("document.querySelector('.input-bar').offsetHeight === 92"), '三行草稿自动展开')
+  for (const [trigger, panel] of [['.composer-plus', '.toolbar'], ['.emoji-scope > button', '.emoji-scope .panel']]) {
+    await click(trigger)
+    await until(() => js(`document.querySelector('${panel}')?.offsetHeight > 0`), '展开消息面板')
+    assert.equal(await js(`document.querySelector('${panel}').getBoundingClientRect().bottom <=
+      document.querySelector('.input-resizer').getBoundingClientRect().top`), true, '面板须避开多行文字和高度调节区')
+    press('Escape')
+    await until(() => js(`!document.querySelector('${panel}')?.offsetHeight`), '关闭消息面板')
+  }
   // 所有图片来自本地合成素材；不读用户桌面/剪贴板或真实文件。
   await text('这是今天整理的资料，帮我看看这版。')
   await paste([{ name: '茶话间图标.png', image: true }])
   await until(async () => await count() === 1, '首次按需加载附件列表')
   assert.equal((await records()).length, 0, '粘贴不得创建消息')
   await until(() => js('document.querySelector(".attachment-preview img")?.naturalWidth > 0'), '缩略图解码')
+  await until(() => js("document.querySelector('.input-bar').offsetHeight === 44"), '单行草稿恢复紧凑高度')
   await screenshot('01-image-preview')
   const pdfPath = path.join(directory, '项目方案.pdf'); fs.writeFileSync(pdfPath, Buffer.alloc(2048))
   await paste([{ name: '项目方案.pdf', path: pdfPath, size: 2048 }])
@@ -182,15 +205,20 @@ async function run() {
     const log = document.querySelector('.msgs')
     const el = log.querySelector('.text-receipt')
     const detail = el.querySelector('.receipt-detail')
+    const icon = el.querySelector('.pantry-icon').getBoundingClientRect()
+    const bubble = el.closest('.row').querySelector('.bubble').getBoundingClientRect()
     const box = () => [log.scrollHeight, log.scrollTop, el.closest('.row').getBoundingClientRect().height]
     const before = box()
     el.focus({preventScroll:true})
     const result = { label:el.getAttribute('aria-label'), detail:detail.textContent,
+      gap: bubble.left - icon.right, withinRow: icon.top >= bubble.top && icon.bottom <= bubble.bottom,
       visible:getComputedStyle(detail).opacity === '1', before, after:box() }
     el.blur()
     return result
   })()`)
   assert.match(receipt.label, /^\d{2}:\d{2} · 已送达$/)
+  assert.ok(Math.abs(receipt.gap - 9) < 1, '回执图标在文字气泡外左侧，间隔 9px')
+  assert.equal(receipt.withinRow, true, '回执图标保持在对应正文的高度内')
   assert.equal(receipt.detail, receipt.label)
   assert.equal(receipt.visible, true)
   assert.deepEqual(receipt.before, receipt.after)
@@ -245,10 +273,6 @@ async function run() {
   await screenshot('07-many-attachments')
   await click('.attachment-preview')
   await until(() => js("document.querySelector('.attachment-viewer')?.open"), '预览待发图片')
-  const press = keyCode => {
-    main.webContents.sendInputEvent({ type: 'keyDown', keyCode })
-    main.webContents.sendInputEvent({ type: 'keyUp', keyCode })
-  }
   press('Right')
   await until(() => js("document.querySelector('.attachment-viewer img')?.alt === '多附件2.png'"), '切换预览')
   press('Escape')

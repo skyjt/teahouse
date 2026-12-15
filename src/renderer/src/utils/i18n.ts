@@ -1,6 +1,7 @@
-import { ref } from 'vue'
+import { ref, type ShallowRef } from 'vue'
 import { getLanguage, isLanguage, setLanguage, tr as translate } from '../../../i18n'
 import type { Language, TranslationParams } from '../../../shared/i18n'
+import type { SettingsView } from '../../../shared/ipc'
 
 export const language = ref<Language>('zh-CN')
 
@@ -16,16 +17,16 @@ export async function applyLanguage(next: unknown): Promise<void> {
   document.documentElement.lang = language.value
 }
 
-export async function initLanguage(): Promise<void> {
-  let updated = false
+export async function initLanguage(snapshot?: ShallowRef<SettingsView | undefined>): Promise<void> {
   let pending: Promise<void> | undefined
-  const stop = window.pantry.onSettingsUpdated((settings) => {
-    updated = true
+  function update(settings: SettingsView): void {
+    if (snapshot) snapshot.value = settings
     pending = applyLanguage(settings.language)
     void pending.catch(() => console.error('[i18n] 本地语言资源加载失败'))
-  })
+  }
+  const stop = window.pantry.onSettingsUpdated(update)
   window.addEventListener('unload', stop, { once: true })
   const settings = await window.pantry.getSettings()
-  if (!updated) pending = applyLanguage(settings.language)
+  if (!pending) update(settings)
   await pending
 }

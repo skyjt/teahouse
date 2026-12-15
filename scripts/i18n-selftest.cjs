@@ -54,6 +54,7 @@ async function run() {
 
   if (stage === 'main') {
     const state = fixture.loadAppState(dataDir, '0.57.0', undefined, undefined, [], 'en-US')
+    state.config.nwtEnabled = false
     fixture.saveProfile(state, { nick: 'Test User', company: '', dept: '', team: '', avatar: -1, fileDir: '' })
     const db = fixture.openDatabase(path.join(dataDir, 'data/db/chat.db'))
     new fixture.PeersRepo(db).upsertMany([{ profile: {
@@ -126,7 +127,7 @@ async function run() {
     assert.equal(await main.webContents.executeJavaScript("document.querySelector('.card input').value"), '保留输入')
     console.log('[i18n-ui] 新安装英文默认、向导即时切换与输入保留通过')
   } else if (stage === 'legacy') {
-    await waitFor(main, "document.body.innerText.includes('最近会话')")
+    await waitFor(main, "document.querySelector('.list-heading h2')?.textContent.trim() === '聊天'")
     assert.equal((await main.webContents.executeJavaScript('window.pantry.getSettings()')).language, 'zh-CN')
     console.log('[i18n-ui] 旧配置升级保留中文通过')
   } else {
@@ -134,8 +135,32 @@ async function run() {
     await main.webContents.executeJavaScript("document.querySelector('.conv').click()")
     await waitFor(main, "[...document.querySelectorAll('.system-line')].some(e => e.textContent.includes('Your contact sent a nudge'))")
     assert.equal(await main.webContents.executeJavaScript("document.querySelectorAll('.system-action').length"), 0)
+    await waitFor(main, "document.querySelector('.composer-plus')?.getAttribute('aria-label') === 'Message tools'")
+    if (process.platform === 'linux') {
+      // Linux 英文主窗也要让出完整的窗口按钮，并验证头像上沿没有被拖动区遮挡。
+      const blocked = await main.webContents.executeJavaScript(`(() => {
+        const controls = document.querySelector('.win-controls').getBoundingClientRect()
+        const selectors = ['.avatar-wrap', '.search-box', '.title-button', '.find-button', '.more-button']
+        return selectors.filter(selector => {
+          const el = document.querySelector(selector)
+          const rect = el.getBoundingClientRect()
+          const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + 4)
+          return !el.contains(hit) || rect.right > controls.left ||
+            Math.abs(rect.top + rect.height / 2 - (controls.top + controls.height / 2)) > 1
+        })
+      })()`)
+      assert.deepEqual(blocked, [], 'Linux 标题行控件须对齐并可点击')
+    }
     const content = await main.webContents.executeJavaScript('document.body.innerText')
     assert.ok(content.includes('对方撤回了一条消息') && content.includes('设置、聊天、[图片]，均为用户原文。'))
+    // 英文界面也按中文姓名首字母预选联系人，输入法确认候选词时不应打开会话或历史。
+    await main.webContents.executeJavaScript("document.querySelector('.search-box input').focus()")
+    await main.webContents.insertText('cts')
+    await waitFor(main, `document.querySelector('.search-contacts [aria-current="true"]')?.textContent.includes('陈同事')`)
+    assert.equal(await main.webContents.executeJavaScript(`document.activeElement.matches('.search-box input') &&
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }))`), true)
+    await main.webContents.executeJavaScript(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`)
+    await waitFor(main, `!document.querySelector('.search-contacts, .history') && document.activeElement.matches('.input-area textarea')`)
     await main.webContents.executeJavaScript(`
       window.localeDraft = document.querySelector('.input-area textarea');
       window.localeDraft.value = 'Draft 草稿';
@@ -143,6 +168,7 @@ async function run() {
       window.pantry.openSettings();
     `)
     const settings = await waitWindow(() => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes('#/settings')))
+    await waitFor(settings, "document.querySelector('.field-grid input')?.value === 'Test User'")
     await clickText(settings, '.nav button', 'General')
     await waitFor(settings, "document.querySelector('.language-select') !== null")
     const extra = []
@@ -157,7 +183,10 @@ async function run() {
     const windows = [main, settings, ...extra]
     const capture = extra[0]
     const png = nativeImage.createFromBitmap(Buffer.alloc(800 * 500 * 4, 255), { width: 800, height: 500 }).toPNG()
-    capture.webContents.send('capture:init', png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength))
+    capture.webContents.send('capture:init', {
+      pngBytes: png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength),
+      pinnedConvId: null, recipients: []
+    })
     await waitFor(capture, "document.querySelector('.desktop')?.complete")
     await capture.webContents.executeJavaScript(`
       const stage = document.querySelector('.desktop').parentElement;
@@ -171,6 +200,7 @@ async function run() {
     await clickText(settings, '.n-base-select-option', '简体中文')
     for (const win of windows) await waitFor(win, "document.documentElement.lang === 'zh-CN'")
     await waitFor(main, "[...document.querySelectorAll('.system-line')].some(e => e.textContent.includes('对方发来一次窗口震动'))")
+    await waitFor(main, "document.querySelector('.composer-plus')?.getAttribute('aria-label') === '消息工具'")
     await waitFor(capture, "document.querySelector('.bar button').getAttribute('aria-label') === '重新框选'")
     await waitFor(extra[1], "document.body.innerText.includes('图片不可用')")
     assert.equal(await main.webContents.executeJavaScript("window.localeDraft === document.querySelector('.input-area textarea') && window.localeDraft.value === 'Draft 草稿'"), true)

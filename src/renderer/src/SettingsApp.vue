@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import './styles/choices.css'
 import { tr, language, applyLanguage } from './utils/i18n'
 import { chatEnterHint } from './utils/chat-enter'
 import { shortcutLabel } from './utils/shortcut-label'
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, type ShallowRef } from 'vue'
 import {
   darkTheme,
   dateZhCN,
@@ -34,7 +35,9 @@ import { DEFAULT_APPEARANCE } from '../../shared/appearance'
 import { isImeCompositionKey } from './utils/ime'
 import { formatBytes } from './utils/format'
 import { filterPersonOption } from './utils/person-filter'
+import { useSettingsStorage } from './utils/use-settings-storage'
 import { applyPerformanceProfile } from './utils/performance-profile'
+import { afterSettingsPaint } from './utils/settings-paint'
 import {
   AVATAR_COLORS,
   AVATAR_EMOJIS,
@@ -114,6 +117,7 @@ const sections = computed<Array<{ id: Section; icon: string; label: string }>>((
   }
 ]))
 
+const props = defineProps<{ snapshot: ShallowRef<SettingsView> }>()
 const section = ref<Section>(location.hash === '#/settings/network' ? 'network' : 'profile')
 const body = ref<HTMLElement | null>(null)
 watch(section, () => {
@@ -239,13 +243,13 @@ const newPeer = ref('')
 const newCidr = ref('')
 const scanTip = ref('')
 const confirmingCidr = ref<string | null>(null)
-const transfers = ref<TransferView[]>([])
-const conversations = ref<ConversationView[]>([])
-const contactNames = ref<Record<string, string[]>>({})
-const groupNames = ref<Record<string, string>>({})
+const { storageState, loadStorage, transfers, conversations, contactNames, groupNames } =
+  useSettingsStorage(() => section.value === 'storage')
 const backupNotice = ref('')
 const backupError = ref(false)
 const backupBusy = ref(false)
+const exportDisabled = computed(() => backupBusy.value || storageState.value !== 'ready')
+const importDisabled = computed(() => backupBusy.value || storageState.value === 'loading')
 const resetDialog = ref<HTMLDialogElement | null>(null)
 const exportConvId = ref('')
 const exportFrom = ref('')
@@ -263,7 +267,7 @@ const pendingPortLabel = computed(() => (pendingPortEdit.value === 'udp' ? 'UDP'
 // 快捷键表单
 const captureShortcut = ref('')
 const showHideShortcut = ref('')
-let stopSettings: (() => void) | null = null
+let cancelReady: (() => void) | undefined
 let stopOpenNetworkSettings: (() => void) | null = null
 const selectedAvatarEmoji = computed(() => avatarEmojiIndex(avatar.value))
 const selectedAvatarColor = computed(() => avatarColorIndex(avatar.value, nick.value || tr('茶')))
@@ -308,22 +312,25 @@ async function navigateNetworkSettings(): Promise<void> {
   compatHeading.value?.scrollIntoView({ block: 'nearest' })
 }
 
+// 首次渲染前同步表单和外观。之后切换语言时保留未提交的输入。
+watch(props.snapshot, (s) => {
+  if (settings.value && settings.value.language !== s.language) {
+    settings.value = s
+    applyAppearance(s)
+  } else syncForm(s)
+}, { immediate: true })
+
 onMounted(async () => {
   stopOpenNetworkSettings = window.pantry.onOpenNetworkSettings(() => void navigateNetworkSettings())
   info.value = await window.pantry.getAppInfo()
   applyPerformanceProfile(info.value)
-  await reload()
-  if (location.hash === '#/settings/network') void navigateNetworkSettings()
-  stopSettings = window.pantry.onSettingsUpdated((s) => {
-    if (settings.value && settings.value.language !== s.language) {
-      settings.value = s
-      applyAppearance(s)
-    } else syncForm(s)
-  })
+  if (location.hash === '#/settings/network') await navigateNetworkSettings()
+  await nextTick()
+  cancelReady = afterSettingsPaint(() => window.pantry.settingsReady())
 })
 
 onUnmounted(() => {
-  stopSettings?.()
+  cancelReady?.()
   stopOpenNetworkSettings?.()
   if (toastTimer) clearTimeout(toastTimer)
 })
@@ -331,16 +338,6 @@ onUnmounted(() => {
 async function reload(): Promise<void> {
   const s = await window.pantry.getSettings()
   syncForm(s)
-  // Vue 更新主题后再跨过一次绘制；窗口保持隐藏直到深/浅色首帧就绪。
-  await nextTick()
-  requestAnimationFrame(() => requestAnimationFrame(() => window.pantry.settingsReady()))
-  const [convs, peers, groups, latestTransfers] = await Promise.all([
-    window.pantry.listConversations(), window.pantry.getPeers(), window.pantry.listGroups(), window.pantry.listTransfers(30)
-  ])
-  conversations.value = convs
-  contactNames.value = Object.fromEntries(peers.map(p => [p.nodeId, [p.remark, p.nick].filter(Boolean)]))
-  groupNames.value = Object.fromEntries(groups.map((g) => [g.groupId, g.name]))
-  transfers.value = latestTransfers
 }
 
 function syncForm(s: SettingsView): void {
@@ -697,7 +694,7 @@ async function finishPortEdit(field: PortField): Promise<void> {
 }
 
 async function exportData(format: 'backup' | 'html' | 'txt'): Promise<void> {
-  if (backupBusy.value) return
+  if (exportDisabled.value) return
   backupNotice.value = ''
   backupError.value = false
   if (exportFrom.value && exportTo.value && exportFrom.value > exportTo.value) {
@@ -752,14 +749,14 @@ function convLabel(conv: ConversationView): string {
 }
 
 async function importData(): Promise<void> {
-  if (backupBusy.value) return
+  if (importDisabled.value) return
   backupBusy.value = true
   backupError.value = false
   backupNotice.value = ''
   try {
     const result = await window.pantry.importData()
     backupNotice.value = result ? tr('已导入 {0} 条，跳过 {1} 条', { 0: result.imported, 1: result.skipped }) : tr('导入已取消')
-    if (result) await reload()
+    if (result) await Promise.all([reload(), loadStorage()])
   } catch (error) {
     backupError.value = true
     const reason = String(error)
@@ -917,28 +914,25 @@ async function confirmRemove(cidr: string): Promise<void> {
               </div>
               <div class="avatar-mode-block">
                 <div
-                  class="preference-segment avatar-mode"
+                  class="choice-group avatar-mode"
                   role="radiogroup"
                   :aria-label="tr('头像样式')"
                 >
                   <button
                     type="button"
                     role="radio"
-                    :class="{ on: avatarMode === 'animal' }"
                     :aria-checked="avatarMode === 'animal'"
                     @click="chooseAvatarEmoji(selectedAvatarEmoji >= 0 ? selectedAvatarEmoji : 0)"
                   >{{ tr('动物表情') }}</button>
                   <button
                     type="button"
                     role="radio"
-                    :class="{ on: avatarMode === 'initial' }"
                     :aria-checked="avatarMode === 'initial'"
                     @click="chooseInitialAvatar"
                   >{{ tr('昵称首字') }}</button>
                   <button
                     type="button"
                     role="radio"
-                    :class="{ on: avatarMode === 'custom' }"
                     :aria-checked="avatarMode === 'custom'"
                     @click="selectCustomAvatarMode"
                   >{{ tr('自定义头像') }}</button>
@@ -1135,39 +1129,30 @@ async function confirmRemove(cidr: string): Promise<void> {
               <strong>{{ tr('发送键') }}</strong>
               <span id="send-key-help" class="help-pop" role="tooltip">{{ chatEnterHint(settings.sendKey, isMacPlatform) }}</span>
               <div
-                class="preference-segment send-key-segment"
+                class="choice-group send-key-segment"
                 role="radiogroup"
                 :aria-label="tr('发送键')"
                 aria-describedby="send-key-help"
-                :data-second="settings.sendKey === 'ctrlEnter'"
               >
                 <button
                   type="button"
                   role="radio"
                   :aria-label="tr('Enter 发送')"
                   :aria-checked="settings.sendKey === 'enter'"
-                  :class="{ on: settings.sendKey === 'enter' }"
                   @click="changeSendKey('enter')"
                 >
-                  <span class="key-chord" aria-hidden="true">
-                    <span class="keycap"><PantryIcon name="key-enter" :size="14" /></span>
-                  </span>
+                  <PantryIcon name="key-enter" :size="22" />
                 </button>
                 <button
                   type="button"
                   role="radio"
                   :aria-label="modifiedSendKeyLabel"
                   :aria-checked="settings.sendKey === 'ctrlEnter'"
-                  :class="{ on: settings.sendKey === 'ctrlEnter' }"
                   @click="changeSendKey('ctrlEnter')"
                 >
-                  <span class="key-chord" aria-hidden="true">
-                    <span class="keycap">
-                      <PantryIcon :name="isMacPlatform ? 'key-command' : 'key-control'" :size="14" />
-                    </span>
-                    <span class="key-plus">+</span>
-                    <span class="keycap"><PantryIcon name="key-enter" :size="14" /></span>
-                  </span>
+                  <PantryIcon :name="isMacPlatform ? 'key-command' : 'key-control'" :size="20" />
+                  <span aria-hidden="true">+</span>
+                  <PantryIcon name="key-enter" :size="22" />
                 </button>
               </div>
             </div>
@@ -1178,11 +1163,17 @@ async function confirmRemove(cidr: string): Promise<void> {
               <h2>{{ tr('聊天记录') }}</h2>
               <p>{{ tr('备份包含聊天记录和图片。普通文件仅保留传输记录，换机时请另行复制文件。') }}</p>
             </div>
-            <label class="field">
+            <div v-if="storageState === 'failed'" class="button-row export-actions">
+              <span role="alert" class="backup-error">{{ tr('会话和传输记录加载失败。') }}</span>
+              <NButton secondary size="small" :disabled="backupBusy" @click="loadStorage">{{ tr('重试') }}</NButton>
+            </div>
+            <label v-else class="field">
               <span>{{ tr('导出会话') }}</span>
               <NSelect
                 v-model:value="exportConvId"
                 :options="conversationOptions"
+                :disabled="exportDisabled"
+                :loading="storageState === 'loading'"
                 filterable
                 :filter="filterPersonOption"
               />
@@ -1196,15 +1187,15 @@ async function confirmRemove(cidr: string): Promise<void> {
               </div>
             </div>
             <div class="button-row export-actions">
-              <NButton secondary :disabled="backupBusy" @click="exportData('backup')">{{ exportOptions() ? tr('导出所选记录') : tr('完整迁移备份') }}</NButton>
-              <NButton secondary :disabled="backupBusy" @click="exportData('html')">HTML</NButton>
-              <NButton secondary :disabled="backupBusy" @click="exportData('txt')">TXT</NButton>
-              <NButton type="primary" secondary :disabled="backupBusy" @click="importData">{{ tr('导入') }}</NButton>
+              <NButton secondary :disabled="exportDisabled" @click="exportData('backup')">{{ exportOptions() ? tr('导出所选记录') : tr('完整迁移备份') }}</NButton>
+              <NButton secondary :disabled="exportDisabled" @click="exportData('html')">HTML</NButton>
+              <NButton secondary :disabled="exportDisabled" @click="exportData('txt')">TXT</NButton>
+              <NButton type="primary" secondary :disabled="importDisabled" @click="importData">{{ tr('导入') }}</NButton>
             </div>
             <p v-if="backupNotice" role="status" :class="{ 'backup-error': backupError }">{{ backupNotice }}</p>
           </div>
 
-          <div class="panel">
+          <div v-if="storageState === 'ready'" class="panel">
             <div class="panel-head">
               <h2>{{ tr('传输记录') }}</h2>
               <p v-if="transfers.length === 30">{{ tr('显示最近 30 条文件传输。') }}</p>
@@ -1809,106 +1800,8 @@ async function confirmRemove(cidr: string): Promise<void> {
   min-width: 0;
 }
 
-:deep(.preference-segment) {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  flex: 0 0 auto;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--bg-list);
-  isolation: isolate;
-}
-
-:deep(.preference-segment)::before {
-  content: '';
-  position: absolute;
-  z-index: 0;
-  top: 2px;
-  bottom: 2px;
-  left: 2px;
-  width: calc(50% - 2px);
-  border-radius: 6px;
-  background: var(--surface-selected);
-  box-shadow: inset 0 0 0 1px var(--primary-border);
-  transform: translateX(0);
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-:deep(.preference-segment)[data-second='true']::before {
-  transform: translateX(100%);
-}
-
-:deep(.preference-segment) button {
-  position: relative;
-  z-index: 1;
-  height: 28px;
-  min-width: 0;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: color var(--motion-feedback) ease, background-color var(--motion-feedback) ease;
-}
-
-:deep(.preference-segment) button.on {
-  color: var(--primary);
-  font-weight: 600;
-}
-
-:deep(.preference-segment) button:focus-visible {
-  outline: 2px solid rgba(var(--primary-rgb), 0.55);
-  outline-offset: -2px;
-}
-
-:deep(.preference-segment) button:active {
-  background: var(--surface-pressed);
-}
-
 .send-key-segment {
   width: 134px;
-}
-
-.key-chord {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-}
-
-.keycap {
-  width: 22px;
-  height: 22px;
-  display: inline-grid;
-  place-items: center;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--material-strong);
-  box-shadow: inset 0 -1px 0 rgba(29, 45, 68, 0.08);
-}
-
-.preference-segment button.on .keycap {
-  border-color: rgba(var(--primary-rgb), 0.38);
-}
-
-.key-plus {
-  color: var(--text-3);
-  font-size: 11px;
-  font-weight: 500;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :deep(.preference-segment)::before,
-  :deep(.preference-segment) button {
-    transition: none;
-  }
 }
 
 .field-grid {
@@ -2027,16 +1920,6 @@ async function confirmRemove(cidr: string): Promise<void> {
   width: 276px;
   max-width: 100%;
   margin-bottom: 8px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.avatar-mode::before {
-  display: none;
-}
-
-.avatar-mode button.on {
-  background: var(--bg-window);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
 }
 
 .avatar-mode-hint {

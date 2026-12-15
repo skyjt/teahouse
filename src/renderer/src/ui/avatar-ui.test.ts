@@ -47,7 +47,21 @@ describe('自定义头像渲染入口', () => {
     expect(groupAvatar).not.toContain('`pantry-avatar://${')
   })
 
-  it('动物图标在预览和列表中完整落在圆内，不继承照片的铺满样式', () => {
+  it('主窗口列表、会话标题和消息使用同一圆角，在线状态点不受裁切', () => {
+    const main = readFileSync(new URL('../App.vue', import.meta.url), 'utf8')
+    expect(main).toMatch(/\.shell\s*\{[^}]*--avatar-radius:\s*min\(25%, 9px\)/)
+    for (const component of [avatarMark, groupAvatar]) {
+      expect(component).toContain('border-radius: var(--avatar-radius, 50%)')
+    }
+    expect(avatarMark).toMatch(/\.avatar-face\s*\{[^}]*overflow: hidden;[^}]*border-radius: inherit/)
+    expect(avatarMark).not.toMatch(/\.avatar-mark\s*\{[^}]*overflow: hidden/)
+    for (const file of ['chat-surface', 'message-surface']) {
+      const css = readFileSync(new URL(`../styles/${file}.css`, import.meta.url), 'utf8')
+      expect(css).not.toMatch(/\.(head|msg)-avatar\s*\{[^}]*border-radius:\s*50%/)
+    }
+  })
+
+  it('动物图标在预览和列表中完整显示，不继承照片的铺满样式', () => {
     expect(settings).toContain('<AvatarGlyph')
     expect(avatarMark).toContain('<AvatarGlyph')
     // Vue 会把父组件的 scoped 样式也应用到子组件的根 img。

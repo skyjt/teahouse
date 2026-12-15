@@ -14,6 +14,14 @@ The receiver checks the pending offer, sender and address, then rechecks **Allow
 
 Direct delivery from Teahouse to the original Neiwangtong client still needs testing on a physical machine. Check the destination, the original file with the same name and the checksum of the received file.
 
+## Mixed messages in private and group chats
+
+Native private (1004) and group (3011) messages preserve the order of text, emoji, images and links. Supported fields include `lnk`, `href`, `url`, `link` and `hyperlink`, including addresses nested in text fragments. Show the actual destination, keep line breaks and ignore styling. HTTP and HTTPS addresses open on click. Addresses longer than the desktop limit of 2048 UTF-16 code units, bare domains, LAN IP addresses and hostnames with ports remain copyable text.
+
+Valid recall requests (type 4) show a notice and keep the original message. Receipts (type 8) produce no bubble. Unknown media keep a separate placeholder. Images, file metadata and recall records are excluded from link extraction.
+
+Local tests use simulated messages. Exact field combinations still need verification with samples from the original Neiwangtong clients.
+
 ## Receiving web links in 0.82.1
 
 Native private and group chats keep HTTP and HTTPS link fragments in their original order as visible addresses in message text, previews and history search. Pages open only on click. A supported link alone triggers no unsupported media notice or failure reply. Images, files and unknown content retain their existing handling.

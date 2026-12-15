@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nwtKey, type NwtMode } from '../../shared/nwt'
 import './styles/dialog.css'
+import './styles/choices.css'
 import './styles/main-list.css'
 import './styles/message-surface.css'
 import { tr, language } from './utils/i18n'
@@ -21,6 +22,7 @@ import { useUpdateStore } from './stores/update'
 import GroupCreator from './components/GroupCreator.vue'
 import PeerList from './components/PeerList.vue'
 import ConvList from './components/ConvList.vue'
+import ConversationFilterMenu from './components/ConversationFilterMenu.vue'
 import ChatPane from './components/ChatPane.vue'
 import HistoryPosition from './components/HistoryPosition.vue'
 import SetupWizard from './components/SetupWizard.vue'
@@ -68,6 +70,7 @@ type Tab = 'chat' | 'contacts' | 'cabinet'
 const tab = ref<Tab>('chat')
 const conversationFilter = ref<ConversationFilter>('all')
 const conversationList = ref<InstanceType<typeof ConvList> | null>(null)
+const filterMenu = ref<InstanceType<typeof ConversationFilterMenu> | null>(null)
 const searchQuery = ref('')
 type FindRequest = { convId: string | null; query: string; kind: ConversationSearchKind; nwtMode?: NwtMode }
 const history = ref<(FindRequest & { originConvId: string | null }) | null>(null)
@@ -80,6 +83,7 @@ const historyPosition = computed(() => {
 const chatPane = ref<InstanceType<typeof ChatPane> | null>(null)
 const nwtChatPane = ref<InstanceType<typeof NwtChatPane> | null>(null)
 const globalInput = ref<InstanceType<typeof NInput> | null>(null)
+const queryFocused = ref(false)
 const resultsPanel = ref<InstanceType<typeof SearchPanel> | null>(null)
 let returnToGlobal = false
 
@@ -91,16 +95,21 @@ function openHistory(request: FindRequest, global = true): void {
 function findEverywhere(): void {
   openHistory({ convId: null, query: searchQuery.value.trim(), kind: 'all' })
 }
-function onGlobalEnter(event: KeyboardEvent): void {
+async function onGlobalEnter(event: KeyboardEvent): Promise<void> {
   if (isImeCompositionKey(event, composing) || event.defaultPrevented ||
       event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
   event.preventDefault()
-  findEverywhere()
+  if (event.repeat) return
+  // 让最后一次输入同步到联系人列表，不等待聊天记录的防抖查询。
+  const query = searchQuery.value.trim()
+  await nextTick()
+  if (query !== searchQuery.value.trim() || history.value || tab.value === 'cabinet') return
+  if (!query || !resultsPanel.value?.openFirstContact()) findEverywhere()
 }
 function focusFirstResult(event: KeyboardEvent): void {
   if (isImeCompositionKey(event, composing) || event.defaultPrevented ||
       event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-  if (resultsPanel.value?.focusFirst() || conversationList.value?.focusFilter()) event.preventDefault()
+  if (resultsPanel.value?.focusFirst(true) || filterMenu.value?.focusFilter()) event.preventDefault()
 }
 function findInChat(): void {
   if (nwtChat.value && nwt.view.mode) {
@@ -186,8 +195,9 @@ function showChat(): void {
 }
 
 async function chatWith(nodeId: string): Promise<void> {
+  const query = searchQuery.value
   await chatStore.openPeer(nodeId)
-  if (chatStore.activeConvId !== 'single:' + nodeId) return
+  if (chatStore.activeConvId !== 'single:' + nodeId || searchQuery.value !== query) return
   showChat()
   await nextTick()
   chatPane.value?.focusInput()
@@ -205,7 +215,7 @@ function openSettings(event?: Event): void {
   void window.pantry.openSettings()
 }
 
-// 文件柜（决议 #283，形态改为主窗页签见 #284）：底部工具组最上一格，切到文件柜页签；
+// 文件柜（决议 #283，形态改为主窗页签见 #284）：切到文件柜页签；
 // 未设共享目录也可点——进去就是引导设置的空态
 function openCabinet(event?: Event): void {
   history.value = null
@@ -347,6 +357,20 @@ function applyWindowTitle(next: SettingsView | null): void {
 
 const nwtChat = computed(() => tab.value === 'chat' && (!history.value || history.value.nwtMode)
   ? nwt.byKey.get(nwt.activeKey) : undefined)
+// 兼容聊天面板第一次打开时异步加载，等对应输入框挂载后再移交焦点。
+const focusNwtResult = ref('')
+function openNwtResult(key: string): void {
+  openNwtChat(key)
+  focusNwtResult.value = key
+}
+watch([focusNwtResult, nwtChatPane, nwtChat], ([key, pane, peer]) => {
+  if (!key) return
+  if (peer && nwtKey(peer) === key && !searchQuery.value && !history.value) {
+    if (!pane) return
+    pane.focusInput()
+  }
+  focusNwtResult.value = ''
+}, { flush: 'post' })
 watch([() => nwt.activeKey, () => nwt.view.mode], ([key, mode]) => {
   const request = history.value
   if (request?.nwtMode && (request.convId !== key || request.nwtMode !== mode)) history.value = null
@@ -623,14 +647,14 @@ onUnmounted(() => {
     :date-locale="language === 'en' ? dateEnUS : dateZhCN"
   >
   <SetupWizard v-if="showWizard && settings" :settings="settings" @done="showWizard = false" />
-  <!-- 沉浸式无标题栏（决议 #49/#52）：顶部 32px 隐形拖拽带 + Win/Linux 自绘窗口控制按钮 -->
-  <WindowDragStrip />
+  <!-- Linux 主窗可从标题行的空白处拖动，按钮和弹层保留完整的点击区域。 -->
+  <WindowDragStrip class="main-window">
   <WindowControls />
   <Transition name="settings-scrim">
     <div v-if="settingsWindowOpen" class="settings-scrim" aria-hidden="true"></div>
   </Transition>
   <div class="shell">
-    <nav class="rail">
+    <nav class="rail" :class="{ mac: info?.platform === 'darwin' }">
       <div class="avatar-wrap" :aria-label="tr('我的信息')">
         <AvatarMark
           class="avatar"
@@ -685,7 +709,6 @@ onUnmounted(() => {
         @click="activateTab('chat', $event)"
       >
         <RailNavIcon name="chat" />
-        <span class="rail-label" aria-hidden="true">{{ tr('聊天') }}</span>
         <span v-if="unread > 0" class="rail-badge">{{
           unread > 99 ? '99+' : unread
         }}</span>
@@ -702,7 +725,19 @@ onUnmounted(() => {
         @click="activateTab('contacts', $event)"
       >
         <RailNavIcon name="contacts" />
-        <span class="rail-label" aria-hidden="true">{{ tr('通讯录') }}</span>
+      </button>
+      <button
+        type="button"
+        class="rail-btn rail-hint rail-destination"
+        :aria-current="tab === 'cabinet' ? 'page' : undefined"
+        :class="{ active: tab === 'cabinet', 'show-hint': activeRailHint === 'cabinet' }"
+        :data-label="tr('文件柜')"
+        :aria-label="tr('文件柜')"
+        @pointermove="scheduleRailHint('cabinet')"
+        @pointerleave="hideRailHint('cabinet')"
+        @click="openCabinet($event)"
+      >
+        <RailNavIcon name="cabinet" />
       </button>
       <div class="spacer"></div>
       <button
@@ -726,20 +761,7 @@ onUnmounted(() => {
         <span class="rail-dot" aria-hidden="true"></span>
       </button>
       <button
-        type="button"
-        class="rail-btn rail-hint rail-destination"
-        :aria-current="tab === 'cabinet' ? 'page' : undefined"
-        :class="{ active: tab === 'cabinet', 'show-hint': activeRailHint === 'cabinet' }"
-        :data-label="tr('文件柜')"
-        :aria-label="tr('文件柜')"
-        @pointermove="scheduleRailHint('cabinet')"
-        @pointerleave="hideRailHint('cabinet')"
-        @click="openCabinet($event)"
-      >
-        <RailNavIcon name="cabinet" />
-        <span class="rail-label" aria-hidden="true">{{ tr('文件柜') }}</span>
-      </button>
-      <button
+        v-if="tab === 'contacts' || hasScanRanges || scanProgressVisible"
         type="button"
         class="rail-btn rail-hint"
         :class="{
@@ -810,52 +832,56 @@ onUnmounted(() => {
         :nwt-name="nwtChat?.name" :locate-nwt="nwtChatPane?.locate"
         @close="closeHistory" @located="showLocatedChat" />
       <div v-show="!history" class="list-home">
-      <header v-if="tab !== 'cabinet'" class="list-heading">
-        <h2>{{ tab === 'chat' ? tr('聊天') : tr('通讯录') }}</h2>
-        <span v-if="tab === 'contacts' && !searchQuery.trim()" class="online-count" :title="directoryCount">
-          {{ directoryOnline }}/{{ directoryTotal }} <span>{{ tr('在线') }}</span>
-        </span>
+      <header v-if="tab !== 'cabinet'" class="list-heading" data-window-drag>
+        <div v-if="tab === 'contacts'" class="directory-heading">
+          <h2>{{ tr('通讯录') }}</h2>
+          <span v-if="!searchQuery.trim()" class="online-count" :title="directoryCount">
+            {{ directoryOnline }}/{{ directoryTotal }} <span>{{ tr('在线') }}</span>
+          </span>
+        </div>
+        <h2 v-else class="chat-heading">{{ tr('聊天') }}</h2>
+        <div class="search-box">
+          <NInput
+            ref="globalInput"
+            v-model:value="searchQuery"
+            :maxlength="128"
+            @focus="queryFocused = true"
+            @blur="queryFocused = false"
+            @keydown.enter="onGlobalEnter"
+            @keydown.down="focusFirstResult"
+            class="search"
+            size="small"
+            :bordered="false"
+            :clearable="Boolean(searchQuery)"
+            :aria-label="tr('搜索联系人、讨论组和聊天记录')"
+            :input-props="{ title: tr('搜索，支持首字母'), 'aria-label': tr('搜索联系人、讨论组和聊天记录'), 'aria-describedby': 'search-hint' }"
+            :placeholder="tr('搜索')"
+          >
+            <template #prefix><PantryIcon name="search" size="compact" /></template>
+            <template #suffix>
+              <button type="button" class="history-shortcut icon-control compact-icon tool-wrap"
+                :data-tip="tr('在全部聊天中查找')" :aria-label="tr('在全部聊天中查找')"
+                @mousedown.prevent @keydown.enter.stop @click.stop="findEverywhere">
+                <PantryIcon name="clock" :size="16" />
+              </button>
+            </template>
+          </NInput>
+          <span id="search-hint" hidden>{{ tr('搜索，支持首字母') }}</span>
+        </div>
         <NwtGroupMenu v-if="nativeGroupsEnabled" @native="showGroupCreator = true" @compat="showNwtCreator = true" />
         <NButton v-else-if="!nwtChat"
           class="new-group"
-          size="small"
+          size="small" quaternary
           :title="tr('发起讨论组')"
           :aria-label="tr('发起讨论组')"
           @click="showGroupCreator = true"
         >
           <PantryIcon name="plus" :size="22" />
         </NButton>
+        <ConversationFilterMenu v-if="tab === 'chat' && !searchQuery.trim()"
+          ref="filterMenu" v-model="conversationFilter" :counts="conversationList?.counts"
+          @focus-query="globalInput?.focus()" @focus-list="conversationList?.focusFirst()" />
       </header>
-      <div v-if="tab !== 'cabinet'" class="search-box">
-        <NInput
-          ref="globalInput"
-          v-model:value="searchQuery"
-          :maxlength="128"
-          @keydown.enter="onGlobalEnter"
-          @keydown.down="focusFirstResult"
-          class="search"
-          size="medium"
-          clearable
-          :aria-label="tr('搜索联系人、讨论组和聊天记录')"
-          :input-props="{ title: tr('搜索，支持首字母'), 'aria-label': tr('搜索联系人、讨论组和聊天记录'), 'aria-describedby': 'search-hint' }"
-          :placeholder="tr('搜索')"
-        >
-          <template #prefix><PantryIcon name="search" size="compact" /></template>
-          <template #suffix>
-            <button type="button" class="history-shortcut icon-control compact-icon tool-wrap"
-              :data-tip="tr('在全部聊天中查找') + ' · Enter'" :aria-label="tr('在全部聊天中查找')"
-              @mousedown.prevent @keydown.enter.stop @click.stop="findEverywhere">
-              <PantryIcon name="clock" :size="16" />
-            </button>
-          </template>
-        </NInput>
-        <span id="search-hint" hidden>{{ tr('搜索，支持首字母') }}</span>
-        <!-- 群发入口已停用（决议 #62）：直接建讨论组即可，群发无意义；保留留痕
-        <button class="new-group" title="群发消息" @click="showMassSender = true">
-          <PantryIcon name="send-many" :size="16" />
-        </button>
-        -->
-      </div>
       <NwtGroupCreator v-if="showNwtCreator && nativeGroupsEnabled" :peers="nwt.directoryPeers"
         @created="openCreatedNwtGroup" @close="showNwtCreator = false" />
       <GroupCreator v-if="showGroupCreator" @created="showChat" @close="showGroupCreator = false" />
@@ -863,14 +889,15 @@ onUnmounted(() => {
       <SearchPanel
         v-if="searchQuery.trim() && tab !== 'cabinet'"
         ref="resultsPanel" @focus-query="globalInput?.focus()"
-        :query="searchQuery.trim()" :visible="!history" @compat="openNwtChat"
+        :query="searchQuery.trim()" :visible="!history" :query-focused="queryFocused"
+        @chat="chatWith" @compat="openNwtResult"
         @navigate="showChat"
         @history="openHistory"
         @located="showLocatedChat"
       />
       <CabinetList v-else-if="tab === 'cabinet'" />
       <ConvList v-else-if="tab === 'chat'" ref="conversationList" v-model:filter="conversationFilter"
-        @focus-query="globalInput?.focus()" @compat="openNwtChat" @native="nwt.activeKey = ''" />
+        @focus-filter="filterMenu?.focusFilter()" @compat="openNwtChat" @native="nwt.activeKey = ''" />
       <PeerList v-else :selected-id="selectedPeerId" :show-compat="Boolean(nwt.view.running || nwtSelected || nwt.contacts.length)"
         :managing-compat="showNwt" @create-compat="showNwtCreator = true" @manage-compat="nwtSelected = true; selectedPeerId = null"
         @compat="openNwtChat" @select="onSelectPeer" @chat="chatWith" />
@@ -925,8 +952,10 @@ onUnmounted(() => {
           </NButton>
         </div>
       </div>
+      <div v-if="info?.platform === 'linux'" class="content-drag" data-window-drag></div>
     </main>
   </div>
+  </WindowDragStrip>
 
   <!-- 全量刷新二次确认（决议 #197）：标题 + 一句摘要 + CIDR 列表，确认后才扫 -->
   <div
@@ -1002,6 +1031,7 @@ html[data-theme='dark'] .settings-scrim {
 }
 
 .shell {
+  --avatar-radius: min(25%, 9px);
   display: flex;
   height: 100%;
   min-height: 0;
@@ -1009,28 +1039,53 @@ html[data-theme='dark'] .settings-scrim {
   background: var(--bg-chat);
 }
 
+/* Linux 主窗三栏共用一行。顶部只留到头像上沿，其余拖动区采用标题行的空白。 */
+.main-window.linux {
+  --window-bar: 64px;
+  --window-buttons: 126px; /* 3 个 42px 窗口按钮 */
+}
+.main-window.linux :deep(.drag-strip) { height: 12px; }
+/* 欢迎页、通讯录资料页等没有标题行，保留原本的 32px 拖动区。 */
+.content-drag { position: absolute; inset: 0 0 auto; height: 32px; }
+:is(.chat, .cabinet-pane) + .content-drag { display: none; }
+.main-window.linux :deep(.win-controls) {
+  top: 16px;
+  width: var(--window-buttons);
+  align-items: center;
+}
+.main-window.linux :deep(.ctrl) { flex: 1; position: relative; }
+/* 最大化时鼠标推到屏幕右上角仍能直接关闭。 */
+.main-window.linux :deep(.ctrl::before) {
+  content: '';
+  position: absolute;
+  inset: -16px 0 100%;
+}
+.main-window.linux .rail { padding-top: 12px; }
+.main-window.linux .list-heading { padding-block: 16px; }
+.main-window.linux :deep(.history-head) { height: var(--window-bar); padding-top: 0; }
+.main-window.linux :deep(.cabinet-list) { padding-top: 6px; }
+
 /* 栏① 导航 */
 .rail {
-  /* 保持 68px 导航宽度与 mac 红绿灯预留区。 */
-  width: 68px;
-  flex: 0 0 68px;
+  flex: 0 0 62px;
   background: var(--rail-bg);
   border-right: 1px solid var(--rail-end);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 38px 0 14px; /* 与会话头像对齐，顶部保留拖拽带与 mac 红绿灯。 */
-  gap: 7px;
+  padding: 34px 0 22px;
+  gap: 14px;
   position: relative;
   z-index: 3;
 }
+.rail.mac { flex-basis: 68px; } /* 给左上角系统窗口按钮留足横向空间。 */
 .avatar-wrap {
   position: relative;
   width: 40px;
   height: 40px;
   display: grid;
   place-items: center;
-  margin-bottom: 13px;
+  margin-bottom: 9px;
   outline: none;
 }
 .avatar-wrap::after {
@@ -1047,9 +1102,8 @@ html[data-theme='dark'] .settings-scrim {
   pointer-events: auto;
 }
 .avatar {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%; /* 决议：圆形头像 */
+  width: 40px;
+  height: 40px;
   display: grid;
   place-items: center;
   font-weight: 600;
@@ -1197,8 +1251,8 @@ html[data-theme='dark'] .settings-scrim {
 }
 .rail-btn {
   position: relative;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border: none;
   border-radius: 10px;
   appearance: none;
@@ -1211,32 +1265,10 @@ html[data-theme='dark'] .settings-scrim {
   place-items: center;
   transition: color var(--motion-feedback) ease, background-color var(--motion-feedback) ease;
 }
-.rail-destination {
-  width: 56px;
-  height: 56px;
-  grid-template: 26px auto / minmax(0, 1fr);
-  align-content: center;
-  row-gap: 2px;
-}
-.rail-label {
-  max-width: 100%;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 13px;
-  text-align: center;
-}
-.rail-destination[aria-current]::before {
-  content: '';
-  position: absolute;
-  left: -5px;
-  width: 3px;
-  height: 22px;
-  border-radius: 0 3px 3px 0;
-  background: var(--rail-focus);
-}
-@media (max-height: 550px) {
-  .rail-destination { height: 38px; grid-template-rows: 1fr; }
-  .rail-label { display: none; }
+@media (max-height: 500px) {
+  .rail { padding-bottom: 10px; gap: 6px; }
+  .rail-btn { height: 38px; }
+  .avatar-wrap { margin-bottom: 4px; }
 }
 .rail-btn:focus {
   outline: none;
@@ -1278,16 +1310,14 @@ html[data-theme='dark'] .settings-scrim {
 }
 .rail-btn:hover {
   background: var(--rail-hover);
-  color: #ffffff;
+  color: var(--rail-focus);
 }
 .rail-btn.active,
 .rail-btn.active:hover {
-  background: var(--rail-active);
-  color: #ffffff;
-  box-shadow: none;
+  color: var(--rail-active);
 }
 .rail-btn:active:not(.is-disabled) {
-  background: var(--rail-active);
+  background: var(--surface-pressed);
 }
 .rail-btn.is-disabled:not(.scanning) {
   cursor: default;
@@ -1460,10 +1490,10 @@ html[data-theme='dark'] .settings-scrim {
 }
 .rail-badge {
   position: absolute;
-  top: -2px;
-  right: -2px;
-  min-width: 18px;
-  height: 18px;
+  top: 3px;
+  right: -3px;
+  min-width: 16px;
+  height: 16px;
   border-radius: var(--radius-pill);
   box-shadow: 0 0 0 2px var(--rail-bg);
   background: var(--badge);
@@ -1522,9 +1552,9 @@ html[data-theme='dark'] .settings-scrim {
 }
 /* 栏② 列表 */
 .list {
-  width: clamp(240px, 28vw, 280px);
-  flex: 0 0 clamp(240px, 28vw, 280px);
-  background: var(--material-panel);
+  flex: 0 0 clamp(230px, 26.77vw, 280px);
+  min-width: 0;
+  background: var(--bg-list);
   border-right: 1px solid var(--line);
   box-shadow: none;
   display: flex;
@@ -1534,8 +1564,9 @@ html[data-theme='dark'] .settings-scrim {
 }
 .list.finding { width: clamp(264px, 34vw, 352px); flex-basis: clamp(264px, 34vw, 352px); }
 .list-home { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.search-box :deep(.n-input-wrapper) { min-width: 0; overflow: visible; }
-.history-shortcut.tool-wrap { margin-inline-start: 4px; }
+.search-box .search :deep(.n-input-wrapper) { min-width: 0; overflow: visible; padding-inline-end: 4px; }
+.history-shortcut.tool-wrap { visibility: hidden; }
+.search-box:is(:hover, :focus-within) .history-shortcut { visibility: visible; }
 .history-shortcut.tool-wrap::after { left: auto; right: 0; transform: none; }
 .online-count {
   margin-inline-end: auto;
@@ -1552,11 +1583,24 @@ html[data-theme='dark'] .settings-scrim {
 }
 .list-heading {
   display: flex;
-  flex: 0 0 84px;
+  flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 32px 14px 0 18px;
+  gap: 10px 2px;
+  padding: 40px 8px 21px 12px;
+}
+.chat-heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.directory-heading {
+  flex: 0 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 .list-heading h2 {
   flex: none;
@@ -1567,21 +1611,31 @@ html[data-theme='dark'] .settings-scrim {
 }
 .search-box {
   display: flex;
-  flex: none;
-  padding: 2px 14px 10px;
-}
-.search {
   flex: 1;
   min-width: 0;
+  margin-inline-end: 8px;
 }
-.new-group {
-  width: 30px;
-  height: 30px;
-  flex: 0 0 30px;
+.search-box .search {
+  flex: 1;
+  min-width: 0;
+  background-color: var(--surface-hover);
+  color: var(--text-2);
+}
+.search-box .search:focus-within { box-shadow: 0 0 0 1px var(--primary); }
+.search-box :deep(.n-input__prefix) { margin-inline-end: 6px; }
+/* 选中筛选后按钮显示文字，窄栏优先给搜索输入和历史入口留空间。 */
+.list-heading:has(.filtered) .search-box { margin-inline-end: 2px; }
+@media (max-width: 960px) {
+  .list-heading:has(.filtered) :deep(.n-input__prefix) { display: none; }
+}
+.list-heading :deep(.new-group) {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
   padding: 0;
-  color: var(--text-1);
+  color: var(--text-2);
 }
-.new-group:hover {
+.list-heading :deep(.new-group:hover) {
   color: var(--primary);
 }
 

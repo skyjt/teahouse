@@ -65,6 +65,10 @@ Renderer processes — Chromium 108 sandbox
 
 The app requests a single-instance lock and focuses the existing main window on a second launch. Main window starts hidden and appears after `ready-to-show`.
 
+Settings opens on demand. The language and profile form share one configuration read. Concurrent requests for application information share one IPC call. Conversations, contacts, groups and transfers load on the first visit to Chats & files and refresh after a backup import.
+
+Settings disables background throttling until the window appears. Once the theme and form are in place, the renderer allows up to 64 ms for a paint before sending `ui:settings-ready`. The main process then waits up to 80 ms for any outstanding native `ready-to-show` event. A failed page load, renderer exit or a missing UI signal after 15 seconds closes the window and removes the modal overlay.
+
 Security settings are fixed for every renderer window:
 
 ```text

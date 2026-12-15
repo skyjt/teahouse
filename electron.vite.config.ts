@@ -30,7 +30,9 @@ export default defineConfig({
             id.endsWith('/stores/directory.ts') || id.endsWith('/utils/use-contact-batch.ts') ||
             id.includes('/components/RecipientPicker.vue') ||
             id.endsWith('/utils/recipient-picker.ts') || id.endsWith('/utils/recipient-dialog.ts')) return 'directory-contacts'
-        if (id.includes('/components/ChatNavigation.vue')) return 'chat-navigation'
+        // Keep shared chat controls out of the main window facade and the settings window's input utilities.
+        if (id.includes('/components/ChatNavigation.vue') || id.includes('/components/ChatHeaderMenu.vue') ||
+            id.includes('/components/ChatComposer.vue') || id.endsWith('/utils/use-menu-dismiss.ts')) return 'chat-navigation'
         // HistorySearch and the main conversation view share stores and thumbnail state.
         if (/\/src\/renderer\/src\/(stores\/(chat|groups|peers)|utils\/window-attention|directives\/cached-image)\.ts$/.test(id)) return 'chat-state'
         if (id.endsWith('/src/renderer/src/stores/nwt.ts') || id.endsWith('/utils/nwt-snapshot.ts')) return 'nwt-contacts'
@@ -51,7 +53,10 @@ export default defineConfig({
         if (id.endsWith('/src/renderer/src/utils/clipboard.ts')) return 'clipboard'
         if (id.includes('/components/CompatEmoji.vue') || id.endsWith('/src/shared/compat-emoji.ts')) return 'emoji-view'
         if (id.endsWith('/src/renderer/src/utils/chat-file-drop.ts') || id.endsWith('/src/renderer/src/utils/pending-attachments.ts') || id.endsWith('/src/renderer/src/utils/chat-input-resize.ts') || id.endsWith('/utils/chat-enter.ts') || id.endsWith('/utils/chat-viewport.ts')) return 'chat-composer'
-        if (id.endsWith('/src/renderer/src/utils/recall.ts') || id.endsWith('/src/renderer/src/utils/message-row.ts') || id.endsWith('/src/renderer/src/utils/time.ts') || id.includes('/components/FileTypeIcon.vue') || id.includes('/components/MessageTimeline.vue') || id.endsWith('/src/renderer/src/utils/format.ts')) return 'chat-message-shared'
+        if (id.endsWith('/src/shared/chat-url.ts') || id.endsWith('/src/renderer/src/utils/message-row.ts') ||
+            id.endsWith('/src/renderer/src/utils/recall.ts') || id.endsWith('/src/renderer/src/utils/time.ts') ||
+            id.includes('/components/FileTypeIcon.vue') || id.includes('/components/MessageTimeline.vue') ||
+            id.endsWith('/src/renderer/src/utils/format.ts')) return 'chat-message-shared'
         if (id.endsWith('/src/shared/media.ts')) return 'media-shared'
         if (id.includes('/components/MessageReceipt.vue') || id.includes('/assets/file-types/file-type-atlas.png')) return 'chat-message-shared'
       } } },

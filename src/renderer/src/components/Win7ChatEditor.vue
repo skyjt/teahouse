@@ -278,12 +278,12 @@ onMounted(() => renderValue(props.modelValue))
   overflow-y: auto;
   border: none;
   outline: none;
-  padding: 6px 8px;
+  padding: 10px 0;
   font-family: 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 16px;
+  line-height: 24px;
   color: var(--text-1);
-  background: var(--bg-input);
+  background: transparent;
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;

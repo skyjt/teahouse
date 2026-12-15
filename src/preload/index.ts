@@ -62,6 +62,13 @@ ipcRenderer.on(IpcEvents.captureInit, (_event, init: CaptureInit) => {
   captureInitReplay.publish(init)
 })
 
+// 标题栏、拖拽带和页面同时挂载时共用一次请求。完成后不缓存，避免沿用旧 IP。
+let pendingAppInfo: Promise<AppInfo> | undefined
+function getAppInfo(): Promise<AppInfo> {
+  pendingAppInfo ??= ipcRenderer.invoke(IpcChannels.appInfo).finally(() => { pendingAppInfo = undefined })
+  return pendingAppInfo
+}
+
 // 渲染进程一切能力的唯一入口（tech-design §2 安全基线：sandbox + contextBridge）
 const api: PantryApi = {
   offerNwtFile: (ip, kind, grantedPath) => ipcRenderer.invoke(IpcChannels.nwtOfferFile, ip, kind, grantedPath),
@@ -114,7 +121,7 @@ const api: PantryApi = {
   copyDiagnosticEnvironment: () => ipcRenderer.invoke(IpcChannels.diagnosticsCopy),
   revealDiagnostics: () => ipcRenderer.invoke(IpcChannels.diagnosticsReveal),
   reportDiagnosticError: (kind, name, line, column) => ipcRenderer.send(IpcChannels.diagnosticsError, kind, name, line, column),
-  getAppInfo: (): Promise<AppInfo> => ipcRenderer.invoke(IpcChannels.appInfo),
+  getAppInfo,
   openUrl: (url: string): Promise<boolean> => ipcRenderer.invoke(IpcChannels.appOpenUrl, url),
   getNetState: (): Promise<NetState> => ipcRenderer.invoke(IpcChannels.netState),
   reportImageDecodeFailure: (transferId) => ipcRenderer.invoke(IpcChannels.transferImageFailed, transferId),

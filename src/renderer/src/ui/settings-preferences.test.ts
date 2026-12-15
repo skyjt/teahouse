@@ -5,8 +5,11 @@ const settingsPage = readFileSync(new URL('../SettingsApp.vue', import.meta.url)
 const appearance = readFileSync(new URL('../components/AppearanceSettings.vue', import.meta.url), 'utf8')
 const settingsSource = settingsPage + appearance
 const iconSource = readFileSync(new URL('../components/PantryIcon.vue', import.meta.url), 'utf8')
+const choices = readFileSync(new URL('../styles/choices.css', import.meta.url), 'utf8')
+const cabinet = readFileSync(new URL('../components/CabinetPane.vue', import.meta.url), 'utf8')
+const table = readFileSync(new URL('../components/ImageBubble.vue', import.meta.url), 'utf8')
 
-describe('设置二选一偏好滑块', () => {
+describe('设置与视图切换', () => {
   it('通用保留语言、启动和应用重置，外观单独保存、恢复四项偏好', () => {
     const general = settingsPage.slice(settingsPage.indexOf("section === 'general'"), settingsPage.indexOf('<AppearanceSettings'))
     expect(general).toContain('language-select')
@@ -29,14 +32,19 @@ describe('设置二选一偏好滑块', () => {
     }
   })
 
-  it('头像、主题与发送键共享同一滑块结构', () => {
-    // 三处：头像样式（三段）、主题（两段）、发送键（两段）；
-    // 文件柜默认权限的三段滑块已随整组迁到文件柜窗口（决议 #283）
-    expect(settingsSource.match(/class="preference-segment/g)).toHaveLength(3)
+  it('主题、主题色、头像样式、发送键与文件柜和表格视图都由选中状态直接着色', () => {
+    for (const name of ['theme-segment', 'accent-options', 'avatar-mode', 'send-key-segment']) {
+      expect(settingsSource).toContain(`class="choice-group ${name}"`)
+    }
+    expect(cabinet).toContain('class="choice-group seg-view"')
+    expect(table).toContain('class="choice-group table-switch"')
+    expect(choices).toContain('[aria-checked="true"]')
+    expect(choices).toContain('[aria-pressed="true"]')
+    expect(choices).toContain('button:focus-visible')
+    expect(choices).toContain('forced-colors: active')
     expect(settingsSource).not.toContain('NRadioGroup')
     expect(settingsSource).not.toContain('NRadioButton')
-    expect(settingsSource).toContain("[data-second='true']::before")
-    expect(settingsSource).toContain('transform: translateX(100%)')
+    expect(settingsSource).not.toContain('data-second')
   })
 
   it('主题用本地太阳与月亮图标并保留无障碍名称', () => {
@@ -48,14 +56,18 @@ describe('设置二选一偏好滑块', () => {
     expect(iconSource).toContain("name === 'moon'")
   })
 
-  it('减少动态效果时取消滑块位移和按压缩放', () => {
-    expect(settingsSource).toMatch(
-      /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.preference-segment\)::before,[\s\S]*?transition: none;/
-    )
-    expect(settingsSource).not.toMatch(/\.preference-segment\) button:active \{[^}]*transform:\s*scale/)
+  it('低像素密度下只显示一层选中底色，不叠加底板、阴影或移动滑块', () => {
+    const container = choices.match(/\.choice-group\s*\{([^}]*)\}/)?.[1]
+    expect(container).toBeTruthy()
+    expect(container).not.toMatch(/background|border|padding/)
+    expect(choices).not.toMatch(/box-shadow|::before|transform:|animation:/)
+    for (const component of [cabinet, table, settingsSource]) {
+      expect(component).not.toMatch(/\.(seg-view|table-switch|avatar-mode|theme-segment|send-key-segment)[^{]*\{[^}]*(box-shadow|background:)/)
+    }
   })
 
-  it('发送键使用平台化本地键帽图标并保持紧凑', () => {
+  it('发送键使用平台化图标，去掉内层键帽', () => {
+    expect(settingsSource).not.toContain('class="keycap"')
     expect(settingsSource).toContain("info.value?.platform === 'darwin'")
     expect(settingsSource).toContain("'Command + Enter 发送'")
     expect(settingsSource).toContain("'Control + Enter 发送'")

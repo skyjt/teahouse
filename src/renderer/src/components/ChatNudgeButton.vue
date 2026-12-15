@@ -49,25 +49,13 @@ onBeforeUnmount(() => { mounted = false; clearInterval(timer); clearTimeout(hide
 </script>
 
 <template>
-  <span class="tool-wrap" :data-tip="tip">
-    <button class="icon-control tool" type="button" :aria-label="tr('窗口震动')" :aria-description="tip"
-      :disabled="!online || sending || remaining > 0" @click="send"><PantryIcon name="nudge" size="action" /></button>
-  </span>
-  <span v-if="feedback" class="nudge-feedback warn" role="status">{{ feedback }}</span>
+  <button type="button" :title="tip" :aria-label="tr('窗口震动')" :aria-description="tip"
+    :disabled="!online || sending || remaining > 0" @click.stop="send">
+    <PantryIcon name="nudge" />{{ remaining ? tip : tr('窗口震动') }}
+  </button>
+  <span v-if="feedback" class="nudge-feedback" role="status">{{ feedback }}</span>
 </template>
 
-<style src="../styles/chat-tool-tip.css"></style>
 <style scoped>
-.nudge-feedback {
-  min-width: 0;
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  color: var(--primary);
-}
-.nudge-feedback.warn {
-  color: var(--danger);
-}
+.nudge-feedback { padding: 0 12px; font-size: var(--font-xs); color: var(--danger); }
 </style>

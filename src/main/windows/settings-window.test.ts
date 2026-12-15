@@ -1,7 +1,8 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const electronMock = vi.hoisted(() => {
   const instances: Array<Record<string, any>> = []
+  const loadFile = vi.fn().mockResolvedValue(undefined)
   const BrowserWindow = vi.fn(function (this: Record<string, any>, options: Record<string, any>) {
     const handlers = new Map<string, (...args: any[]) => void>()
     const webHandlers = new Map<string, (...args: any[]) => void>()
@@ -11,6 +12,7 @@ const electronMock = vi.hoisted(() => {
       handlers: webHandlers,
       isDestroyed: vi.fn().mockReturnValue(false),
       setZoomFactor: vi.fn(),
+      setBackgroundThrottling: vi.fn(),
       setWindowOpenHandler: vi.fn(),
       on: vi.fn((event: string, handler: (...args: any[]) => void) => webHandlers.set(event, handler)),
       send: vi.fn()
@@ -19,14 +21,19 @@ const electronMock = vi.hoisted(() => {
     this.once = vi.fn((event: string, handler: (...args: any[]) => void) => handlers.set(event, handler))
     this.on = vi.fn((event: string, handler: (...args: any[]) => void) => handlers.set(event, handler))
     this.loadURL = vi.fn().mockResolvedValue(undefined)
-    this.loadFile = vi.fn().mockResolvedValue(undefined)
+    this.loadFile = loadFile
     this.show = vi.fn()
     this.focus = vi.fn()
     this.isDestroyed = vi.fn().mockReturnValue(false)
+    this.destroy = vi.fn(() => {
+      this.isDestroyed.mockReturnValue(true)
+      handlers.get('closed')?.()
+    })
     instances.push(this)
   })
   return {
     instances,
+    loadFile,
     BrowserWindow,
     app: { isPackaged: false, getAppPath: vi.fn().mockReturnValue('/tmp/pantry') },
     screen: {
@@ -68,10 +75,13 @@ async function loadSettingsWindow(platform: NodeJS.Platform): Promise<typeof imp
 
 describe('设置窗口模态层级', () => {
   beforeEach(() => {
+    vi.useFakeTimers()
     electronMock.instances.length = 0
     electronMock.BrowserWindow.mockClear()
+    electronMock.loadFile.mockClear()
   })
 
+  afterEach(() => vi.useRealTimers())
   afterAll(() => setPlatform(originalPlatform))
 
   it('Windows 使用 modal 子窗、显式阴影并通知主窗显示遮罩', async () => {
@@ -132,17 +142,55 @@ describe('设置窗口模态层级', () => {
     openSettingsWindow(makeParent() as never, 100, theme)
     const instance = electronMock.instances[0]
     expect(instance.options.show).toBe(false)
+    expect(instance.options.webPreferences.backgroundThrottling).toBe(false)
     expect(instance.options.backgroundColor).toBe(theme === 'dark' ? '#171e29' : '#ffffff')
 
     instance.handlers.get('ready-to-show')?.()
     expect(instance.show).not.toHaveBeenCalled()
+    expect(instance.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
     instance.webContents.handlers.get('ipc-message')?.({}, 'unrelated:message')
     expect(instance.show).not.toHaveBeenCalled()
 
     instance.webContents.handlers.get('ipc-message')?.({}, 'ui:settings-ready')
     expect(instance.show).toHaveBeenCalledTimes(1)
+    expect(instance.webContents.setBackgroundThrottling).toHaveBeenCalledWith(true)
+    vi.advanceTimersByTime(16_000)
+    expect(instance.destroy).not.toHaveBeenCalled()
     instance.webContents.handlers.get('ipc-message')?.({}, 'ui:settings-ready')
     expect(instance.show).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['timeout', 'crash'] as const)('首帧未就绪时 %s 能清理遮罩并重新打开', async reason => {
+    const parent = makeParent()
+    const { openSettingsWindow } = await loadSettingsWindow('linux')
+    openSettingsWindow(parent as never, 100, 'light')
+    const first = electronMock.instances[0]
+    first.handlers.get('ready-to-show')?.()
+    if (reason === 'crash') first.webContents.handlers.get('render-process-gone')?.()
+    else vi.advanceTimersByTime(15_000)
+    expect(first.destroy).toHaveBeenCalledOnce()
+    expect(first.show).not.toHaveBeenCalled()
+    expect(parent.webContents.send).toHaveBeenLastCalledWith('ui:settings-window-state', false)
+
+    openSettingsWindow(parent as never, 100, 'light')
+    const second = electronMock.instances[1]
+    first.webContents.handlers.get('ipc-message')?.({}, 'ui:settings-ready')
+    openSettingsWindow(parent as never, 100, 'light', 'network')
+    expect(second.webContents.send).not.toHaveBeenCalled()
+    second.handlers.get('ready-to-show')?.()
+    second.webContents.handlers.get('ipc-message')?.({}, 'ui:settings-ready')
+    expect(second.webContents.send).toHaveBeenCalledWith('ui:open-network-settings')
+    expect(second.show).toHaveBeenCalledOnce()
+  })
+
+  it('页面加载失败后立即释放遮罩，无需等到首帧超时', async () => {
+    const parent = makeParent()
+    const { openSettingsWindow, getSettingsWebContents } = await loadSettingsWindow('linux')
+    electronMock.loadFile.mockRejectedValueOnce(new Error('page unavailable'))
+    openSettingsWindow(parent as never, 100, 'light')
+    await Promise.resolve()
+    expect(getSettingsWebContents()).toBeUndefined()
+    expect(parent.webContents.send).toHaveBeenLastCalledWith('ui:settings-window-state', false)
   })
 
   it('主题先就绪时仍等待原生窗口 ready-to-show', async () => {
@@ -153,6 +201,21 @@ describe('设置窗口模态层级', () => {
     expect(instance.show).not.toHaveBeenCalled()
     instance.handlers.get('ready-to-show')?.()
     expect(instance.show).toHaveBeenCalledTimes(1)
+  })
+
+  it('缩放后重开时原生就绪事件丢失，已完成主题初始化的设置窗仍可显示', async () => {
+    const { openSettingsWindow } = await loadSettingsWindow('linux')
+    openSettingsWindow(makeParent() as never, 125, 'dark', 'network')
+    const instance = electronMock.instances[0]
+    vi.advanceTimersByTime(1000)
+    expect(instance.show).not.toHaveBeenCalled()
+    instance.webContents.handlers.get('ipc-message')?.({}, 'ui:settings-ready')
+    vi.advanceTimersByTime(100)
+    expect(instance.show).toHaveBeenCalledOnce()
+    instance.handlers.get('ready-to-show')?.()
+    vi.advanceTimersByTime(15_000)
+    expect(instance.show).toHaveBeenCalledOnce()
+    expect(instance.destroy).not.toHaveBeenCalled()
   })
 
   it('加载中重复打开不会提前显示或聚焦', async () => {

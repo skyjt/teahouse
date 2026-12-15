@@ -52,6 +52,8 @@ const showGroupSender = computed(
     props.msg.status !== 'recalled'
 )
 const continues = computed(() => continuesText(props.msg, props.nextMsg))
+const showReceipt = computed(() => props.msg.isMine && props.msg.status === 'sent' &&
+  (props.msg.kind === 'text' || props.msg.kind === 'pk'))
 const receiptLabel = computed(() => props.isGroupConv ? tr('已发送') : tr('已送达'))
 const parts = computed(() => textParts(props.msg.text, props.isGroupConv ? props.msg.mentionLinks : undefined))
 const statusHint = computed(() => messageStatusHint(props.msg.kind, props.msg.status, props.isGroupConv))
@@ -132,7 +134,7 @@ const replyMeta = computed((): ReplyMeta => {
     v-else-if="props.msg.status !== 'recalled'"
     :id="`msg-${props.msg.id}`"
     class="row"
-    :class="[props.msg.isMine ? 'mine' : 'peer', { highlight: props.highlighted, continues }]"
+    :class="[props.msg.isMine ? 'mine' : 'peer', { highlight: props.highlighted, continues, 'quoted-receipt': showReceipt && props.msg.replyTo }]"
   >
     <AvatarMark
       v-if="showGroupSender"
@@ -208,8 +210,9 @@ const replyMeta = computed((): ReplyMeta => {
         <span class="reply-quote-text">{{ replyMeta.text }}</span>
       </button>
     </span>
-    <MessageReceipt v-if="props.msg.isMine && props.msg.status === 'sent' && (props.msg.kind === 'text' || props.msg.kind === 'pk')"
-      :label="receiptLabel" :at="props.msg.ts" :acknowledged="!props.isGroupConv" />
+    <span v-if="showReceipt" class="receipt-slot">
+      <MessageReceipt :label="receiptLabel" :at="props.msg.ts" :acknowledged="!props.isGroupConv" />
+    </span>
     <!-- 附件的 offer ACK 仅表示已通知；完成结果由 FileCard / ImageBubble 展示。 -->
     <span v-if="props.msg.isMine && props.msg.kind !== 'system' && props.msg.status !== 'sent' &&
       props.msg.status !== 'unconfirmed'" class="status">

@@ -275,6 +275,23 @@ describe('native contact photos', () => {
   })
 })
 
+it('keeps private and group recall requests as notices without replaying content or issuing read receipts', async () => {
+  const { session, event, commands } = await start()
+  const gid = 'c'.repeat(32)
+  event({ event: 'message', uid, num: '1', stamp: '1', text: 'initial' })
+  const recall = { event: 'message', uid, notice: 'native-recall-request', text: 'original',
+    parts: [{ kind: 'image', key: md5(png) }] }
+  event({ ...recall, num: '2', stamp: '2' })
+  event({ ...recall, gid, num: '3', stamp: '3' })
+  const [initial, direct, group] = session.snapshot().messages
+  expect(initial.text).toBe('initial')
+  expect(direct).toMatchObject({ notice: recall.notice, text: '', conversation: 'nwt:' + uid })
+  expect(group).toMatchObject({ notice: recall.notice, text: '', conversation: 'group:' + gid, senderUid: uid })
+  expect(commands.some(c => c.op === 'loadImage')).toBe(false)
+  session.markRead(direct.conversation, direct.id)
+  expect(commands.at(-1)).toEqual({ op: 'read', uid, nums: ['1'] })
+})
+
 describe('native inline pictures', () => {
   it('keeps one message and one load for repeated images, including after delivery', async () => {
     const { session, event, image, commands } = await start()

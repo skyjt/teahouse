@@ -90,6 +90,14 @@ const pixels = computed(() => typeof props.size === 'number' ? props.size : icon
     <g v-else-if="name === 'plus'">
       <path d="M12 4.5v15m-7.5-7.5h15" />
     </g>
+    <g v-else-if="name === 'more'" fill="currentColor" stroke="none">
+      <circle cx="4.5" cy="12" r="1.7" />
+      <circle cx="12" cy="12" r="1.7" />
+      <circle cx="19.5" cy="12" r="1.7" />
+    </g>
+    <g v-else-if="name === 'filter'">
+      <path d="M3 4h18l-7 8v7l-4 2v-9Z" />
+    </g>
     <g v-else-if="name === 'minus'">
       <path d="M4.5 12h15" />
     </g>
@@ -254,14 +262,14 @@ const pixels = computed(() => typeof props.size === 'number' ? props.size : icon
       <path d="m3.1 8 2.6-4.2h12.6L20.9 8v10.3a1.9 1.9 0 0 1-1.9 1.9H5a1.9 1.9 0 0 1-1.9-1.9Z" />
       <path d="M3.4 8.6h17.2m-11.2 4.8h5.2" />
     </g>
-    <g v-else-if="name === 'list'">
-      <path d="M4 5.5h.1m4 0H20M4 12h.1m4 0H20M4 18.5h.1m4 0H20" />
+    <g v-else-if="name === 'list'" stroke-width="2">
+      <path d="M4 6h.1M9 6h11M4 12h.1M9 12h11M4 18h.1M9 18h11" />
     </g>
-    <g v-else-if="name === 'grid'">
-      <rect x="3.5" y="3.5" width="6.6" height="6.6" rx="1.2" />
-      <rect x="13.9" y="3.5" width="6.6" height="6.6" rx="1.2" />
-      <rect x="3.5" y="13.9" width="6.6" height="6.6" rx="1.2" />
-      <rect x="13.9" y="13.9" width="6.6" height="6.6" rx="1.2" />
+    <g v-else-if="name === 'grid'" stroke-width="2">
+      <rect x="4" y="4" width="6" height="6" rx="1" />
+      <rect x="14" y="4" width="6" height="6" rx="1" />
+      <rect x="4" y="14" width="6" height="6" rx="1" />
+      <rect x="14" y="14" width="6" height="6" rx="1" />
     </g>
     <g v-else-if="name === 'upload'">
       <path d="M12 15V3.8m-4.4 4.4L12 3.8l4.4 4.4M4 15.5V19a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3.5" />

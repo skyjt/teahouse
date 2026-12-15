@@ -31,8 +31,9 @@ import SearchMatch from './SearchMatch.vue'
 
 const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
 const nwt = useNwtStore()
-const props = defineProps<{ query: string; visible: boolean }>()
+const props = defineProps<{ query: string; visible: boolean; queryFocused: boolean }>()
 const emit = defineEmits<{
+  chat: [nodeId: string]
   compat: [ip: string]
   focusQuery: []
   navigate: []
@@ -100,13 +101,30 @@ const empty = computed(() => {
 
 const nickOf = computed(() => peersStore.nameOf) // 备注优先（F-DISC-9）
 
-function focusFirst(): boolean {
-  const first = props.visible && pane.value?.querySelector<HTMLButtonElement>('button:enabled')
-  if (!first) return false
-  first.focus()
+// 兼容群也能根据成员姓名命中，直接回车只进入个人会话。
+const firstContact = computed(() => props.visible && includes('联系人')
+  ? rows.value.find(({ p }) => 'nodeId' in p || !isNwtGroup(p))
+  : undefined)
+const previewKey = computed(() => props.queryFocused ? firstContact.value?.key : undefined)
+
+function openFirstContact(): boolean {
+  const peer = firstContact.value?.p
+  if (!peer) return false
+  if ('nodeId' in peer) emit('chat', peer.nodeId)
+  else emit('compat', nwtKey(peer))
   return true
 }
-defineExpose({ focusFirst })
+
+function focusFirst(fromQuery = false): boolean {
+  const first = props.visible && pane.value?.querySelector<HTMLButtonElement>('button:enabled')
+  if (!first) return false
+  // 输入框已预选首人，↓ 可直接改选下一位。筛选栏的 ↓ 仍从首行开始。
+  const next = fromQuery && previewKey.value && first.matches('.conversation-row[aria-current]') ? first.nextElementSibling : null
+  if (next instanceof HTMLButtonElement) next.focus()
+  else first.focus()
+  return true
+}
+defineExpose({ focusFirst, openFirstContact })
 
 function onFilterKey(event: KeyboardEvent): void {
   if (!props.visible || event.defaultPrevented || isImeCompositionKey(event, false) ||
@@ -144,11 +162,6 @@ function peerName(peer: PeerView): string {
 /** 会话显示名：群会话用群名，单聊用联系人名 */
 function convName(convId: string, peerId: string): string {
   return convId.startsWith('group:') ? groupsStore.nameOf(convId.slice(6)) : nickOf.value(peerId)
-}
-
-async function openPeer(nodeId: string): Promise<void> {
-  await chatStore.openPeer(nodeId)
-  emit('navigate')
 }
 
 async function openGroup(groupId: string): Promise<void> {
@@ -195,9 +208,9 @@ async function openHit(convId: string, seq: number, msgId: string): Promise<void
       <template v-if="includes('联系人') && rows.length">
         <div ref="peerList" class="search-contacts" role="group" :aria-label="tr('联系人')">
           <template v-for="{ p, key, alias, detail, full } in rows" :key="key">
-            <ConversationRow v-if="'nodeId' in p" class="peer-item" :name="peerName(p)"
+            <ConversationRow v-if="'nodeId' in p" class="peer-item" :name="peerName(p)" :active="key === previewKey"
               :detail-title="[alias, full].filter(Boolean).join(' · ')"
-              @click="openPeer(p.nodeId)">
+              @click="emit('chat', p.nodeId)">
               <template #name><SearchMatch :text="peerName(p)" :highlight="highlight" field="name" /></template>
               <template #avatar>
                 <AvatarMark
@@ -215,7 +228,7 @@ async function openHit(convId: string, seq: number, msgId: string): Promise<void
                 <SearchMatch :text="detail" :highlight="highlight" />
               </template>
             </ConversationRow>
-            <NwtPeerRow v-else :peer="p" :summary="detail" :detail-title="full" @open="ip => emit('compat', ip)">
+            <NwtPeerRow v-else :peer="p" :summary="detail" :detail-title="full" :active="key === previewKey" @open="ip => emit('compat', ip)">
               <template #name>
                 <SearchMatch :text="p.name" :highlight="highlight" :field="isNwtGroup(p) ? 'literal' : 'name'" />
               </template>

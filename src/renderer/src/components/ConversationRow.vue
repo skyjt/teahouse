@@ -39,7 +39,7 @@ defineProps<{
           @
         </span>
         <span class="conv-preview sub" :title="detailTitle"><slot /></span>
-        <span v-if="draft" class="draft-label" role="img" :aria-label="tr('草稿')"
+        <span v-if="draft && !active" class="draft-label" role="img" :aria-label="tr('草稿')"
           :title="tr('草稿') + ' · ' + tr('退出应用后，草稿会清空。')">
           <PantryIcon v-if="unread && (mentioned || pinned || muted)" name="edit" :size="14" />
           <template v-else>{{ tr('草稿') }}</template>
@@ -56,12 +56,11 @@ defineProps<{
 .conversation-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 11px;
   width: 100%;
   min-height: 64px;
-  padding: 8px 10px;
+  padding: 8px 11px 8px 12px;
   border: 0;
-  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-1);
   font: inherit;
@@ -73,27 +72,40 @@ defineProps<{
 .active, .active:hover {
   background: var(--surface-selected);
 }
-.active .conv-name { color: var(--primary-hover); }
 .conversation-row:active { background: var(--surface-pressed); }
 .conversation-row:focus-visible { outline-offset: -2px; }
 :slotted(.conv-avatar) {
   flex: none;
-  width: var(--avatar-list);
-  height: var(--avatar-list);
-  font-size: 16px;
+  width: 38px;
+  height: 38px;
+  font-size: 17px;
+}
+.conversation-row :deep(.group-avatar) {
+  background: var(--surface-selected);
+  color: var(--rail-active);
+}
+.active :deep(.group-avatar) { background: var(--primary-weak); }
+.conversation-row :deep(.avatar-presence) {
+  width: 7px;
+  height: 7px;
+  border-width: 1px;
+  box-shadow: 0 0 0 1.5px var(--bg-list);
+}
+.active :deep(.avatar-presence) {
+  box-shadow: 0 0 0 1.5px var(--surface-selected);
 }
 .conv-main {
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 4px;
+  gap: 3px;
   font-variant-numeric: tabular-nums;
 }
 .headline, .summary {
   display: flex;
   align-items: center;
   min-width: 0;
-  gap: 5px;
+  gap: 6px;
   line-height: 20px;
 }
 .conv-name, .identity, .conv-preview, .mention {
@@ -101,14 +113,13 @@ defineProps<{
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.conv-name { font-size: 15px; font-weight: 500; }
-.unread .conv-name, .active .conv-name { font-weight: 650; }
-.duplicate { max-width: 38%; }
-.identity { flex: 1 0 30px; text-align: left; font-size: 12px; color: var(--primary-hover); }
+.conv-name { font-size: 15px; font-weight: 600; }
+.unread .conv-name, .active .conv-name { font-weight: 700; }
+.duplicate { max-width: 44%; }
+.identity { flex: 1 0 30px; text-align: left; font-size: 12px; color: var(--text-2); }
 .identity[dir] { flex-basis: 36px; }
-.conv-time { margin-inline-start: auto; flex: none; font-size: 12px; color: var(--text-3); }
-.summary { font-size: 13px; line-height: 18px; color: var(--text-3); gap: 4px; }
-.unread .conv-preview, .active .conv-preview { color: var(--text-2); }
+.conv-time { margin-inline-start: auto; flex: none; font-size: 12px; color: var(--text-2); }
+.summary { font-size: 13px; line-height: 18px; color: var(--text-2); gap: 4px; }
 .conv-preview { flex: 1; min-height: 18px; }
 .flag { display: inline-flex; flex: none; color: var(--text-3); }
 .draft-label { display: inline-flex; flex: none; font-size: var(--font-xs); font-weight: 600; color: var(--primary-hover); }

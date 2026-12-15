@@ -86,6 +86,8 @@ Naive UI 接入约束（决议 #215）：
 
 - `app.requestSingleInstanceLock()`：二开实例 → 唤起已有主窗。
 - 主窗 `show: false` + `ready-to-show` 再显示，避免白屏闪烁。
+- 设置窗按点击创建。语言初始化与表单共用一次配置读取，挂载时合并并发的应用信息请求。首次进入「聊天与文件」才加载会话、联系人、群组和传输记录，导入备份后刷新。
+- 设置窗首次显示前暂时关闭后台限速。应用主题和表单后等待一帧绘制，隐藏页的绘制回调最多等待 64 毫秒。主进程收到 `ui:settings-ready` 后，若原生 `ready-to-show` 仍未到达，再等最多 80 毫秒即可显示。页面加载失败、渲染进程退出或 15 秒内没有收到界面就绪信号时，销毁设置窗并移除主窗遮罩。
 - **沉浸式无标题栏**（决议 #49/#51/#52）：macOS `titleBarStyle: 'hiddenInset'`（主窗 `trafficLightPosition` x=68 置于列表栏顶部，56px 导航栏放不下三钮；设置窗 x=12）；Windows / Linux `frame: false`（Windows 保留默认 `thickFrame`，边缘缩放与 Aero Snap 不受影响）。拖拽带（顶部 32px）分平台实现：macOS / Windows 用 `-webkit-app-region: drag`；**Linux 禁用 CSS 拖拽区**——Electron 在 Linux 上的 drag region 命中计算不可靠（受桌面环境/缩放影响，UOS 实测会吞掉客户区点击，决议 #52），改为渲染层 Pointer Capture + 主进程 `win:begin-drag` / `win:end-drag`（`screen.getCursorScreenPoint()` 间隔 16ms 跟随移窗，窗口销毁/二次 begin 自动清理），双击走 `win:toggle-maximize`。Windows / Linux 的最小化 / 最大化 / 关闭经 IPC `win:minimize` / `win:toggle-maximize` / `win:close`（`BrowserWindow.fromWebContents` 定位窗口）；最大化状态经事件 `win:maximized-changed` 推送图标切换。**渲染层严禁用 DOM `window.close()` 关窗**（决议 #59）：Electron 对渲染层发起的关闭走 `CloseImmediately`，绕过主进程 `close` 事件，"关闭进托盘"拦截会失效直接退出——必须走 `win:close` 由主进程 `BrowserWindow.close()` 标准流程。不使用透明窗口，Win7 软渲染下安全。若 UOS 复测仍异常，预案：Linux 回退 `frame: true`。
 
 **设置窗模态层级（决议 #222）**：Windows / Linux 的 `settings-window.ts` 在有可用父窗时设置 `modal:true` 与 `hasShadow:true`；创建后通过 `ui:settings-window-state` 向父窗发送 `true`，关闭时发送 `false`。主窗口 `App.vue` 订阅状态并显示固定定位 scrim，层级高于窗口控制、主内容与普通浮层，使用单一 rgba 背景和短 opacity 过渡，`pointer-events` 拦截所有主窗操作；不使用 `backdrop-filter`、透明 BrowserWindow 或逐帧效果。设置根 `.settings` 用顶层伪元素 inset box-shadow 提供 1px 平台无关边界，弥补 Win7 无 DWM / UOS 弱阴影。macOS 不发送状态事件、不设 modal，继续使用原生阴影与父子窗口关系。窗口重复打开仍维持 true；父窗或 webContents 已销毁时安全跳过事件发送。

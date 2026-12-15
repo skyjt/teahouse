@@ -98,21 +98,18 @@ watch(transferIds, (ids, _previous, onCleanup) => {
     @forward="emit('forward')" @recall="emit('recall')">
     <div
       v-if="hasTableText"
-      class="table-switch"
-      :class="{ text: showTableText }"
+      class="choice-group table-switch"
       role="group"
       :aria-label="tr('表格消息视图')"
       @contextmenu.stop
     >
       <button
         type="button"
-        :class="{ selected: tableViewMode === 'image' }"
         :aria-pressed="tableViewMode === 'image'"
         @click.stop="tableViewMode = 'image'"
       >{{ tr('图片') }}</button>
       <button
         type="button"
-        :class="{ selected: tableViewMode === 'text' }"
         :aria-pressed="tableViewMode === 'text'"
         @click.stop="tableViewMode = 'text'"
       >{{ tr('文字') }}</button>
@@ -152,48 +149,10 @@ watch(transferIds, (ids, _previous, onCleanup) => {
 .delivery-state { margin-top: 4px; max-width: 280px; color: var(--text-3); font-size: 12px; }
 .delivery-state.fail { color: var(--danger); }
 .table-switch {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  width: 96px;
-  height: 24px;
+  width: 112px;
   margin-bottom: 4px;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--bg-list);
-  overflow: hidden;
 }
-.table-switch::before {
-  content: "";
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  left: 2px;
-  width: calc(50% - 2px);
-  border-radius: 999px;
-  background: var(--primary);
-  transition:
-    transform 150ms ease,
-    opacity 150ms ease;
-}
-.table-switch.text::before {
-  transform: translateX(100%);
-}
-.table-switch button {
-  position: relative;
-  z-index: 1;
-  border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 18px;
-  cursor: pointer;
-}
-.table-switch button.selected {
-  color: #fff;
-}
+.table-switch button { height: 28px; }
 .table-text-shell {
   width: 320px;
   max-width: min(70vw, 100%);
@@ -264,8 +223,5 @@ watch(transferIds, (ids, _previous, onCleanup) => {
 }
 .ph.fail {
   color: var(--danger);
-}
-@media (prefers-reduced-motion: reduce) {
-  .table-switch::before { transition: none; }
 }
 </style>

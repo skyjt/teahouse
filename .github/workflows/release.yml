@@ -758,13 +758,20 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t files < <(find artifacts -type f | sort)
+          # 预发布标签只供手动下载。重试上传时也要保留预发布标记。
+          release_flags=()
+          if [[ "$CURRENT_TAG" == *-* ]]; then
+            release_flags=(--prerelease --latest=false)
+          fi
           if gh release view "$CURRENT_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$CURRENT_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$CURRENT_TAG" --repo "$GITHUB_REPOSITORY" \
+              "${release_flags[@]}" \
               --title "茶话间 · Teahouse ${CURRENT_TAG}" \
               --notes-file release-notes.md
           else
             gh release create "$CURRENT_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              "${release_flags[@]}" \
               --title "茶话间 · Teahouse ${CURRENT_TAG}" \
               --notes-file release-notes.md
           fi

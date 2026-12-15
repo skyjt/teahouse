@@ -29,9 +29,11 @@ import { isPlainEscape } from '../utils/escape'
 import { shouldShowSeparator } from '../utils/message-row'
 import { separatorTime } from '../utils/time'
 import { chatSubtitle } from '../utils/contact-identity'
+import { useDirectoryStore } from '../stores/directory'
+import ChatHeaderMenu from './ChatHeaderMenu.vue'
 import { usePendingAttachments, type PendingAttachment } from '../utils/pending-attachments'
 import { useChatFileDrop } from '../utils/chat-file-drop'
-import { useChatInputResize } from '../utils/chat-input-resize'
+import ChatComposer from './ChatComposer.vue'
 import { chatEnterAction, chatEnterHint } from '../utils/chat-enter'
 import { chatScrollState, useChatViewport } from '../utils/chat-viewport'
 import CompatEmoji from './CompatEmoji.vue'
@@ -76,7 +78,6 @@ defineExpose({ focusInput: () => inputEl.value?.focus(), focusFind: () => findBu
 const loadedImageReads = new Set<string>()
 const attachments = usePendingAttachments()
 const { items: pendingAttachments, busy: attachmentsSending, failed: attachmentsFailed } = attachments
-const { inputShellHeight, inputResizer } = useChatInputResize()
 // 编辑器按协议和联系人重建，先保存草稿，再释放预览并使待处理的异步操作失效。
 const saveDraft = store.drafts.bind(draftKey, { draft, attachments })
 onBeforeUnmount(() => {
@@ -131,7 +132,9 @@ const continues = computed(() => bubbles.value.map((m, i, list) => continuesNwtT
 const knownDirect = computed(() => props.view.mode === 'native' && isKnownNwtPeer(direct.value))
 const pendingPresence = computed(() => direct.value?.profilePending ? tr('等待资料')
   : direct.value?.presencePending || props.view.starting && knownDirect.value ? tr('待确认') : undefined)
-const subtitle = computed(() => direct.value && chatSubtitle(props.peer.name, direct.value, pendingPresence.value))
+const directory = useDirectoryStore()
+const subtitle = computed(() => direct.value &&
+  chatSubtitle(props.peer.name, direct.value, directory.identities.get(direct.value), pendingPresence.value))
 const available = computed(() => (props.view.running || (props.view.starting === true && knownDirect.value)) &&
   (props.peer.online || knownDirect.value) && !direct.value?.nativeOnly &&
   (!group.value || group.value.state === 'joined' && !waitingForMember.value))
@@ -155,7 +158,13 @@ const { dragging, onDragOver, onDragLeave, onDrop } = useChatFileDrop(
 )
 const nudgeCap = computed(() => props.view.mode === 'native' && direct.value?.supportsNudge === true)
 const ownerName = computed(() => group.value ? peers.value.find(p => p.uid === group.value!.owner)?.name : '')
-const memberSummary = computed(() => group.value ? tr('{0} 位成员', { 0: group.value.members.length }) : '')
+const memberSummary = computed(() => {
+  const current = group.value
+  if (!current) return ''
+  const status = current.state === 'invited' ? tr('群邀请') : current.state === 'waiting'
+    ? tr('等待群主同步成员名单') : tr('{0} 位成员', { 0: current.members.length })
+  return current.pendingInvitations ? status + ' · ' + tr('{0} 人待接受邀请', { 0: current.pendingInvitations }) : status
+})
 const mac = /Mac/i.test(navigator.platform)
 const sendHint = computed(() => chatEnterHint(props.sendKey, mac))
 function inlineAttachment(item: PendingAttachment): boolean {
@@ -440,12 +449,12 @@ async function onPaste(event: ClipboardEvent): Promise<void> {
     event.preventDefault()
     notice.value = ''
     if (clipboardImageCap.value) queueImageFiles(images)
-    else notice.value = imageCap.value ? tr('请使用工具栏发送图片附件。') : tr('对方不支持接收图片。')
+    else notice.value = imageCap.value ? tr('请点输入框左侧的「＋」发送图片附件。') : tr('对方不支持接收图片。')
     return
   }
   if (!nativeSelection && (files.length || items.some(item => item.kind === 'file'))) {
     event.preventDefault()
-    notice.value = tr(fileCap.value ? '请先把附件保存到本机，再复制文件或用工具栏发送。' : '这个会话不支持接收普通文件。')
+    notice.value = tr(fileCap.value ? '请先把附件保存到本机，再复制文件或点「＋」发送。' : '这个会话不支持接收普通文件。')
     return
   }
   if ((linux || mac) && await queueNativeSelection(token, epoch)) return
@@ -539,32 +548,35 @@ function onKey(event: KeyboardEvent): void {
     @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop"
     @mouseup="textActions?.onMouseUp($event)" @keyup="textActions?.onKeyUp($event)" @contextmenu="textActions?.onContextMenu($event)">
     <div v-if="dragging" class="drop-mask">{{ tr('松手发送给 {0}', { 0: peer.name }) }}</div>
-    <header class="head">
+    <header class="head" data-window-drag>
       <GroupAvatar v-if="group" class="head-avatar" :icon-size="24" />
       <AvatarMark v-else class="head-avatar" :name="peer.name" :avatar="-1" :compat-ready="direct?.chatConnected" :compat-photo="nwtAvatarUrl(peer)" :presence="pendingPresence ? undefined : peer.online ? 'online' : 'offline'" />
-      <div class="title-text">
+      <div class="title-text" data-window-drag :title="[peer.name, memberSummary || subtitle?.full].filter(Boolean).join(' · ')">
         <div class="peer-heading">
-          <h2 class="title" :title="peer.name">{{ peer.name }}</h2>
-          <NwtMark v-if="group || direct?.client === 'nwt'" :size="19" :group="!!group" />
+          <h2 class="title">{{ peer.name }}</h2>
+          <NwtMark v-if="group || direct?.client === 'nwt'" :size="16" :group="!!group" />
           <span v-else class="source">{{ direct?.client === 'unknown' ? tr('手动地址') : 'IP Messenger' }}</span>
         </div>
-        <span v-if="group" class="subtitle">
-          {{ group.state === 'invited' ? tr('群邀请') : group.state === 'waiting' ? tr('等待群主同步成员名单') : memberSummary }}
-          <template v-if="group.pendingInvitations"> · {{ tr('{0} 人待接受邀请', { 0: group.pendingInvitations }) }}</template>
-        </span>
-        <span v-else-if="subtitle" class="subtitle" :title="subtitle.full">{{ subtitle.text }}</span>
+        <span v-if="group" class="subtitle">{{ memberSummary }}</span>
+        <span v-else-if="subtitle?.text" class="subtitle">{{ subtitle.text }}</span>
       </div>
       <slot v-if="locatedId" name="history-status" :message-id="locatedId" />
       <button v-if="locatedId" type="button" class="inline-action" @click="emit('closeFind')">
         {{ tr('返回原位置') }}
       </button>
-      <button v-if="view.mode" ref="findButton" type="button" class="icon-control find-button"
-        :aria-label="tr('查找聊天记录')" :aria-expanded="historyOpen"
-        :title="tr('查找聊天记录') + (mac ? ' (⌘F)' : ' (Ctrl+F)')" @click="emit('find')">
-        <PantryIcon name="search" size="action" />
-      </button>
-      <button v-if="group?.state === 'joined'" class="roster-button icon-control" type="button" :disabled="attachmentsSending"
-        :aria-label="tr('查看群成员')" :title="tr('查看群成员')" @click="showRoster = true"><PantryIcon name="users" /></button>
+      <div class="head-actions">
+        <button v-if="view.mode" ref="findButton" type="button" class="icon-control find-button"
+          :aria-label="tr('查找聊天记录')" :aria-expanded="historyOpen"
+          :title="tr('查找聊天记录') + (mac ? ' (⌘F)' : ' (Ctrl+F)')" @click="emit('find')">
+          <PantryIcon name="search" size="action" />
+        </button>
+        <ChatHeaderMenu v-if="group?.state === 'joined' || direct?.ip" :ip="direct?.ip" v-slot="{ close }">
+          <button v-if="group?.state === 'joined'" class="roster-button" type="button" :disabled="attachmentsSending"
+            @click="close(); showRoster = true">
+            <PantryIcon name="users" />{{ tr('查看群成员') }}
+          </button>
+        </ChatHeaderMenu>
+      </div>
     </header>
     <NwtGroupMembers v-if="showRoster && group?.state === 'joined'" :group="group" :view="view" @chat="emit('chat', $event)" @close="showRoster = false" />
 
@@ -636,24 +648,6 @@ function onKey(event: KeyboardEvent): void {
         <small v-if="notice" role="status">{{ tr(notice) }}</small>
       </div>
       <template v-else>
-        <div class="input-resizer" v-bind="inputResizer"></div>
-        <div v-if="fileCap || nudgeCap || view.mode === 'native'" class="toolbar" role="toolbar" :aria-label="tr('消息工具')">
-          <EmojiPicker v-if="view.mode === 'native' && (group || direct?.uid)" v-model:open="showFaces" :composing="composing"
-            :disabled="!available" :sticker-enabled="available && clipboardImageCap && !busy"
-            :sections="nwtEmojiSections" @select="chooseFace" @sticker="sendSticker" />
-          <span v-if="imageCap" class="tool-wrap" :data-tip="tr(imageAction)">
-            <button class="icon-control tool" type="button" :aria-label="tr(imageAction)" :disabled="!available"
-              @click="action(() => api.offerNwtFile(key, 'image'))"><PantryIcon name="image" size="action" /></button>
-          </span>
-          <span v-if="fileCap" class="tool-wrap" :data-tip="tr('发送文件')">
-            <button class="icon-control tool" type="button" :aria-label="tr('发送文件')" :disabled="!available"
-              @click="action(() => api.offerNwtFile(key))"><PantryIcon name="file" size="action" /></button>
-          </span>
-          <template v-if="nudgeCap">
-            <span class="tool-divider" aria-hidden="true"></span>
-            <ChatNudgeButton :online="available && peer.online" :send="() => api.nudgeNwt(key)" />
-          </template>
-        </div>
         <p v-if="composerStatus" id="nwt-composer-status" class="tool-hint" role="status">{{ composerStatus }}</p>
         <PendingAttachments
           v-if="pendingAttachments.length"
@@ -665,7 +659,26 @@ function onKey(event: KeyboardEvent): void {
           @remove="attachments.remove"
           @cancel="cancelAttachments"
         />
-        <div class="input-shell" :style="{ height: `${inputShellHeight}px` }">
+        <small v-if="notice" class="notice" role="status">{{ tr(notice) }}</small>
+        <ChatComposer :draft="draft" :composing="composing" :disabled="sendDisabled"
+          :sending="attachmentsSending" :count="pendingAttachments.length"
+          :hint="available && !attachments.selecting.value ? sendHint : undefined"
+          @send="send" @tools="showFaces = false">
+          <template v-if="imageCap || fileCap || nudgeCap" #tools>
+            <button v-if="imageCap" type="button" :disabled="!available"
+              @click="action(() => api.offerNwtFile(key, 'image'))">
+              <PantryIcon name="image" />{{ tr(imageAction) }}
+            </button>
+            <button v-if="fileCap" type="button" :disabled="!available" @click="action(() => api.offerNwtFile(key))">
+              <PantryIcon name="file" />{{ tr('发送文件') }}
+            </button>
+            <ChatNudgeButton v-if="nudgeCap" :online="available && peer.online" :send="() => api.nudgeNwt(key)" />
+          </template>
+          <template v-if="view.mode === 'native' && (group || direct?.uid)" #emoji>
+            <EmojiPicker v-model:open="showFaces" :composing="composing" :disabled="!available"
+              :sticker-enabled="available && clipboardImageCap && !busy"
+              :sections="nwtEmojiSections" @select="chooseFace" @sticker="sendSticker" />
+          </template>
           <textarea
             ref="inputEl"
             v-model="draft"
@@ -674,23 +687,13 @@ function onKey(event: KeyboardEvent): void {
             :aria-label="tr('输入消息')"
             :placeholder="available ? tr('输入消息…') : undefined"
             :title="available ? tr(pasteHint) : undefined"
-            :aria-describedby="[composerStatus && 'nwt-composer-status', available && 'nwt-composer-send-hint'].filter(Boolean).join(' ')"
+            :aria-describedby="[composerStatus && 'nwt-composer-status', available && !attachments.selecting.value && 'composer-send-hint'].filter(Boolean).join(' ')"
             @keydown="onKey"
             @paste="onPaste"
             @compositionstart="composing = true"
             @compositionend="composing = false"
           ></textarea>
-        </div>
-        <div class="input-bar">
-          <small v-if="notice" class="notice" role="status">{{ tr(notice) }}</small>
-          <span v-if="available" id="nwt-composer-send-hint" hidden>{{ sendHint }}</span>
-          <span class="send-wrap" :class="{ 'tool-wrap': available && !attachments.selecting.value }" :data-tip="sendHint">
-            <button type="button" class="send" :aria-describedby="available ? 'nwt-composer-send-hint' : undefined" :disabled="sendDisabled" @click="send">
-              <PantryIcon name="send" size="inline" />
-              {{ attachmentsSending ? tr('正在发送…') : pendingAttachments.length ? tr('发送（{0}）', { 0: pendingAttachments.length }) : tr('发送') }}
-            </button>
-          </span>
-        </div>
+        </ChatComposer>
       </template>
     </footer>
     <ChatTextActions ref="textActions" />
@@ -700,22 +703,21 @@ function onKey(event: KeyboardEvent): void {
 <style scoped src="../styles/chat-surface.css"></style>
 <style scoped>
 .nwt-chat { width: 100%; }
-.nwt-chat .head { flex-shrink: 0; }
-.peer-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.source { flex: none; border: 1px solid var(--primary-border); border-radius: 5px; padding: 0 5px; color: var(--primary-hover); white-space: nowrap; font-size: 11px; }
-.nwt-chat .title { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nwt-chat .title-text { flex: 1; }
+.peer-heading { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.source { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--primary-border); border-radius: 5px; padding: 0 5px; color: var(--primary-hover); white-space: nowrap; font-size: 11px; }
 .history-earlier { display: block; margin: 8px auto; color: var(--primary); background: transparent; border: none; font: inherit; cursor: pointer; }
 .msgs { background: var(--bg-chat); }
 /* 缩略图可能比回执的最小高度还矮，例如裁下的一行截图。 */
 .row.mine > .image-stack { align-self: center; }
-.row.highlight .message-stack,
-.peer.continues + .peer.highlight .msg-avatar + .message-stack .bubble {
+.row.highlight .message-stack:not(:has(.bubble)), .row.highlight .bubble {
   outline: 2px solid var(--primary);
   outline-offset: 3px;
-  border-radius: var(--radius-control);
 }
+.row.highlight .message-stack { border-radius: var(--radius-control); }
 .head .inline-action { flex: none; white-space: nowrap; }
+@container (max-width: 400px) {
+  .main-window.linux .head .inline-action { max-width: 7em; white-space: normal; line-height: 1.3; }
+}
 .bubble { margin: 0; }
 .bubble.image-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-2); font-size: var(--font-sm); }
 .notice-details summary { cursor: pointer; color: var(--text-2); }
@@ -735,10 +737,20 @@ function onKey(event: KeyboardEvent): void {
 .contextual, .invite-state small { color: var(--text-2); font-size: var(--font-xs); }
 .contextual { margin: 0 0 7px; }
 .nwt-chat .head-avatar.group-avatar { color: var(--primary-hover); }
-.roster-button { flex: none; margin-inline-start: auto; }
 .invite-state p { margin: 0 0 10px; color: var(--text-1); }
 .invite-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.invite-button { min-width: 88px; }
+.invite-button {
+  min-width: 88px;
+  height: 32px;
+  padding: 0 16px;
+  background: var(--primary);
+  color: var(--on-primary);
+  border: 0;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.invite-button:hover:enabled { background: var(--primary-hover); }
+.invite-button:disabled { background: var(--surface-hover); color: var(--text-3); cursor: default; }
 .notice { margin-right: auto; color: var(--danger); font-size: var(--font-xs); }
 button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 </style>

@@ -122,7 +122,9 @@ export function openSettingsWindow(
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       sandbox: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      // 窗口显示前要等主题绘制。隐藏页被限帧时第二次 rAF 可能要等一整秒。
+      backgroundThrottling: false
     }
   })
   syncSettingsWindowZoom(fontScale)
@@ -132,35 +134,47 @@ export function openSettingsWindow(
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   notifySettingsWindowState(activeParent, true)
   // ready-to-show 只代表 Chromium 已绘制，设置与主题的异步初始化可能尚未完成。
-  // 同时等待 renderer 的主题绘制信号，避免显示默认浅色首帧（#81）。
+  // 必须先收到 renderer 的主题绘制信号，避免显示默认浅色首帧（#81）。
   const settingsWindow = win
   let nativeReady = false
-  let appearanceReady = false
+  const destroyWindow = (): void => {
+    if (win === settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.destroy()
+  }
+  // 初始化失败时释放模态遮罩，允许用户重新打开设置。
+  let startupTimeout = setTimeout(destroyWindow, 15_000)
   const reveal = (): void => {
     if (
-      !nativeReady || !appearanceReady || readyToShow ||
+      !rendererReady || readyToShow ||
       win !== settingsWindow || settingsWindow.isDestroyed()
     ) return
+    clearTimeout(startupTimeout)
     readyToShow = true
     settingsWindow.show()
+    settingsWindow.webContents.setBackgroundThrottling(true)
   }
   win.once('ready-to-show', () => {
     nativeReady = true
     reveal()
   })
   win.webContents.on('ipc-message', (_event, channel) => {
-    if (channel !== IpcChannels.uiSettingsReady) return
+    if (channel !== IpcChannels.uiSettingsReady || win !== settingsWindow || rendererReady) return
     rendererReady = true
-    appearanceReady = true
-    reveal()
+    if (nativeReady) reveal()
+    else {
+      // Linux 上调整缩放再重开，内容已就绪但原生 ready-to-show 偶尔不会送达。
+      clearTimeout(startupTimeout)
+      startupTimeout = setTimeout(reveal, 80)
+    }
     if (pendingNetworkTarget && win === settingsWindow && !settingsWindow.webContents.isDestroyed()) {
       pendingNetworkTarget = false
       settingsWindow.webContents.send(IpcEvents.openNetworkSettings)
     }
   })
+  win.webContents.on('render-process-gone', destroyWindow)
   win.on('closed', () => {
-    notifySettingsWindowState(activeParent, false)
+    clearTimeout(startupTimeout)
     if (win === settingsWindow) {
+      notifySettingsWindowState(activeParent, false)
       win = null
       readyToShow = false
       rendererReady = false
@@ -174,8 +188,10 @@ export function openSettingsWindow(
     app.isPackaged
   )
   if (rendererUrl) {
-    void win.loadURL(rendererUrl)
+    void win.loadURL(rendererUrl).catch(destroyWindow)
   } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'), { hash: target === 'network' ? '/settings/network' : '/settings' })
+    void win.loadFile(join(__dirname, '../renderer/index.html'), {
+      hash: target === 'network' ? '/settings/network' : '/settings'
+    }).catch(destroyWindow)
   }
 }

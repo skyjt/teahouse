@@ -1,6 +1,22 @@
 import { computed, reactive } from 'vue'
 import { expect, it, vi } from 'vitest'
-import { conversationLists, orderConversations } from './conversation-list'
+import { conversationLists, nextConversationFilter, orderConversations } from './conversation-list'
+
+it('漏斗按钮保留左右快速切换，上下键可回搜索或进入列表', () => {
+  expect(nextConversationFilter('all', 'ArrowRight', false)).toBe('unread')
+  expect(nextConversationFilter('all', 'ArrowLeft', false)).toBe('drafts')
+  for (const key of ['ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter']) {
+    expect(nextConversationFilter('unread', key, false)).toBeUndefined()
+  }
+})
+
+it('展开会话菜单后方向键循环，Home 和 End 跳到首尾', () => {
+  expect(nextConversationFilter('drafts', 'ArrowDown', true)).toBe('all')
+  expect(nextConversationFilter('all', 'ArrowUp', true)).toBe('drafts')
+  expect(nextConversationFilter('unread', 'Home', true)).toBe('all')
+  expect(nextConversationFilter('unread', 'End', true)).toBe('drafts')
+  expect(nextConversationFilter('drafts', 'Escape', true)).toBeUndefined()
+})
 
 const recent = [
   { id: 'single:chen', pinned: false, lastTs: 45, unread: 4, muted: false },

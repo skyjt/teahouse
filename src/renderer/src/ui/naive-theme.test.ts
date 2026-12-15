@@ -29,7 +29,7 @@ describe('Naive UI 茶话间主题', () => {
   })
 
   for (const mode of ['light', 'dark'] as const) {
-    it.each(['tea', 'blue', 'graphite'] as const)(mode + ' %s 主题同步，主按钮和输入提示对比度达到 4.5:1', accent => {
+    it.each(['tea', 'blue', 'graphite'] as const)(mode + ' %s 主题同步，主按钮、输入提示、气泡和导航对比度达到 4.5:1', accent => {
       const common = themeOverrides(mode, accent).common!
       const dark = mode === 'dark'
       const base = tokens.split(dark ? "html[data-theme='dark'] {" : ':root {')[1].split('}')[0]
@@ -48,7 +48,11 @@ describe('Naive UI 茶话间主题', () => {
       expect(common.bodyColor).toBe(hex(css['bg-window']))
       expect(common.inputColor).toBe(hex(css['bg-input']))
       expect(common.cardColor).toBe(hex(css['material-strong']))
-      for (const [fg, bg] of [[foreground, common.primaryColor!], [common.placeholderColor!, common.inputColor!]]) {
+      for (const [fg, bg] of [
+        [foreground, common.primaryColor!], [common.placeholderColor!, common.inputColor!],
+        [hex(css['bubble-mine-text']), css['bubble-mine']], [css['text-1'], css['bubble-peer']],
+        [css['rail-text'], css['rail-bg']], [css['rail-active'], css['rail-bg']]
+      ]) {
         const [low, high] = [luminance(fg), luminance(bg)].sort((a, b) => a - b)
         expect((high + 0.05) / (low + 0.05)).toBeGreaterThanOrEqual(4.5)
       }

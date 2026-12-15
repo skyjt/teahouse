@@ -485,7 +485,9 @@ try {
     group.click()
     return true
   })()`), 'The saved group was missing from recent conversations')
-  await until(() => evaluate("document.querySelector('.nwt-chat .roster-button') !== null"), 'The group roster button is missing')
+  await until(() => evaluate("!!document.querySelector('.nwt-chat .roster-button')"), 'The group roster button is missing')
+  await evaluate("document.querySelector('.nwt-chat .head .more-button').click()")
+  await until(() => evaluate("document.querySelector('.nwt-chat .roster-button')?.offsetWidth > 0"), 'Group roster must be accessible through More')
   assert.equal(await evaluate("document.querySelector('.nwt-chat button[aria-label=窗口震动]') === null"), true)
   await evaluate("document.querySelector('.nwt-chat .roster-button').click()")
   await until(() => evaluate("document.querySelector('dialog.roster')?.open"), 'The group member list did not open')
@@ -519,9 +521,13 @@ try {
   const systemLine = label => `[...document.querySelectorAll('.nwt-chat .system-line')].some(e => !e.closest('article') && e.textContent.trim() === ${JSON.stringify(label)})`
   await until(() => evaluate(systemLine('对方发来一次窗口震动')), 'Incoming nudge did not render as a system message')
   const nudgeButton = "document.querySelector('.nwt-chat button[aria-label=窗口震动]')"
+  await evaluate("document.querySelector('.nwt-chat .composer-plus').click()")
+  await until(() => evaluate(`${nudgeButton}?.offsetWidth > 0`), 'Nudge must be accessible through Message tools')
   await evaluate(`${nudgeButton}.click()`)
   await until(() => evaluate(`${systemLine('你发送了一次窗口震动')} && ${nudgeButton}.disabled`), 'Outgoing nudge did not show the system message and cooldown')
   await until(() => evaluate("document.querySelector('.nwt-chat .text-link')?.textContent === 'https://example.org/team'"), 'Private chat did not render the web link')
+  assert.equal(await evaluate("document.querySelector('.nwt-chat .text-link').closest('.bubble').textContent"), '项目地址\nhttps://example.org/team')
+  assert.equal(await evaluate("document.querySelector('.nwt-chat .msgs').textContent.includes('暂不支持的富媒体消息')"), false)
   console.log('Verified drag and drop, collision-safe receive, both saved-file actions and two-way nudge presentation.')
 
   const dmName = 'Clipboard QA', groupName = '私聊入口验收'
@@ -591,6 +597,7 @@ try {
     return !!row
   })()`), 'Offline contact and recent conversation disappeared after a full restart')
   await until(() => evaluate("document.querySelectorAll('.nwt-chat article .file-card').length === 4 && document.querySelectorAll('.nwt-chat .inline-image img').length >= 2"), 'Stored images or file records were lost after restart')
+  assert.equal(await evaluate("document.querySelector('.nwt-chat .text-link')?.textContent"), 'https://example.org/team')
   for (const label of ['打开文件', '打开所在文件夹']) assert.equal(await evaluate(`${button(label)}?.disabled`), false)
   if (process.env.TEAHOUSE_QA_FILE_ACTION_LOG) {
     for (const [label, action] of [['打开文件', 'open'], ['打开所在文件夹', 'reveal']]) {

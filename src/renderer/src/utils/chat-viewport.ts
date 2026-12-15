@@ -32,6 +32,7 @@ export function useChatViewport(
     if (!el || !list || typeof ResizeObserver === 'undefined') return
     let position: ReturnType<typeof readingPosition>
     let lastBottom: number | undefined
+    let resizeFrame: number | undefined
     const followBottom = () => {
       if (el.scrollHeight - el.clientHeight - el.scrollTop > 1) el.scrollTop = el.scrollHeight
       lastBottom = el.scrollTop
@@ -60,7 +61,13 @@ export function useChatViewport(
         }
         remember()
       }
-      onResize?.(el)
+      // 锚定位置立即更新。回调可能显示「回到最新」并改变视口高度，留到下一帧，避免循环测量。
+      if (onResize && resizeFrame === undefined) {
+        resizeFrame = requestAnimationFrame(() => {
+          resizeFrame = undefined
+          onResize(el)
+        })
+      }
     })
     el.addEventListener('scroll', finishPendingScroll, { capture: true, passive: true })
     el.addEventListener('scroll', remember, { passive: true })
@@ -68,6 +75,7 @@ export function useChatViewport(
     observer.observe(list)
     onCleanup(() => {
       observer.disconnect()
+      if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame)
       el.removeEventListener('scroll', finishPendingScroll, true)
       el.removeEventListener('scroll', remember)
     })

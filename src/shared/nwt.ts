@@ -104,11 +104,13 @@ export interface NwtInlineImage {
 }
 
 export type NwtNotice = 'image' | 'face' | 'nudge' | 'folder' | 'attachment' | 'protected'
-  | 'outgoing-nudge' | 'native-media' | 'native-image-unavailable' | 'group-invite' | 'remote-help' | 'shared-files' | 'private-mode' | 'screenshot'
+  | 'outgoing-nudge' | 'native-media' | 'native-image-unavailable' | 'native-recall-request'
+  | 'group-invite' | 'remote-help' | 'shared-files' | 'private-mode' | 'screenshot'
 
 export const nwtNoticeText: Record<NwtNotice, string> = {
   'outgoing-nudge': SYSTEM_MESSAGE_TEMPLATES['nudge.sent'],
   'native-media': '对方发送了暂不支持的富媒体消息',
+  'native-recall-request': '对方请求撤回一条消息，原消息仍保留',
   'native-image-unavailable': '这张图片未能显示',
   image: '对方尝试发送内联图片', face: '对方尝试发送图形表情', nudge: SYSTEM_MESSAGE_TEMPLATES['nudge.received'],
   folder: '对方尝试发送文件夹', attachment: '已拒收不支持的附件', protected: '无法读取加密或加锁的消息',

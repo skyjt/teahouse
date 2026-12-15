@@ -115,6 +115,7 @@ import {
 } from '../shared/protocol'
 import { isAvatarHash } from '../shared/protocol'
 import { avatarHashFromUrl } from '../shared/avatar-url'
+import { parseChatUrl } from '../shared/chat-url'
 import { inspectImageMetadata } from '../shared/image-metadata'
 import { DEFAULT_IMAGE_EXTENSION, IMAGE_FILE_EXTENSIONS } from '../shared/media'
 import {
@@ -205,6 +206,7 @@ import type { ScreenPayload } from '../shared/protocol'
 import { applyWindowZoom } from './util/window-zoom'
 import {
   findLocalUpdatePackage,
+  isStableUpdateVersion,
   pickUpdateSource,
   shouldServeUpdateRequest,
   UpdateRequestGate
@@ -1179,7 +1181,7 @@ if (!gotLock) {
   }
 
   function canAdvertiseUpdateSource(): boolean {
-    if (nwtTestBuild) return false
+    if (!isStableUpdateVersion(app.getVersion())) return false
     if (
       !canServeUpdates({
         platform: process.platform,
@@ -2054,10 +2056,9 @@ if (!gotLock) {
   ipcMain.handle(IpcChannels.winEndDrag, (): void => windowDrag.stop())
 
   ipcMain.handle(IpcChannels.appOpenUrl, async (_event, raw: unknown): Promise<boolean> => {
-    if (typeof raw !== 'string' || raw.length > 2048) return false
+    const url = parseChatUrl(raw)
+    if (!url) return false
     try {
-      const url = new URL(raw)
-      if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
       await shell.openExternal(url.toString())
       return true
     } catch {
@@ -2430,9 +2431,16 @@ if (!gotLock) {
     return forward?.forward(msgId, clean) ?? { ok: 0, total: clean.length, messages: [] }
   })
 
+  function settingsWindowAppearance(): Pick<SettingsView, 'fontScale' | 'theme'> {
+    const c = appState?.config
+    return {
+      fontScale: c?.fontScale === 110 || c?.fontScale === 125 ? c.fontScale : DEFAULT_APPEARANCE.fontScale,
+      theme: c?.theme === 'dark' ? 'dark' : DEFAULT_APPEARANCE.theme
+    }
+  }
+
   function settingsView(): SettingsView {
     const c = appState?.config
-    const fontScale = c && (c.fontScale === 110 || c.fontScale === 125) ? c.fontScale : DEFAULT_APPEARANCE.fontScale
     const sound =
       c?.sound === 'drop' || c?.sound === 'wood' || c?.sound === 'ding' ? c.sound : 'none'
     return {
@@ -2457,10 +2465,9 @@ if (!gotLock) {
       autoLaunch: c?.autoLaunch !== false,
       closeToTray: c?.closeToTray !== false,
       language: c?.language ?? 'zh-CN',
-      theme: c?.theme === 'dark' ? 'dark' : DEFAULT_APPEARANCE.theme,
+      ...settingsWindowAppearance(),
       accentColor: c?.accentColor ?? DEFAULT_APPEARANCE.accentColor,
       messageDensity: c?.messageDensity ?? DEFAULT_APPEARANCE.messageDensity,
-      fontScale,
       showMessagePreview: c?.showMessagePreview !== false,
       allowDirectFileSend: c?.allowDirectFileSend !== false,
       fileCabinet: {
@@ -3338,7 +3345,7 @@ if (!gotLock) {
   })
 
   ipcMain.handle(IpcChannels.uiOpenSettings, (event, target: unknown) => {
-    const { fontScale, theme } = settingsView()
+    const { fontScale, theme } = settingsWindowAppearance()
     const network = target === 'network' && trustedMainNwtSender(event.sender) ? 'network' as const : undefined
     openSettingsWindow(mainWindow, fontScale, theme, network)
   })

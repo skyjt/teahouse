@@ -67,6 +67,14 @@ describe('pickUpdateSource', () => {
     expect(src?.version).toBe('0.28.1')
   })
 
+  it.each(['0.84.0-beta.1', '0.84.0-nwt.1'])('预发布版 %s 不成为更新来源，也不响应直接请求', (version) => {
+    const preview = cand({ nodeId: 'preview', ver: version, caps: ['upd1'] })
+    const stable = cand({ nodeId: 'stable', ver: '0.83.1', caps: ['upd1'] })
+    expect(pickUpdateSource(self, [preview])).toBeNull()
+    expect(pickUpdateSource(self, [preview, stable])?.nodeId).toBe('stable')
+    expect(shouldServeUpdateRequest({ ...self, version }, stable, 'win')).toBe(false)
+  })
+
   it('显示名优先 displayName、回退 nick', () => {
     expect(
       pickUpdateSource(self, [cand({ nodeId: 'a', ver: '0.27.0', caps: ['upd1'], nick: '张三' }, true, '备注名')])

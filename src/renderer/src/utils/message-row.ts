@@ -1,3 +1,4 @@
+import { parseChatUrl } from '../../../shared/chat-url'
 import type { GroupMentionLink } from '../../../shared/group-mentions'
 import { tr } from './i18n'
 import type { MessageView } from '../../../shared/ipc'
@@ -83,7 +84,7 @@ export function textParts(text: string, mentions?: readonly GroupMentionLink[]):
     const raw = match[0]
     const index = match.index ?? 0
     const trimmed = trimUrl(raw)
-    if (!trimmed) continue
+    if (!parseChatUrl(trimmed)) continue
     if (index > last) parts.push({ text: text.slice(last, index), url: '' })
     parts.push({ text: trimmed, url: trimmed })
     const tailStart = index + trimmed.length

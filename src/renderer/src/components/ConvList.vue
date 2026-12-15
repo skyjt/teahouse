@@ -8,8 +8,8 @@ import { useNwtStore } from '../stores/nwt'
 import { usePeersStore } from '../stores/peers'
 import { useChatStore } from '../stores/chat'
 import { useGroupsStore } from '../stores/groups'
-import { contactIdentities } from '../utils/contact-identity'
-import { conversationFilters, conversationLists, orderConversations, type ConversationFilter } from '../utils/conversation-list'
+import { contactIdentities, organization } from '../utils/contact-identity'
+import { conversationLists, orderConversations, type ConversationFilter } from '../utils/conversation-list'
 import { isImeCompositionKey } from '../utils/ime'
 import { splitEmojiText } from '../utils/compat-emoji'
 import AvatarMark from './AvatarMark.vue'
@@ -31,7 +31,7 @@ function nwtSummary(m?: NwtMessage): string | undefined {
 
 const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
 const nwt = useNwtStore()
-const emit = defineEmits<{ compat: [ip: string]; native: []; focusQuery: [] }>()
+const emit = defineEmits<{ compat: [ip: string]; native: []; focusFilter: [] }>()
 const filter = defineModel<ConversationFilter>('filter', { required: true })
 const peersStore = usePeersStore()
 const chatStore = useChatStore()
@@ -39,36 +39,25 @@ const ordered = computed(() => orderConversations([...chatStore.visibleConvs, ..
 const lists = computed(() => conversationLists(ordered.value, conv =>
   conv.type === 'compat' ? nwt.hasDraft(nwtKey(conv.peer)) : chatStore.hasDraft(conv.id)))
 const conversations = computed(() => lists.value[filter.value])
-const filters = ref<HTMLElement | null>(null)
 const list = ref<HTMLElement | null>(null)
-const choices = computed(() => {
-  const unread = lists.value.unread.length
-  const drafts = lists.value.drafts.length
-  return [
-    { key: 'all', label: tr('全部'), title: tr('全部会话'), count: 0 },
-    { key: 'unread', label: tr('未读'), title: tr('未读会话（{0}）', { 0: unread }), count: unread },
-    { key: 'drafts', label: tr('草稿'), title: tr('有草稿的会话（{0}）', { 0: drafts }), count: drafts }
-  ] as const
-})
+const counts = computed(() => ({ unread: lists.value.unread.length, drafts: lists.value.drafts.length }))
 const groupsStore = useGroupsStore()
 type RecentConversation = ConversationView | (typeof nwt.recent)[number]
 const menu = ref<{ x: number; y: number; conv: RecentConversation } | null>(null)
 const actionError = ref(false)
 const menuEl = ref<HTMLDivElement | null>(null)
 
-function focusFilter(): boolean {
-  const target = filters.value?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
-  target?.focus()
-  return !!target
+function focusFirst(): void {
+  list.value?.querySelector<HTMLButtonElement>('.conversation-row')?.focus()
 }
-defineExpose({ focusFilter })
+defineExpose({ focusFirst, counts })
 
 watch(filter, () => {
   if (list.value) list.value.scrollTop = 0
 })
 function showAll(): void {
   filter.value = 'all'
-  void nextTick(focusFilter)
+  void nextTick(() => emit('focusFilter'))
 }
 
 // 打开未读会话后，该行会随置读消失。若用户尚未转到输入框，让键盘留在原来那一行。
@@ -79,7 +68,7 @@ function retainListFocus({ el }: VNode, index: number): void {
     const item = list.value?.children[index] ?? list.value?.lastElementChild
     const row = item?.querySelector<HTMLButtonElement>('.conversation-row')
     if (row) row.focus()
-    else focusFilter()
+    else emit('focusFilter')
   })
 }
 
@@ -92,29 +81,14 @@ function onListKey(event: KeyboardEvent): void {
     return
   }
   const target = event.target
-  if (!(target instanceof HTMLButtonElement) || !event.key.startsWith('Arrow')) return
-  const inFilters = filters.value?.contains(target)
-  if (inFilters && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-    event.preventDefault()
-    const index = conversationFilters.findIndex(key => key === target.dataset.filter)
-    const step = event.key === 'ArrowLeft' ? -1 : 1
-    filter.value = conversationFilters[(index + step + conversationFilters.length) % conversationFilters.length]
-    void nextTick(focusFilter)
-    return
-  }
+  if (!(target instanceof HTMLButtonElement) || !list.value?.contains(target)) return
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+  event.preventDefault()
   const up = event.key === 'ArrowUp'
-  if (inFilters) {
-    event.preventDefault()
-    if (up) emit('focusQuery')
-    else list.value?.querySelector<HTMLButtonElement>('.conversation-row')?.focus()
-  } else if (list.value?.contains(target)) {
-    event.preventDefault()
-    const item = target.closest('li')
-    const next = up ? item?.previousElementSibling : item?.nextElementSibling
-    if (!next && up) focusFilter()
-    else next?.querySelector<HTMLButtonElement>('.conversation-row')?.focus()
-  }
+  const item = target.closest('li')
+  const next = up ? item?.previousElementSibling : item?.nextElementSibling
+  if (!next && up) emit('focusFilter')
+  else next?.querySelector<HTMLButtonElement>('.conversation-row')?.focus()
 }
 
 const nickOf = computed(() => peersStore.nameOf) // 备注优先（F-DISC-9）
@@ -125,7 +99,8 @@ const identities = computed(() => contactIdentities([...peersStore.peers, ...nwt
 function identityOf(conv: RecentConversation): string | undefined {
   if (conv.type === 'group') return
   const peer = conv.type === 'compat' ? conv.peer : peersStore.byId(conv.peerId)
-  return peer && identities.value.get(peer)
+  if (!peer || 'kind' in peer) return
+  return identities.value.get(peer) || organization(peer)
 }
 
 function convName(conv: ConversationView): string {
@@ -223,13 +198,6 @@ function confirmRemove(): void {
 
 <template>
   <div class="pane" @click="menu = null" @keydown="onListKey">
-    <div ref="filters" class="conversation-filters list-tabs" role="group" :aria-label="tr('会话筛选')">
-      <button v-for="item in choices" :key="item.key" type="button" :data-filter="item.key"
-        :aria-pressed="filter === item.key" :aria-label="item.title" :title="item.title"
-        @click="filter = item.key">
-        {{ item.label }}<span v-if="item.count" class="count">{{ item.count > 99 ? '99+' : item.count }}</span>
-      </button>
-    </div>
     <div v-if="!conversations.length" class="placeholder">
       <PantryIcon :name="filter === 'drafts' ? 'edit' : filter === 'unread' ? 'check' : 'chat'" :size="24" />
       <p role="status">{{ filter === 'all' ? tr('还没有会话') : filter === 'unread' ? tr('没有未读会话') : tr('还没有草稿') }}</p>
@@ -332,7 +300,6 @@ function confirmRemove(): void {
   padding-bottom: 8px;
 }
 .menu-error { padding: 6px 12px; color: var(--danger); }
-.conversation-filters { grid-template-columns: repeat(3, 1fr); margin: 0 14px 7px; }
 .placeholder button {
   border: 0;
   border-radius: 6px;
@@ -344,7 +311,6 @@ function confirmRemove(): void {
   min-height: 32px;
 }
 .placeholder button:hover { background: var(--surface-hover); }
-.count { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .placeholder {
   display: grid;
   justify-items: center;
@@ -361,12 +327,14 @@ function confirmRemove(): void {
   overflow-y: auto;
   overscroll-behavior: contain;
   flex: 1;
-  padding: 0 8px 10px;
+  padding-bottom: 10px;
 }
+.after-pinned { position: relative; }
 .after-pinned::before {
   content: '';
-  display: block;
-  margin: 7px 10px;
+  position: absolute;
+  inset: 0 12px auto;
+  pointer-events: none;
   border-top: 1px solid var(--line);
 }
 .conv-menu {

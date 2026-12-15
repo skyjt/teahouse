@@ -11,7 +11,7 @@ const choices = computed(() => [
 </script>
 <template>
   <NDropdown trigger="click" placement="bottom-end" :options="choices" @select="key => key === 'compat' ? emit('compat') : emit('native')">
-    <NButton class="new-group" size="small" aria-haspopup="menu" :title="tr('发起群聊')" :aria-label="tr('发起群聊')">
+    <NButton class="new-group" size="small" quaternary aria-haspopup="menu" :title="tr('发起群聊')" :aria-label="tr('发起群聊')">
       <PantryIcon name="plus" :size="22" />
     </NButton>
   </NDropdown>

@@ -45,6 +45,11 @@ interface PendingUpdateRequest extends UpdateRequestAuthorization {
 
 const UPDATE_REQUEST_TTL_MS = 120_000
 
+// 版本比较只看三段数字。预发布安装包只供手动下载，不在局域网内分发。
+export function isStableUpdateVersion(version: string): boolean {
+  return /^\d+\.\d+\.\d+$/.test(version)
+}
+
 /** 用户确认后的短期一次性授权，只允许匹配来源与安装包进入隐藏传输。 */
 export class UpdateRequestGate {
   private sequence = 0
@@ -86,6 +91,7 @@ export function pickUpdateSource(self: SelfRelease, candidates: SourceCandidate[
     if (!c.online) continue
     if (c.profile.platform !== self.platform) continue
     if (!Array.isArray(c.profile.caps) || !c.profile.caps.includes(CAPS.updateSource)) continue
+    if (!isStableUpdateVersion(c.profile.ver)) continue
     if (compareSemver(c.profile.ver, self.version) <= 0) continue
     if (best && compareSemver(c.profile.ver, best.version) <= 0) continue
     best = {
@@ -104,7 +110,7 @@ export function shouldServeUpdateRequest(
   requester: UpdateRequester | null | undefined,
   requestedPlatform: Platform
 ): boolean {
-  if (!requester?.online) return false
+  if (!requester?.online || !isStableUpdateVersion(self.version)) return false
   if (requestedPlatform !== self.platform) return false
   if (requester.profile.platform !== self.platform) return false
   return compareSemver(self.version, requester.profile.ver) > 0

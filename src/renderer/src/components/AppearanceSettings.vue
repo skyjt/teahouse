@@ -54,15 +54,14 @@ function switchTheme(event: KeyboardEvent): void {
     </div>
     <div class="setting-line">
       <strong>{{ tr('主题') }}</strong>
-      <div class="preference-segment theme-segment" role="radiogroup" :aria-label="tr('主题')"
-        :data-second="settings.theme === 'dark'" @keydown="switchTheme">
+      <div class="choice-group theme-segment" role="radiogroup" :aria-label="tr('主题')" @keydown="switchTheme">
         <button type="button" role="radio" :aria-label="tr('浅色主题')" :aria-checked="settings.theme === 'light'"
-          :tabindex="settings.theme === 'light' ? 0 : -1" :class="{ on: settings.theme === 'light' }"
+          :tabindex="settings.theme === 'light' ? 0 : -1"
           @click="emit('save', { theme: 'light' })">
           <PantryIcon name="sun" :size="16" /><span>{{ tr('浅色') }}</span>
         </button>
         <button type="button" role="radio" :aria-label="tr('深色主题')" :aria-checked="settings.theme === 'dark'"
-          :tabindex="settings.theme === 'dark' ? 0 : -1" :class="{ on: settings.theme === 'dark' }"
+          :tabindex="settings.theme === 'dark' ? 0 : -1"
           @click="emit('save', { theme: 'dark' })">
           <PantryIcon name="moon" :size="16" /><span>{{ tr('深色') }}</span>
         </button>
@@ -70,7 +69,7 @@ function switchTheme(event: KeyboardEvent): void {
     </div>
     <div class="setting-line">
       <strong>{{ tr('主题色') }}</strong>
-      <div class="accent-options" role="group" :aria-label="tr('主题色')">
+      <div class="choice-group accent-options" role="group" :aria-label="tr('主题色')">
         <button v-for="item in accents" :key="item.value" type="button"
           :aria-pressed="(settings.accentColor ?? DEFAULT_APPEARANCE.accentColor) === item.value"
           @click="emit('save', { accentColor: item.value })">
@@ -111,52 +110,32 @@ header { margin-bottom: 8px; }
   margin-bottom: 6px;
   border: 1px solid var(--line);
   border-radius: var(--r-control);
-  background: var(--bg-chat);
+  background: var(--bg-window);
 }
 .preview-bubble {
   max-width: 88%;
-  font-size: 15px;
-  line-height: 1.55;
+  font-size: 16px;
+  line-height: 24px;
   padding: var(--msg-padding-y, 8px) 13px;
   background: var(--bubble-peer);
-  border: 1px solid var(--bubble-peer-edge);
-  border-radius: var(--radius-panel);
-  border-top-left-radius: 4px;
+  border-radius: 16px;
 }
 .preview-bubble.mine {
   align-self: flex-end;
   background: var(--bubble-mine);
-  border-color: var(--bubble-mine-edge);
-  border-top-left-radius: var(--radius-panel);
-  border-top-right-radius: 4px;
+  color: var(--bubble-mine-text);
 }
 .setting-line { min-height: 40px; padding: 4px 0; }
 .setting-line + .setting-line { border-top: 1px solid var(--line); }
 .setting-line:last-child { padding-bottom: 0; }
 .setting-line strong { font-weight: 600; }
 .control-select, .theme-segment { width: 156px; }
-.theme-segment button { gap: 5px; }
-.accent-options { display: flex; flex-wrap: wrap; gap: 4px; }
+.accent-options { flex-wrap: wrap; max-width: 100%; }
 .accent-options button {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  flex: none;
   padding: 6px 8px;
-  font-size: var(--fs-aux);
-  background: transparent;
-  color: var(--text-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-control);
-  cursor: pointer;
 }
-.accent-options button:hover { background: var(--surface-hover); }
-.accent-options button[aria-pressed="true"] {
-  background: var(--primary-weak);
-  border-color: var(--primary);
-  color: var(--primary-hover);
-  font-weight: 600;
-}
-.accent-options span { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 1px var(--control-edge); }
+.accent-options span { width: 12px; height: 12px; border-radius: 50%; }
 @media (max-width: 590px) {
   .accent-options button { padding: 6px 4px; }
   .chat-preview { padding: 8px; }

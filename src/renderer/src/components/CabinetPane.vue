@@ -170,17 +170,17 @@ onUnmounted(() => {
     @drop.prevent="onDrop"
   >
     <template v-if="cabinet.target.kind === 'mine'">
-      <header class="head">
+      <header class="head" data-window-drag>
         <span class="head-icon"><PantryIcon name="cabinet" size="action" /></span>
         <span class="head-txt">
-          <span class="head-title">{{ tr('我的文件柜') }}</span>
-          <span v-if="cabinet.settings" class="head-sub">{{ cabinet.shareAudience }}</span>
+          <span class="head-title" data-window-drag>{{ tr('我的文件柜') }}</span>
+          <span v-if="cabinet.settings" class="head-sub" data-window-drag>{{ cabinet.shareAudience }}</span>
         </span>
       </header>
       <CabinetMine />
     </template>
     <template v-else>
-      <header class="head">
+      <header class="head" data-window-drag>
         <AvatarMark
           v-if="cabinet.activePeer"
           class="head-avatar"
@@ -189,9 +189,9 @@ onUnmounted(() => {
           :name="cabinetPeerName(cabinet.activePeer)"
           :presence="cabinet.activePeer.online ? 'online' : 'offline'"
         />
-        <span class="head-txt">
-          <span class="head-title">{{ peerTitle }}</span>
-          <span class="head-sub">
+        <span class="head-txt" :title="peerTitle">
+          <span class="head-title" data-window-drag>{{ peerTitle }}</span>
+          <span class="head-sub" data-window-drag>
             {{ peerSubtitle }}
             <template v-if="available">{{ tr('· 共 {0} 项', { 0: cabinet.total }) }}</template>
           </span>
@@ -199,26 +199,24 @@ onUnmounted(() => {
         <span v-if="available" class="perm" :class="cabinet.perm">
           {{ cabinet.canUpload ? tr('可下载和上传') : tr('可下载') }}
         </span>
-        <span v-if="available" class="seg-view" role="group" :aria-label="tr('视图')">
+        <span v-if="available" class="choice-group seg-view" role="group" :aria-label="tr('视图')">
           <button
             type="button"
-            class="icon-control compact-icon"
             :aria-pressed="cabinet.viewMode === 'list'"
             :title="tr('详情列表')"
             :aria-label="tr('详情列表')"
             @click="cabinet.setViewMode('list')"
           >
-            <PantryIcon name="list" size="compact" />
+            <PantryIcon name="list" :size="24" />
           </button>
           <button
             type="button"
-            class="icon-control compact-icon"
             :aria-pressed="cabinet.viewMode === 'grid'"
             :title="tr('网格')"
             :aria-label="tr('网格')"
             @click="cabinet.setViewMode('grid')"
           >
-            <PantryIcon name="grid" size="compact" />
+            <PantryIcon name="grid" :size="24" />
           </button>
         </span>
         <button
@@ -467,6 +465,19 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--line);
 }
 
+.main-window.linux .head {
+  --avatar-heading: 38px;
+  height: var(--window-bar);
+  margin-top: 0;
+  padding-right: calc(var(--window-buttons) + 12px);
+  line-height: 1.25;
+}
+@media (max-width: 900px) {
+  .main-window.linux .head { gap: 6px; }
+  .main-window.linux .head-title { font-size: 17px; }
+  .main-window.linux .perm { max-width: 9em; text-align: center; }
+}
+
 .head-avatar {
   flex: none;
   width: var(--avatar-heading);
@@ -523,21 +534,7 @@ onUnmounted(() => {
   color: var(--primary);
 }
 
-.seg-view {
-  flex: none;
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--control-edge);
-  border-radius: var(--radius-control);
-  background: var(--surface-hover);
-}
-
-.seg-view button[aria-pressed="true"] {
-  background: var(--material-strong);
-  color: var(--primary);
-  box-shadow: var(--shadow-soft);
-}
+.seg-view { width: 68px; }
 
 .crumbs {
   flex: none;

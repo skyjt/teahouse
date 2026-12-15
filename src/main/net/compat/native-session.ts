@@ -525,8 +525,20 @@ export class NativeSession {
     } else if (e.event === 'message' && typeof e.num === 'string' && typeof e.text === 'string') {
       const messageId = 'in/' + (e.gid || '') + '/' + uid + '/' + e.num + '/' + e.stamp
       if (this.opts.history?.()?.get(messageId)) return
-      this.add({ id: messageId, wireNumber: e.num, ip: p.ip, at, sender: p.name, senderUid: uid, state: 'received', text: e.text,
-        conversation: id(e.gid) ? 'group:' + e.gid : conversation, parts: this.contentParts(uid, e.parts), ...(e.notice === 'native-media' ? { notice: e.notice } : {}) })
+      const message: NwtMessage = {
+        id: messageId, ip: p.ip, at, sender: p.name, senderUid: uid, state: 'received',
+        conversation: id(e.gid) ? 'group:' + e.gid : conversation, text: e.text
+      }
+      if (e.notice === 'native-recall-request') {
+        // A request is not proof that any particular local message should be removed.
+        message.notice = e.notice
+        message.text = ''
+      } else {
+        message.wireNumber = e.num
+        message.parts = this.contentParts(uid, e.parts)
+        if (e.notice === 'native-media') message.notice = e.notice
+      }
+      this.add(message)
     } else if (e.event === 'nudge' && consumeNudgeLimit(this.incomingNudges, uid, at).ok) {
       this.add({ id: 'shake/' + (++this.counter), ip: p.ip, conversation, at, text: '', notice: 'nudge', state: 'received' })
       if (!this.opts.history?.()?.isMuted(conversation)) this.opts.onNudge()

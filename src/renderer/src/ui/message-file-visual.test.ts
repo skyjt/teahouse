@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { parse } from '@vue/compiler-sfc'
 import { describe, expect, it } from 'vitest'
 
 const messageSource = readFileSync(new URL('../components/MessageRow.vue', import.meta.url), 'utf8')
@@ -57,14 +58,55 @@ describe('消息与文件视觉统一', () => {
     expect(ruleBody(messageSurfaceSource, '.msgs .bubble')).toContain('var(--msg-padding-y')
   })
 
-  it('文字气泡移除顶部高光', () => {
-    expect(ruleBody(messageSurfaceSource, '.row.peer .bubble')).not.toContain('--highlight-edge')
-    expect(ruleBody(messageSurfaceSource, '.row.mine .bubble')).not.toContain('--highlight-edge')
-    expect(ruleBody(messageSurfaceSource, '.row.mine .bubble')).toContain('box-shadow: none')
+  it('普通、内网通消息的勾在气泡左侧居中，不占正文内边距', () => {
+    expect(ruleBody(messageSurfaceSource, '.msgs .row.mine')).toContain('flex-direction: row-reverse')
+    expect(ruleBody(messageSurfaceSource, '.msgs .row')).toContain('gap: 2px 9px')
+    const receipt = ruleBody(messageSurfaceSource, '.msgs .text-receipt:not(.attention)')
+    expect(receipt).toContain('align-self: center')
+    expect(receipt).toContain('justify-content: flex-end')
+    expect(receipt).toContain('min-height: 34px')
+    expect(ruleBody(messageSurfaceSource, '.msgs .bubble')).toContain('padding: var(--msg-padding-y, 8px) 16px')
+    for (const source of [messageSource, nwtSource, messageSurfaceSource]) expect(source).not.toContain('tail-receipt')
   })
 
-  it('文字气泡与文件卡统一使用面板圆角', () => {
-    expect(ruleBody(messageSurfaceSource, '.msgs .bubble')).toContain('border-radius: var(--radius-panel)')
+  it('引用比回复正文更宽时，回执仍与正文分列并排，引用独占第二行', () => {
+    expect(messageSource).toContain("'quoted-receipt': showReceipt && props.msg.replyTo")
+    expect(ruleBody(messageSurfaceSource, '.row.quoted-receipt')).toContain('fit-content(68%)')
+    const slot = ruleBody(messageSurfaceSource, '.quoted-receipt .receipt-slot')
+    expect(slot).toContain('grid-area: 1 / 1')
+    expect(slot).toContain('place-self: stretch')
+    expect(ruleBody(messageSurfaceSource, '.quoted-receipt .bubble')).toContain('grid-area: 1 / 2')
+    expect(ruleBody(messageSurfaceSource, '.quoted-receipt .reply-quote')).toContain('grid-area: 2 /')
+  })
+
+  it('回执不进入可复制正文，长链接允许折行且不被回执遮挡', () => {
+    for (const source of [messageSource, nwtSource]) {
+      const root = parse(source).descriptor.template!.ast!
+      const nodes = [...root.children]
+      let checked = false
+      for (const node of nodes) {
+        if (!('tag' in node)) continue
+        nodes.push(...node.children)
+        if (!node.props.some(p => p.name === 'class' && 'value' in p && p.value?.content === 'message-stack')) continue
+        expect(node.loc.source).toContain('class="text-link"')
+        expect(node.loc.source).not.toContain('<MessageReceipt')
+        checked = true
+      }
+      expect(checked).toBe(true)
+    }
+    expect(ruleBody(messageSurfaceSource, '.msgs .text-receipt')).toContain('user-select: none')
+    expect(ruleBody(messageSurfaceSource, '.msgs .receipt-detail')).toContain('pointer-events: none')
+    expect(ruleBody(messageSurfaceSource, '.msgs .text-link')).toContain('overflow-wrap: anywhere')
+    expect(ruleBody(messageSurfaceSource, '.msgs .text-link')).toContain('max-width: 100%')
+  })
+
+  it('正文和链接同色，外侧回执使用主题色，选区反色，文件保留独立卡片样式', () => {
+    expect(ruleBody(messageSurfaceSource, '.msgs .bubble')).toContain('border-radius: var(--radius-overlay)')
+    expect(ruleBody(messageSurfaceSource, '.row.mine .bubble')).toContain('color: var(--bubble-mine-text)')
+    expect(ruleBody(messageSurfaceSource, '.msgs .text-receipt:not(.attention)')).toContain('color: var(--primary)')
+    expect(messageSurfaceSource).toMatch(/\.mine \.bubble \.text-link,[^{]*\{[^}]*color: inherit;/)
+    expect(ruleBody(messageSurfaceSource, '.mine .bubble ::selection')).toContain('background-color: var(--bubble-mine-text)')
+    expect(ruleBody(messageSurfaceSource, '.mine .bubble ::selection')).toContain('color: var(--bubble-mine)')
     expect(ruleBody(fileLayoutStyle, '.chat-file-card')).toContain('border-radius: var(--radius-panel)')
   })
 

@@ -232,30 +232,86 @@ def text_doc(text, number, gid=None, receipt=False, image=None):
     return doc("X_SEND_MSG", body + fields(MSG_TIME=0, OFFLINE=0, HIDE_RECORD=0))
 
 
-def web_link(entry):
-    """Recover a visible web address only from a text or explicit link fragment."""
-    if not isinstance(entry, dict) or "img" in entry:
+# Classic 3.4.3055 uses the short fragment names txt / img / fmt / lnk.
+# Keep the long spellings too. Never search arbitrary metadata for web addresses.
+LINK_KEYS = ("href", "url", "lnk", "link", "hyperlink")
+LINK_FIELDS = LINK_KEYS + ("target",)
+WEB_URL = re.compile(r'https?://[^\s<>"，。！？；：、]+', re.I)
+
+
+def web_address(value, explicit_link):
+    """Return a visible address, not markup or a replacement for the sender's URL."""
+    if not isinstance(value, str):
         return None
-    for key in ("txt", "url", "link", "href", "hyperlink"):
-        if key not in entry:
-            continue
-        link = entry[key]
-        # Use the actual address, never a display label as a disguised click target.
-        if isinstance(link, dict):
-            link = link.get("href") or link.get("url") or link.get("v")
-        if not isinstance(link, str):
-            continue
-        address = link.strip()
-        if not re.fullmatch(r'https?://[^\s\x00-\x1f\x7f<>"\\]+', address, re.IGNORECASE):
-            continue
-        try:
-            parsed = urlsplit(address)
-            if parsed.hostname and parsed.port != 0:
-                return address
-        except ValueError:
-            # Malformed IPv6 addresses and ports must not break the session.
-            continue
+    address = value.strip()
+    if not address or re.search(r'[\s\x00-\x1f\x7f<>"\\]', address):
+        return None
+    explicit = address.lower().startswith(("https://", "http://"))
+    try:
+        parsed = urlsplit(address if explicit else "//" + address)
+        if not parsed.hostname or parsed.port == 0:
+            return None
+        if explicit:
+            return address
+        # Bare domains and intranet addresses remain plain text, with no guessed scheme.
+        host = parsed.hostname
+        if parsed.username is not None or parsed.netloc.endswith(":"):
+            return None
+        if ":" not in host:
+            labels = host.split(".")
+            if any(not re.fullmatch(r"[^\W_](?:[\w-]{0,61}[^\W_])?", label) for label in labels):
+                return None
+            # Only a link field may use a single LAN hostname plus a numeric port.
+            # Never reinterpret a non-web scheme as such a hostname.
+            if len(labels) == 1 and host != "localhost":
+                if not explicit_link or parsed.port is None or host in (
+                    "http", "https", "file", "javascript", "vbscript", "data", "mailto", "tel", "ftp", "smb"
+                ):
+                    return None
+        return address
+    except ValueError:
+        # Malformed IPv6 addresses and ports must not break the session.
+        pass
     return None
+
+
+def link_target(fragment, explicit_link):
+    # A target field takes precedence over any label in v. Only unwrap the fragment
+    # and its immediate value object, never embedded file, image or recall records.
+    for _ in range(2):
+        if not isinstance(fragment, dict):
+            break
+        key = next((key for key in LINK_FIELDS if key in fragment), "v")
+        explicit_link = explicit_link or key in LINK_KEYS or fragment.get("t") in LINK_KEYS
+        fragment = fragment.get(key)
+    return web_address(fragment, explicit_link)
+
+
+def text_fragment(entry):
+    """Return (display text, standalone link), with None reserved for unknown content."""
+    if not isinstance(entry, dict) or any(k in entry for k in ("img", "file", "file2", "retrieve")):
+        return None, False
+    for key in LINK_KEYS:
+        if key in entry:
+            return link_target(entry[key], True), True
+    frag = entry.get("txt", entry.get("text"))
+    if isinstance(frag, str):
+        return frag, False
+    if isinstance(frag, dict):
+        value = frag.get("v")
+        if (frag.get("t", "normal") in ("normal", "compatible", "sys", "md")
+                and isinstance(value, str) and not any(k in frag for k in LINK_FIELDS)):
+            return value, False
+        return link_target(frag, False), True
+    if "fmt" in entry:
+        fmt = entry["fmt"]
+        if isinstance(fmt, dict):
+            fmt = fmt.get("t") or fmt.get("v")
+        # Formatting is local to this run. It must not cause a failure reply for a readable message.
+        return ("\n" if fmt in ("nl", "br", "\n") else ""), False
+    if "nl" in entry or "br" in entry:
+        return "\n", False
+    return None, False
 
 
 def read_content(root):
@@ -271,44 +327,56 @@ def read_content(root):
     if kind == "8":
         return "receipt", []
     items = inner.get("dt")
-    if kind not in ("0", "1") or not isinstance(items, list) or not 1 <= len(items) <= 256:
+    if not isinstance(items, list) or not 1 <= len(items) <= 256:
+        return "unsupported", unsupported
+    if kind == "4":
+        for item in items:
+            request = item.get("retrieve") if isinstance(item, dict) else None
+            if isinstance(request, dict) and valid_id(request.get("v")):
+                return "recall", []
+    if kind not in ("0", "1"):
         return "unsupported", unsupported
     parts = []
     text = []
     previous_link = False
     total_text = 0
-    truncated = False
+    truncation = None
     for entry in items:
-        frag = entry.get("txt") if isinstance(entry, dict) else None
         pic = entry.get("img") if isinstance(entry, dict) else None
-        is_link = False
-        if isinstance(frag, dict) and frag.get("t") == "normal" and isinstance(frag.get("v"), str):
-            value = frag["v"]
-        elif isinstance(pic, dict) and pic.get("t") == "feihu" and isinstance(pic.get("v"), str):
-            value = STOCK_FACES.get(pic["v"])
+        if isinstance(pic, dict) and pic.get("t") == "feihu" and isinstance(pic.get("v"), str):
+            value, is_link = STOCK_FACES.get(pic["v"]), False
         else:
-            value = web_link(entry)
-            is_link = value is not None
+            value, is_link = text_fragment(entry)
         if value is not None:
+            if not value or truncation is not None:
+                continue
             # The desktop detects links in merged text. Keep adjacent words and URLs separate.
-            if text and value and not value[0].isspace() and (
+            if text and not value[0].isspace() and (
                 (previous_link and value[0] not in "，。！？；：、")
                 or (is_link and re.search(r"(?:[a-z0-9_]|https?://\S+)\Z", text[-1], re.I))
             ):
                 value = " " + value
             remaining = MAX_TEXT - total_text
-            # Never turn a clipped link into a different clickable address.
-            kept = "" if is_link and len(value) > remaining else value[:remaining]
-            if kept:
-                text.append(kept)
+            if len(value) <= remaining:
+                text.append(value)
                 previous_link = is_link
-                total_text += len(kept)
-            if len(kept) < len(value) and not truncated:
-                if text:
-                    parts.append({"kind": "text", "text": "".join(text)})
-                    text.clear()
-                parts.append({"kind": "unavailable"})
-                truncated = True
+                total_text += len(value)
+                continue
+            # Check across adjacent text runs too: a URL can span several txt fragments.
+            prefix = "".join(text)
+            if not is_link:
+                end = len(prefix) + remaining
+                run = prefix + value
+                for match in WEB_URL.finditer(run):
+                    if match.start() < end < match.end():
+                        end = match.start()
+                        break
+                prefix = run[:end]
+            if prefix:
+                parts.append({"kind": "text", "text": prefix})
+            text.clear()
+            truncation = len(parts)
+            parts.append({"kind": "unavailable"})
             continue
         if text:
             parts.append({"kind": "text", "text": "".join(text)})
@@ -324,6 +392,10 @@ def read_content(root):
             parts.append({"kind": "unavailable", "image": isinstance(pic, dict)})
     if text:
         parts.append({"kind": "text", "text": "".join(text)})
+    # A truncation marker can be the only extra part. Preserve the actual media
+    # instead of causing the desktop to discard the whole oversized parts array.
+    if len(parts) > 256 and truncation is not None:
+        del parts[truncation]
     if not parts:
         return "unsupported", unsupported
     return ("requested" if kind == "1" else "text"), parts

@@ -7,6 +7,7 @@ function readSource(url: URL): string {
 
 const appSource = readSource(new URL('../App.vue', import.meta.url))
 const chatPaneSource = readSource(new URL('../components/ChatPane.vue', import.meta.url))
+const composerSource = readSource(new URL('../components/ChatComposer.vue', import.meta.url))
 const editorSource = readSource(new URL('../components/Win7ChatEditor.vue', import.meta.url))
 const compatEmojiSource = readSource(new URL('../components/CompatEmoji.vue', import.meta.url))
 const oldCaretHelper = new URL('../utils/win7-ime-caret.ts', import.meta.url)
@@ -22,8 +23,10 @@ describe('Win7 搜狗系统字体原子表情编辑器', () => {
   it('真实编辑控件永久使用系统字体并保持实体输入层', () => {
     expect(editorSource).toContain(':contenteditable="disabled ? \'false\' : \'true\'"')
     expect(editorSource).toContain("font-family: 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;")
-    expect(editorSource).toContain('background: var(--bg-input);')
-    expect(editorSource).toContain('padding: 6px 8px;')
+    expect(composerSource).toMatch(/\.input-well\s*\{[^}]*background: var\(--bubble-peer\);/)
+    expect(editorSource).toContain('background: transparent;')
+    expect(editorSource).toContain('padding: 10px 0;')
+    expect(editorSource).toContain('line-height: 24px;')
     expect(editorSource).not.toContain('PantryEmojiBlank')
     expect(editorSource).not.toContain('<textarea')
   })

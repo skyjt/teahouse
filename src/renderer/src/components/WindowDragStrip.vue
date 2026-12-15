@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 沉浸式拖拽带（决议 #49/#52）：窗口顶部 32px 隐形区域，可拖动窗口、双击最大化/还原。
+// 沉浸式拖拽带（决议 #49/#52）：Linux 主窗还允许在标题行的空白处拖动。
 // macOS / Windows 用 CSS 拖拽区（-webkit-app-region: drag，系统级实现）；
 // Linux 上 Electron 的 CSS 拖拽区命中计算不可靠（UOS 实测会吞掉客户区点击），
 // 改为 Pointer Capture + 主进程光标跟随的 JS 拖拽，行为对用户无差异。
@@ -7,7 +7,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 
 const jsDrag = ref(false)
 const cssDrag = ref(false)
-let dragging = false
+let dragPointer: number | undefined
 
 onMounted(async () => {
   const info = await window.pantry.getAppInfo()
@@ -15,41 +15,49 @@ onMounted(async () => {
   cssDrag.value = !jsDrag.value
 })
 
-onUnmounted(() => {
-  if (dragging) void window.pantry.endWindowDrag()
-})
+onUnmounted(() => endDrag())
+
+// 只接受空白区域本身的事件。按钮、输入框和弹层即使位于标题行也不能启动拖动。
+function isDragSurface(target: EventTarget | null): target is HTMLElement {
+  return jsDrag.value && target instanceof HTMLElement && target.hasAttribute('data-window-drag')
+}
 
 function onPointerDown(event: PointerEvent): void {
-  if (!jsDrag.value || event.button !== 0) return
-  dragging = true
-  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+  if (event.button !== 0 || dragPointer !== undefined || !isDragSurface(event.target)) return
+  event.target.setPointerCapture(event.pointerId)
+  dragPointer = event.pointerId
   void window.pantry.beginWindowDrag()
 }
 
-function onPointerUp(): void {
-  if (!dragging) return
-  dragging = false
+function endDrag(event?: PointerEvent): void {
+  if (dragPointer === undefined || (event && event.pointerId !== dragPointer)) return
+  dragPointer = undefined
   void window.pantry.endWindowDrag()
 }
 
-function onDoubleClick(): void {
-  if (!jsDrag.value) return
+function onDoubleClick(event: MouseEvent): void {
+  if (!isDragSurface(event.target)) return
   void window.pantry.toggleMaximizeWindow()
 }
 </script>
 
 <template>
   <div
-    class="drag-strip"
-    :class="{ 'css-drag': cssDrag }"
+    class="window-drag"
+    :class="{ linux: jsDrag }"
     @pointerdown="onPointerDown"
-    @pointerup="onPointerUp"
-    @pointercancel="onPointerUp"
+    @pointerup="endDrag"
+    @pointercancel="endDrag"
+    @lostpointercapture="endDrag"
     @dblclick="onDoubleClick"
-  ></div>
+  >
+    <div class="drag-strip" :class="{ 'css-drag': cssDrag }" data-window-drag></div>
+    <slot />
+  </div>
 </template>
 
 <style scoped>
+.window-drag { display: contents; }
 .drag-strip {
   position: fixed;
   top: 0;

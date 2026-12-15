@@ -15,7 +15,7 @@
 
 Teahouse uses the familiar structure of a stable desktop messenger, with restrained material, spacing, and feedback principles inspired by Apple platform design.
 
-- **Mist blue** is the default accent. All three accents (Mist blue, Tea green and Graphite) support light and dark themes. Upgrades preserve the saved accent and theme. The rail, primary actions, selection and outgoing bubbles use the accent palette. A solid line also marks the current tab and conversation.
+- **Mist blue** is the default accent. All three accents (Mist blue, Tea green and Graphite) support light and dark themes. Upgrades preserve the saved accent and theme. The rail, primary actions, selection and outgoing bubbles use the accent palette. A tinted background marks the selected conversation.
 - **System typography:** PingFang SC, Microsoft YaHei, and Noto Sans CJK fallbacks; 14px body text.
 - **Project-owned line icons:** 1.6px rounded strokes, current-color inheritance, and no emoji as system controls.
 - **Local cross-platform emoji:** bundled Twemoji SVG subsets support Windows 7 and UOS without a color emoji font. Clipboard and protocol retain original UTF-8 characters.
@@ -29,31 +29,29 @@ Naive UI 2.43.2 provides standard form, search, and common action primitives thr
 ## 2. Main window
 
 ```text
-┌────────┬────────────────────────┬──────────────────────────────────┐
-│ Rail   │ List                   │ Content                          │
-│ 68 px  │ 240–280 px             │ remaining width                  │
-│        │                        │                                  │
-│ avatar │ search / section       │ chat / contact / cabinet         │
-│        │ All  Unread 1  Draft 1 │                                  │
-│ chat   │ conversations/contacts │ header and primary content       │
-│ people │                        │                                  │
-│        │                        │                                  │
-│ cabinet / refresh / settings    │ composer or cabinet action bar   │
-└────────┴────────────────────────┴──────────────────────────────────┘
+┌──────────┬─────────────────────────┬───────────────────────────────────────┐
+│ Me       │ [Search]  [+] [Filter]  │ Avatar  Name  Dept       [Find] [⋯]   │
+│ Chat     │ Alex             10:24  │                                       │
+│          │ Thanks             (2)  │              Send me the draft?       │
+│ Contacts │ Review group      9:15  │                                       │
+│          │ Sam: [Image]            │ [File] Draft.docx                     │
+│ Cabinet  │ Jamie        Yesterday  │ 2.4 MB  Complete                      │
+│          │ [File] Artwork.zip      │                                       │
+│ Settings │                         │ [+]  Message…          [Emoji] [Send] │
+└──────────┴─────────────────────────┴───────────────────────────────────────┘
 ```
 
 The minimum window is 960×640 and restores its previous size and position. The main Naive UI provider uses abstract mode so `.shell` retains a complete 100% height chain at default, minimum, maximized, and restored sizes.
 
-The regular list uses `clamp(240px, 28vw, 280px)`. Teahouse history uses `clamp(264px, 34vw, 352px)`. Chats and Contacts share a search field. File cabinet has its own colleague search.
+The regular list uses `clamp(230px, 26.77vw, 280px)`. Teahouse history uses `clamp(264px, 34vw, 352px)`. Chats and Contacts share a search field. File cabinet has its own colleague search.
 
 After setup, the content area for an empty conversation list shows **Start your first conversation** with **Find colleagues**. With existing chats but no chat open, the content area shows a 60px brand icon, a quotation and its author. **Find colleagues** opens Contacts and **Chat history** searches all chats. The actions are hidden while searching or browsing history.
 
 ### 2.1 Navigation rail
 
-- The rail is 68px wide. The current tab uses the accent palette and a solid indicator.
-- Top identity avatar opens profile editing; main entries switch Chat and Contacts.
-- Bottom tools, top to bottom: File Cabinet, global peer refresh, Settings.
-- The three tab buttons measure 56×56px with 28px icons and text labels. At viewport heights of 550px or less, they shrink to 38px tall and hide the labels. Refresh and Settings use 40px buttons.
+- The rail is 62px wide on Windows and Linux and 68px wide on macOS. The active icon uses the accent color.
+- Below the profile avatar, the Chat, Contacts and File cabinet icons switch tabs. Chat shows the total unread count.
+- Settings stays at the bottom. Refresh appears in Contacts, when scan ranges exist or while progress is visible.
 - File Cabinet switches the existing main window to its third tab and remains available before a shared directory is configured.
 - Global refresh is enabled only when a scan range exists. Every activation opens a centered confirmation with an amber warning icon, range count/list, Cancel, and Start scan. During scanning, the action is disabled and shows a conic progress ring.
 - Icon tooltips appear only after real pointer movement and a short delay. They do not use native `title`, arrows, or translation motion.
@@ -61,31 +59,35 @@ After setup, the content area for an empty conversation list shows **Start your 
 
 ### 2.2 Frameless desktop behavior
 
-Main and Settings windows use an immersive frameless layout. macOS keeps native traffic-light controls; Windows/Linux draw minimize, maximize/restore, and close controls. A 32px top drag region supports dragging and double-click maximize/restore. Linux uses a JavaScript drag implementation where CSS drag regions are unreliable.
+Main and Settings windows use an immersive frameless layout. macOS keeps native traffic-light controls; Windows/Linux draw minimize, maximize/restore, and close controls. Windows and macOS keep a 32px drag area at the top. Linux uses pointer capture and keeps the 32px area in Settings. Full-screen overlays take precedence over these drag areas.
+
+On Linux, the main window aligns the navigation avatar, search box, conversation title, actions and window controls in a single 64px row. The three window controls occupy the last 126px. Drag from the top 12px or a blank part of the header. Double-click there to maximize or restore the window. Buttons and inputs keep their entire hit areas. Pages without a heading, such as the welcome page and contact profiles, keep a 32px drag area above the content. In narrow windows, locating a history result puts the contact name and department on separate lines.
+
+In both regular and Neiwangtong chats, 38px list and header avatars have 9px corners. The 32px sender avatars in group messages have 8px corners. The presence dot stays outside the clipping mask.
 
 On Linux, including UOS 20, the main and Settings windows have a 1px gray inset border. It uses `#9da4ad` in light mode and `#68717d` in dark mode. Maximizing the main window hides the border. Restoring the window brings it back. The border leaves content size, dragging, resizing and clicks unchanged. On Windows and macOS, only Settings uses a translucent inset border.
 
-Global overlays sit above the drag region. Settings is modal relative to the main window on Windows/Linux, with a static dim scrim. macOS uses its native shadow without the main-window scrim. Esc closes history first. In global search it clears the query, then leaves the empty field.
+Settings is modal relative to the main window on Windows/Linux, with a static dim scrim. macOS uses its native shadow without the main-window scrim. Esc closes history first. In global search it clears the query, then leaves the empty field.
 
 ## 3. Conversation list
 
-**Conversation filters.** Below the chat search field, show **All** (default), **Unread** and **Draft**. The latter two count visible conversations with unread messages and drafts respectively, including muted chats. A chat can count once in each filter. Hide zero counts and show 99+ above 99.
+**Conversation filters.** When the search field is empty, click the funnel beside it and choose **All** (default), **Unread** or **Draft**. The button shows the active filter when you choose Unread or Draft. These two filters count visible conversations with unread messages and drafts respectively, including muted chats. A chat can count once in each filter. Hide zero counts and show 99+ above 99.
 
 Filtering preserves the order of pinned and recent chats without opening any chat or marking messages as read. Reading the last unread message removes the row only from Unread and leaves the chat open on the right. If no chats match, **Show all chats** returns to All.
 
 **Draft indicator.** Show Draft next to the latest message preview. Use the pencil icon when an unread badge and other flags compete for space. Keep draft contents private. Hovering over the indicator explains that quitting clears drafts.
 
-Regular and compatible chats use two lines, a minimum height of 64px and a 36px avatar. The first line shows the 15px display name, source mark, identity hint when needed and right-aligned time. Bold names indicate the active chat and unmuted unread chats. The second line keeps a 13px preview. A red @ signals a mention. Draft, pin, mute and unread indicators stay on the right. Muted counts use a neutral badge. Counts above 99 display as 99+.
+Regular and compatible chats use two lines, a minimum height of 64px and a 38px rounded square avatar. The first line shows the 15px display name, source mark, identity details and right-aligned time. Bold names indicate the active chat and unmuted unread chats. The second line keeps a 13px preview. A red @ signals a mention. Draft, pin, mute and unread indicators stay on the right. Muted counts use a neutral badge. Counts above 99 display as 99+.
 
-Local notes take precedence over nicknames. Duplicate display names across sources show a department, falling back to team or company, or a compatible contact’s group. If absent or still ambiguous, show the IP. Narrow rows keep the end of an IPv4 address visible and expose its full value on hover. Contacts from different sources stay separate even with the same name or IP.
+Local notes take precedence over nicknames. Show the department beside the name, falling back to team or company. For compatible contacts, show the group. If these details cannot distinguish people with the same name across sources, show the IP address. Narrow rows keep the end of an IPv4 address visible and expose its full value on hover. Contacts from different sources stay separate even with the same name or IP.
 
-Pinned chats come first, with a pin icon on each row and one divider before the other chats. Each group sorts by descending recency. The current row uses the selected surface, an accent name and aria-current. Keyboard focus retains its outline.
+Pinned chats come first, with a pin icon on each row and one divider before the other chats. Each group sorts by descending recency. The current row uses the selected surface and `aria-current`. Keyboard focus retains its outline.
 
-**Keyboard.** Down from the empty search field focuses the current filter. Left and Right cycle through filters. Down from a filter focuses the first row, and Up returns to search. Tab or the Up and Down keys move focus between rows. Up from the first row returns to the selected filter. Enter or Space activates the focused row. In the list, Escape first clears the filter and focuses All.
+**Keyboard.** Down from the empty search field focuses the funnel. Left and Right change the filter, Up returns to search and Down enters the list. In the open menu, use arrow keys to move, Enter or Space to select and Esc to close. In the list, Tab or the Up and Down keys move focus between rows. Enter or Space opens the focused chat.
 
 The context menu toggles pinning and muting. Removing a regular chat requires confirmation and allows ten seconds to undo before deleting the history and index entries. Removing a compatible chat from recent chats only hides the row.
 
-The list `+` opens discussion-group creation with searchable multi-selection.
+Use **+** next to search to create a discussion group. When native Neiwangtong groups are enabled, the same button also offers **Create a Neiwangtong group**.
 
 Decision #294: measure the context menu after rendering and clamp it within an 8px CSS viewport margin. Reposition while open on resize. Keep existing `webContents` page zoom, menu actions, and Escape priority.
 
@@ -117,11 +119,11 @@ Ungrouped
 
 ### 5.1 Header
 
-The 84px chat header includes a 32px drag area. Private chats show an avatar with presence, the preferred display name and a subtitle with IP and department, falling back to team or company. The avatar dot indicates online presence. Offline status stays visible. Hover reveals full status, IP and organization. Clicking the identity opens a profile and local note editor. Opening a chat checks presence. Groups show an avatar, name and member count.
+Private chats show a presence dot on the avatar and keep offline or pending status visible in text. The name uses the local note when available, followed by department, team or company. If those labels cannot distinguish people with the same name, show the IP address. Hover over the name to check status, IP and organization. Click to open the profile and edit the local note. Opening a chat checks presence.
 
-Compatible chats retain a source mark. Private chat subtitles keep the address and group where available. Omit addresses already used as the name. Always show offline status and pending checks. Groups show invitation or membership status. Joined groups offer a member panel.
+The magnifier searches the current chat. The **⋯** menu in a regular private chat offers the contact profile, File cabinet and, for supported peers, View screen. Groups show an avatar, name and member count. Choose **⋯ → Members** to open the member panel over the right side of the conversation.
 
-The right side contains conversation options. A group member count opens an overlay panel that covers the right side without resizing the message column. Private chat adds a File Cabinet button before the options menu. It is disabled with a specific tooltip when the peer is offline, unsupported, unshared, or denies access.
+Compatible chats keep their source mark and show a group or other distinguishing detail beside the name. Pending profile and presence checks remain visible. When an IP address is available, hover over the name to check it or use **⋯** to copy it. Groups show invitation or membership status. Joined groups offer **⋯ → View group members**.
 
 ### 5.2 Messages
 
@@ -132,7 +134,7 @@ The right side contains conversation options. A group member count opens an over
 - Incoming bubbles align left, outgoing bubbles right. Solid fills and thin borders use 12px corners, reduced to 4px on the top corner facing the sender. Consecutive texts also tighten the lower corner on that side.
 - Adjacent plain texts from the same sender in one chat on the same day form a run when each gap is at most two minutes. Each stays a separate bubble. Regular chats require successful texts without quotes. Compatible chats also require matching states, and incoming group messages must match the sender’s identity. Attachments, notices and states requiring attention stay separate.
 - In a run of incoming group texts, show the avatar and sender above the first bubble. The rest align with it. Hover, keyboard focus or search highlighting reveals the sender beside a subsequent bubble. The private chat action remains available.
-- Only the final success mark in an outgoing run stays visible. A single check indicates Sent, including regular group messages. Double checks indicate Delivered in a regular private chat or Peer acknowledged in a compatible chat. Neither indicates that a person has read the message. Hover or focus a receipt to see the local time and exact status without moving the conversation. Queued messages wait for reconnect. Unconfirmed messages require manual resend. Errors keep their retry actions. File cards report transfer results.
+- Center successful text receipts vertically, 9px outside the left edge of the outgoing bubble. Place quoted messages on a separate line below the reply. Only the last check in a run stays visible by default. Image receipts stay beside the thumbnail. In Neiwangtong chats, center them vertically 9px to its left. A single check indicates Sent, including regular group messages. Double checks indicate Delivered in a regular private chat or Peer acknowledged in a compatible chat. Neither indicates that a person has read the message. Hover or focus a receipt to see the local time and exact status without moving the conversation. Queued messages wait for reconnect. Unconfirmed messages require manual resend. Errors keep their retry actions. File cards report transfer results.
 - Compatible chats distinguish **Sent** from **Peer acknowledged**. A state change breaks the run. Pending, unconfirmed, partially sent and failed states remain individually visible.
 - **Selection alignment and gesture cursor (#305):** calibrate native highlight dimensions and offsets against the OCR line bounds. A non-Shift text pointerdown clears the previous local selection before native caret placement, preventing text drag-and-drop while preserving Shift extension and double-click word selection. Dragging from text keeps a text cursor across line gaps and image blank areas until pointer release/cancel, blur or layer cleanup. Blank-area drags still pan.
 - **In-image OCR (#304, superseding the separate result panel):** Recognize Text is manual on every platform and changes to Cancel while working. Completed or cached results use one transparent native text node per detected line, with a visible selection highlight; drag text to select partial/cross-line content and drag blank areas to pan. The layer follows image transforms. Support Ctrl/Cmd+C, Copy Selection (preserving the selection on pointerdown) and Copy All. Escape clears a text selection before closing the viewer. The OCR button toggles the completed text layer; image changes clear it and cancel active work. No separate text dialog.
@@ -147,7 +149,9 @@ The right side contains conversation options. A group member count opens an over
 
 ### 5.3 Composer
 
-The regular composer groups emoji, image, file, folder and capture actions before a divider, then games and private-chat nudges. Compatible chats show emoji, image, file and nudge tools according to protocol and peer capabilities. Both place history search in the header. The 14px editor shows the current shortcut on hover or keyboard focus on Send. The input panel uses 12px corners and an accent border on focus. Regular chats support quoted replies, pasted attachment previews and adjustable input height.
+Use **+** to the left of the message box to open message tools. Regular chats offer pictures, files, folders, screenshots, games and private-chat nudges. Compatible chats offer tools according to the protocol, chat type and peer capabilities. On the right, the smiley opens emoji and the paper plane sends the message. The send button shows the attachment count or sending status when relevant. Hover or focus it to check the current shortcut.
+
+The message box grows as text wraps and shrinks when you delete or send it. Drag its top edge or focus the divider and press Up or Down to set a minimum height. Only manual adjustments are saved on this computer.
 
 **Drafts.** Regular and compatible chats keep drafts in memory per conversation. Switching or hiding a chat preserves its draft. Quitting the app clears drafts. Whitespace alone does not count. A pending attachment in either chat type counts even without text, as does a quoted reply in a regular chat. If a text submission fails after the user switches chats, restore the text only in the original chat.
 
@@ -161,13 +165,13 @@ Capture startup failures are never silent. When the main window was visible, it 
 
 On ARM64 Wayland, Electron 22 screen enumeration is bypassed before the main window hides, so capture immediately uses that visible system-capture + `Ctrl+V` fallback instead of risking a native process crash. x64 Wayland, ARM64 X11, and other platforms retain the existing flow.
 
-Table paste inserts text into the draft and shows a compact hint with Send as image and Ignore. Pressing the configured send key sends plain text. The hint disappears after draft or conversation changes. Oversized drafts keep a persistent explanatory error.
+Table paste inserts text into the draft and shows a compact hint with Send as image and Ignore. Pressing the configured send key sends plain text. The hint disappears after draft or conversation changes. Oversized drafts keep a persistent explanatory error. Table images with `tableText` show 28px Image and Text buttons 4px above the content. Switching to Text preserves tabs and newlines for copying. The choice only affects the local view.
 
 Windows 7 uses a system-font `contenteditable` composer with non-editable 1.3em Twemoji atoms to preserve Sogou IME candidate positioning. Other platforms use the textarea plus `PantryEmojiBlank` mirror path. Both routes preserve UTF-16 selection mapping and ignore send-key behavior while composition is active.
 
 ### 5.4 In-chat file cabinet panel
 
-The private-chat cabinet panel overlays a 320px right column and can coexist with the conversation. It contains:
+The private-chat cabinet panel overlays a 320px right column and can coexist with the conversation. On Linux, both this panel and the group member panel open below the shared header. The cabinet panel includes the following controls.
 
 1. peer avatar/name, current permission badge, Open in File Cabinet, and Close;
 2. parent/back, breadcrumb, and refresh controls;
@@ -179,13 +183,13 @@ It uses the same keyboard and context-menu semantics as the full cabinet tab. Op
 
 ## 6. Search
 
-Chats and Contacts share global search. It covers all chats regardless of the conversation filter. Clearing the query restores the previous filter. The clock remains available while typing. Click it or press Enter to search all chats. An empty field opens the latest records. On a filter, Left and Right cycle through categories, Up returns to the query and Down enters results. Filters are **All**, **Contacts**, **Chat history** and **File**. Contacts includes discussion groups.
+Chats and Contacts share global search. It covers all chats regardless of the conversation filter. Clearing the query restores the previous filter. Hover over the search field or focus it to reveal the clock. When searching by name, note or pinyin initials, the first matching person is highlighted while focus stays in the field. Enter opens their regular or Neiwangtong chat and focuses the message composer. Click the clock to search all chats. Enter also searches all chats if no person matches or the Chat history or File filter is selected. An empty field opens the latest records. On a filter, Left and Right cycle through categories, Up returns to the query and Down enters results. Filters are **All**, **Contacts**, **Chat history** and **File**. Contacts includes discussion groups.
 
 - **Contacts.** Search the complete local directory immediately, including offline users. Regular and compatible results share one ranked list and retain source marks. Nicknames and local notes match independently. Pinyin initials ignore case and spaces and accept full-width letters. Rank exact names, exact initials, name substrings, initial prefixes, contiguous initial fragments and other fields in that order. For `zs`, 张三 and a colleague with the note 赵珊 precede 张三丰.
 - **Ties.** Among equal scores, recent chats come first. If a second contact has the first result’s display name and score, place one such contact next to it to compare departments and sources. Keep each identity selectable and preserve the relative order of the other results.
 - **Identity.** A local note takes precedence. When only the original nickname matches, include it on the second line. Organizations, groups and IPs match literal text. Hidden hostnames are excluded. Keep the matching field visible, with full organization and IP on hover. Duplicate names prioritize distinguishing organization labels, then IPs if still ambiguous. Joined regular groups match by group name. Compatible groups also match member names and rank after individual name matches.
 - **Match highlighting.** Pinyin initials such as `xy` highlight the corresponding characters 晓雨 in 林晓雨. For English initials, highlight only matching first letters. Highlight literal matches in nicknames, local notes, group names and organization details. Highlight each keyword in chat previews and filenames, keeping emoji intact. Long single-line names and filenames prioritize the first match.
-- **Paging and keyboard.** Show five merged contacts initially and 40 more per expansion. Changing the query resets the batch. Down from the field focuses the first available result. Up and Down move focus, and Up from the first result returns to the field. Enter or Space activates the focused button. Keyboard expansion focuses the first available new contact. IME composition takes priority.
+- **Paging and keyboard.** Show five merged contacts initially and 40 more per expansion. Changing the query resets the batch. Down from the field moves from the preselected first person to the next result. Without a preselection, Down focuses the first available result. Up and Down move focus, and Up from the first result returns to the field. Enter or Space activates the focused button. Keyboard expansion focuses the first available new contact. IME composition takes priority.
 - **History and files.** Message hits are grouped by chat with counts. Open the group of hits to locate an individual record. Filename hits lead to the original record. A result must contain every space-separated term. Search after 200ms of inactivity. Pending overview requests wait while viewing Contacts alone or the history pane. Contacts stay available during loading and after errors. Retry repeats the current search. Stale results cannot replace the current query.
 
 Group creation, invitations, member search, forwarding, mentions, File cabinet and export selection share the name matching rules. Mentioning everyone requires its own trigger. Each regular directory branch, group picker and forwarding contact list starts with 40 people.
@@ -206,7 +210,7 @@ In a regular chat, following a quote from a search result hides that result’s 
 
 ### 7.1 Create or manage a discussion group
 
-Start from the conversation list or add members from a private chat. Group creation, invitations, forwarding and Neiwangtong groups use the same picker. The step number, destination group or message preview sits beside the title to keep search and the list aligned. Search by name, note or initials. Matching text is highlighted. When a saved name hides a matching nickname, both appear. Standard contacts also match company, department, team, IP and host name.
+Click **+** next to search to create a discussion group. In an existing group, choose **⋯ → Members → Add members** to invite colleagues. Group creation, invitations, forwarding and Neiwangtong groups use the same picker. The step number, destination group or message preview sits beside the title to keep search and the list aligned. Search by name, note or initials. Matching text is highlighted. When a saved name hides a matching nickname, both appear. Standard contacts also match company, department, team, IP and host name.
 
 Only people who share a name show a department or group by default. Use an IP address if those labels are missing, identical or share a long prefix. Check the whole directory before filtering out existing group members or ineligible contacts. Keep the same details in the list and selected tags. Show other contacts' organization when hovered or focused with the keyboard. Show matching fields during search.
 
@@ -228,7 +232,7 @@ For Teahouse contacts, an ordinary offer creates a file card with Accept and Sav
 
 Tray counts include visible conversations in Teahouse and the selected compatibility mode, even with notifications muted. With message previews disabled, group notifications show only the group name and a generic alert. Image loading, transfer progress and history imports do not trigger new notifications.
 
-Clicking a compatibility notification opens the latest messages in its private or group chat. After a protocol switch, an older notification only brings the main window forward. Sent Neiwangtong images use the same 9 px receipt gap as text, with the icon vertically centered even for very short thumbnails.
+Clicking a compatibility notification opens the latest messages in its private or group chat. After a protocol switch, an older notification only brings the main window forward.
 
 Clicking a notification opens the exact conversation. Tray unread attention uses platform-appropriate icons/badges. Notifications respect focus/visibility, mute, content privacy, mentions, and nudge rules. Linux/Windows use a local app icon.
 
@@ -248,7 +252,7 @@ About shows a compact LAN Update row with status, help tooltip, and action. It s
 
 ### 7.7 Shared file cabinet
 
-Open your cabinet from the navigation rail, or another peer's cabinet from the peer list/private chat. Permission, offline state, failures, selection, transfer progress, and destination guidance remain in the current cabinet surface without adding chat media entries.
+Open your cabinet from the navigation rail. To visit a colleague’s cabinet, select them in File cabinet or choose **⋯ → File cabinet** in a private chat. Permission, offline state, failures, selection, transfer progress, and destination guidance remain in the current cabinet surface without adding chat media entries.
 
 <a id="remote-view"></a>
 
@@ -258,7 +262,7 @@ Scope follows [requirements](requirements.md#remote-view). Use an independent no
 
 #### Invitation and consent
 
-- Add “View screen” to the private-chat header; omit it from groups. Hide it for legacy peers without `rv1`; disable with a specific reason for unavailable roles, offline peers, or busy sessions. Keep gray + “Offline” text rather than color alone.
+- In a regular private chat, choose **⋯ → View screen**. Hide this action in groups. Hide it for legacy peers without `rv1`; disable with a specific reason for unavailable roles, offline peers, or busy sessions. Keep gray + “Offline” text rather than color alone.
 - Clicking first opens the explanation and target confirmation; no request IPC, network traffic or card occurs before Send request. Repeated clicks on an existing session locate it without creating a new request. Each request is a local system card updated through its lifecycle, without unread increments. Changing chats never retargets the session.
 - The sharer sees the viewer's local contact display name and IP, an explanation of view-only access to the selected screen, and “Choose screen” / “Decline”. Receipt alone does not enumerate or capture.
 - Entering selection displays local screen thumbnails/names; the user selects a screen and explicitly starts sharing. Never silently accept the primary display. Show permission denial/cancel/failure; system dialogs remain inside the request deadline.
@@ -311,7 +315,7 @@ The 640×480 frameless Settings window lists Profile, General, Appearance, Notif
 
 **Settings → Appearance** follows General in the sidebar. Language remains under General. Changes to theme, accent, message spacing and font zoom take effect immediately. The live preview uses two sample messages without accessing real conversations. **Reset appearance** restores only Light, Mist blue, Standard spacing and 100% zoom. Spacing and fine rules separate settings groups. The selected navigation item uses the current accent.
 
-Profile, theme, and send-key choices share one segmented-control structure. The theme selector pairs sun and moon icons with Light and Dark labels and responds to the left and right arrow keys. Avatar cropping uses a global circular preview, drag, multiplicative zoom, reset, bounded high-quality 192×192 WebP output, validation errors, focus restoration, and reduced-motion behavior.
+Avatar mode, theme, accent, send key, file cabinet view and table view share flat buttons with a 4px gap. Only the selected button gets a tinted background. Keyboard focus stays visible. Standard buttons are 32px high. Cabinet icons use 2px strokes on a 24px grid. The send key buttons show the platform key symbols directly. The theme selector pairs sun and moon icons with Light and Dark labels and responds to the left and right arrow keys. Avatar cropping uses a global circular preview, drag, multiplicative zoom, reset, bounded high-quality 192×192 WebP output, validation errors, focus restoration, and reduced-motion behavior.
 
 Port inputs stay read-only until a modal explains that discovery, messaging, and file transfer require matching configurations and firewall policy. Confirmation unlocks one field, focuses/selects it, validates 1–65535 on blur, then relocks it.
 
@@ -319,11 +323,11 @@ Port inputs stay read-only until a modal explains that discovery, messaging, and
 
 The third main-window tab replaces the list and content columns while preserving the rail.
 
-The usual list width applies. A 32px drag area and the File cabinet heading sit above My File Cabinet and the colleague search. Only contacts advertising `shr1` appear, online first and then by display name. Filter by local note, nickname, initials, department or IP. Offline contacts remain selectable. The content area explains unavailable access. Permissions are checked when opening the directory, without probing the full list.
+The usual list width applies. On Linux, the File cabinet heading aligns with the window controls. Other platforms keep a 32px drag area above the heading. Only contacts advertising `shr1` appear, online first and then by display name. Filter by local note, nickname, initials, department or IP. Offline contacts remain selectable. The content area explains unavailable access. Permissions are checked when opening the directory, without probing the full list.
 
 **Browser content:**
 
-- 52px peer header under a 32px drag strip, permission badge, list/grid control, refresh;
+- Peer header with permissions, list and grid controls, and refresh. The header is 64px high on Linux and 52px elsewhere.
 - 40px breadcrumb row;
 - 28px details header;
 - 40px list rows or an adaptive five-column grid;

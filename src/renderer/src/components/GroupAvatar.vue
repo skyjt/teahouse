@@ -40,7 +40,7 @@ watch(imageKey, () => {
   display: inline-grid;
   place-items: center;
   overflow: hidden;
-  border-radius: 50%;
+  border-radius: var(--avatar-radius, 50%);
   background: var(--primary-weak);
   color: var(--primary);
 }

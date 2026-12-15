@@ -1,10 +1,11 @@
-import { computed, onScopeDispose, ref } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { isImeCompositionKey } from './ime'
 import { tr } from './i18n'
 
-const INPUT_MIN_H = 48
+const INPUT_MIN_H = 44
+const LINE_HEIGHT = 24
+const INPUT_AUTO_MAX_H = INPUT_MIN_H + 5 * LINE_HEIGHT
 const INPUT_MAX_H = 320
-const INPUT_DEFAULT_H = 72
 
 function readStoredInputHeight(): number {
   try {
@@ -13,22 +14,82 @@ function readStoredInputHeight(): number {
   } catch {
     /* localStorage 不可用时退默认值 */
   }
-  return INPUT_DEFAULT_H
+  return INPUT_MIN_H
 }
 
-/** 鼠标拖动与键盘共用输入框高度范围和本机偏好。 */
-export function useChatInputResize() {
-  const inputShellHeight = ref(readStoredInputHeight())
+/** scrollHeight 不会低于当前高度。测量时临时收至单行，避免滚动条占宽影响折行。 */
+function contentHeight(editor: HTMLElement): number {
+  // Chromium 不把 contenteditable 文本节点结尾的换行算成下一行，textarea 已包含。
+  const trailingLine = editor.tagName === 'DIV' && editor.lastChild?.nodeValue?.endsWith('\n')
+  const { height, overflowY } = editor.style
+  editor.style.height = INPUT_MIN_H + 'px'
+  editor.style.overflowY = 'hidden'
+  const measured = editor.scrollHeight + (trailingLine ? LINE_HEIGHT : 0)
+  editor.style.height = height
+  editor.style.overflowY = overflowY
+  return Math.max(INPUT_MIN_H, Math.min(INPUT_AUTO_MAX_H, measured))
+}
+
+/** 手动高度是用户选择的下限，草稿临时撑高的部分不写入偏好。 */
+export function useChatInputResize(draft: Ref<string>) {
+  const inputShell = shallowRef<HTMLElement | null>(null)
+  const preferredHeight = ref(readStoredInputHeight())
+  const autoHeight = ref(INPUT_MIN_H)
+  const inputShellHeight = computed(() => Math.max(preferredHeight.value, autoHeight.value))
   let inputResizeMove: ((e: PointerEvent) => void) | null = null
   let inputResizeUp: (() => void) | null = null
 
+  watch(inputShell, (shell, _, cleanup) => {
+    autoHeight.value = INPUT_MIN_H
+    if (!shell) return
+    let frame: number | undefined
+    let width = 0
+    let composing = false
+
+    function measure(): void {
+      if (!draft.value && !composing) {
+        autoHeight.value = INPUT_MIN_H
+        return
+      }
+      if (frame !== undefined) return
+      frame = requestAnimationFrame(() => {
+        frame = undefined
+        if (!draft.value && !composing) return
+        const editor = shell?.querySelector<HTMLElement>('.input, .win7-chat-editor')
+        if (editor) autoHeight.value = contentHeight(editor)
+      })
+    }
+
+    // 合成期间 v-model 尚未更新，直接按编辑器内正在组词的内容计算。
+    const start = () => { composing = true }
+    const end = () => { composing = false; measure() }
+    shell.addEventListener('compositionstart', start)
+    shell.addEventListener('compositionend', end)
+    shell.addEventListener('input', measure)
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width === width) return
+      width = entry.contentRect.width
+      measure()
+    })
+    observer.observe(shell)
+    const stop = watch(draft, measure, { immediate: true, flush: 'post' })
+    cleanup(() => {
+      stop()
+      observer.disconnect()
+      shell.removeEventListener('compositionstart', start)
+      shell.removeEventListener('compositionend', end)
+      shell.removeEventListener('input', measure)
+      if (frame !== undefined) cancelAnimationFrame(frame)
+    })
+  }, { flush: 'post' })
+
   function setHeight(height: number): void {
-    inputShellHeight.value = Math.max(INPUT_MIN_H, Math.min(INPUT_MAX_H, Math.round(height)))
+    preferredHeight.value = Math.max(INPUT_MIN_H, Math.min(INPUT_MAX_H, Math.round(height)))
   }
 
   function saveHeight(): void {
     try {
-      localStorage.setItem('chat-input-height', String(inputShellHeight.value))
+      localStorage.setItem('chat-input-height', String(preferredHeight.value))
     } catch {
       /* 忽略写入失败，仅本次会话生效 */
     }
@@ -38,7 +99,7 @@ export function useChatInputResize() {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
         isImeCompositionKey(event, false) || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
     event.preventDefault()
-    setHeight(inputShellHeight.value + (event.key === 'ArrowUp' ? 12 : -12))
+    setHeight(event.key === 'ArrowUp' ? inputShellHeight.value + 12 : preferredHeight.value - 12)
     saveHeight()
   }
 
@@ -54,8 +115,10 @@ export function useChatInputResize() {
     stopInputResize()
     const startY = e.clientY
     const startH = inputShellHeight.value
+    const startMin = preferredHeight.value
     inputResizeMove = (ev: PointerEvent): void => {
-      setHeight(startH - (ev.clientY - startY))
+      const next = startH - (ev.clientY - startY)
+      setHeight(next > startH ? next : Math.min(startMin, next))
     }
     inputResizeUp = (): void => {
       stopInputResize()
@@ -78,5 +141,5 @@ export function useChatInputResize() {
     onKeydown: resizeByKey
   }))
   onScopeDispose(stopInputResize)
-  return { inputShellHeight, inputResizer }
+  return { inputShellHeight, inputResizer, inputShell }
 }

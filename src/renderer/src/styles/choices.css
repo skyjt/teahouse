@@ -1,0 +1,37 @@
+/* 选项组没有底板，只有当前选项着色。按键状态直接跟随无障碍属性。 */
+.choice-group {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+.choice-group > button {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--font-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.choice-group > button:hover { background: var(--surface-hover); }
+.choice-group > button:is([aria-checked="true"], [aria-pressed="true"]) {
+  background: var(--surface-selected);
+  color: var(--primary-hover);
+  font-weight: 600;
+}
+.choice-group > button:active { background: var(--surface-pressed); }
+.choice-group > button:focus-visible { outline-offset: -2px; }
+@media (forced-colors: active) {
+  .choice-group > button:is([aria-checked="true"], [aria-pressed="true"]) {
+    background: Highlight;
+    color: HighlightText;
+  }
+}

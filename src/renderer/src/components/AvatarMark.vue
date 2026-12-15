@@ -62,11 +62,10 @@ watch(imageKey, () => {
 </template>
 
 <style scoped>
-/* 根只作定位容器：圆形裁切交给 .avatar-face，状态点要露在头像圆形外缘，故根不裁切。
-   尺寸 / 背景 / 字号仍由调用方 class（如 .conv-avatar）落到根，.avatar-face 撑满继承。 */
+/* 仅裁切头像内容，定位容器保留右下角在线状态点。 */
 .avatar-mark {
   position: relative;
-  border-radius: 50%;
+  border-radius: var(--avatar-radius, 50%);
 }
 .avatar-face {
   position: absolute;
@@ -78,13 +77,13 @@ watch(imageKey, () => {
   grid-template: 100% / 100%;
   place-items: center;
   overflow: hidden;
-  border-radius: 50%;
+  border-radius: inherit;
   font-weight: 600;
 }
 .avatar-initial {
   line-height: 1;
 }
-/* 仅照片铺满圆形。AvatarGlyph 的根元素也是 img，尺寸由它自己控制。 */
+/* 仅照片铺满头像。AvatarGlyph 的根元素也是 img，尺寸由它自己控制。 */
 .avatar-photo {
   width: 100%;
   height: 100%;

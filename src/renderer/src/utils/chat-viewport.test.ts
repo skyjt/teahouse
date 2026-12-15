@@ -29,7 +29,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function view() {
+function view(onResize?: (el: HTMLElement) => void) {
   const scope = effectScope()
   scopes.push(scope)
   let resize!: () => void
@@ -55,7 +55,7 @@ function view() {
   }))
   const content = { children: rows, contains: (row: typeof rows[number]) => rows.includes(row) } as unknown as HTMLElement
   const viewport = shallowRef<HTMLElement | null>(el)
-  scope.run(() => useChatViewport(viewport, shallowRef(content), () => following))
+  scope.run(() => useChatViewport(viewport, shallowRef(content), () => following, onResize))
   // 两种会话都在 scroll 事件中按距底 24px 更新跟随意图。
   el.addEventListener('scroll', () => {
     following = el.scrollHeight - el.clientHeight - el.scrollTop <= 24
@@ -145,4 +145,26 @@ it('上翻后保留第一条可见消息的相对位置，不覆盖已完成的�
   h.el.scrollTop = 441
   h.setDensity(47)
   expect(h.el.scrollTop).toBe(441)
+})
+
+it('消息行随视口同步定位，导航显隐延至下一帧合并，切换会话时取消旧回调', async () => {
+  let flush!: FrameRequestCallback
+  const schedule = vi.fn((fn: FrameRequestCallback) => { flush = fn; return 7 })
+  const cancel = vi.fn()
+  vi.stubGlobal('requestAnimationFrame', schedule)
+  vi.stubGlobal('cancelAnimationFrame', cancel)
+  const measure = vi.fn()
+  const h = view(measure)
+  h.scrollUp(120)
+  h.setViewport(390)
+  h.loadFirstImage()
+  expect(h.el.scrollTop).toBe(210)
+  expect(schedule).toHaveBeenCalledTimes(1)
+  expect(measure).not.toHaveBeenCalled()
+  flush(16)
+  expect(measure).toHaveBeenCalledWith(h.el)
+  h.resize()
+  h.viewport.value = null
+  await nextTick()
+  expect(cancel).toHaveBeenCalledWith(7)
 })

@@ -56,6 +56,23 @@ it('上翻只解析新增消息，原来的链接、表情及图文定位保持�
   expect(nwtHitBubbleId(expanded, '9', '项目组')).toBe('9/1')
 })
 
+it('私聊和群聊的混合消息只给可打开的网址加链接，原文和未知附件各自保留', () => {
+  const limit = 'https://example.org/'.padEnd(2048, 'a')
+  const url = 'http://10.0.0.8:8080/文档?name=test'
+  const body = `项目地址\n${url}，请查收😀\nwww.example.org 10.0.0.8:8080 https://office:99999/ ${limit}b`
+  for (const group of [false, true]) {
+    const split = createNwtBubbles(group)
+    const bubbles = split({
+      ...text, text: body, parts: [{ kind: 'text', text: body }, { kind: 'unavailable' }]
+    })
+    expect(bubbles.map(b => b.notice)).toEqual([undefined, 'native-media'])
+    const segments = bubbles[0].segments!
+    expect(segments.map(s => s.text).join('')).toBe(body)
+    expect(segments.filter(s => s.url).map(s => s.url)).toEqual([url])
+    expect(split({ ...text, text: limit })[0].segments?.[0].url).toBe(limit)
+  }
+})
+
 it('同一 ID 的图片和文字状态更新立即生效，仅单聊纯图需要图片已读标记', () => {
   const split = createNwtBubbles(false)
   const image: NwtMessage = { ...text, text: '', parts: [{ kind: 'image', key: 'k', state: 'loading' }] }

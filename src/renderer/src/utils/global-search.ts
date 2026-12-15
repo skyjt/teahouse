@@ -9,7 +9,7 @@ export function useGlobalSearch(query: () => string, visible: () => boolean = ()
   const failed = ref(false)
 
   const attempt = ref(0)
-  // 输入后立即按回车会打开全部聊天。暂缓尚未发出的概览查询，避免与历史页争用主进程。
+  // 切到聊天记录或仅查看联系人时暂缓概览查询，避免与历史页争用主进程。
   let resume: (() => void) | undefined
   watch(visible, shown => { if (shown) resume?.() })
   watch([query, attempt], ([q], _previous, onCleanup) => {

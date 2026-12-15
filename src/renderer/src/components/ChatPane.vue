@@ -34,6 +34,8 @@ import {
 } from '../utils/table-paste'
 import { listTime } from '../utils/time'
 import { chatSubtitle } from '../utils/contact-identity'
+import { useDirectoryStore } from '../stores/directory'
+import ChatHeaderMenu from './ChatHeaderMenu.vue'
 import {
   canRecallAt,
   formatRecallMenuMeta,
@@ -52,7 +54,7 @@ import PantryIcon from './PantryIcon.vue'
 import ChatNavigation from './ChatNavigation.vue'
 import { usePendingAttachments, type PendingAttachment } from '../utils/pending-attachments'
 import { useChatFileDrop } from '../utils/chat-file-drop'
-import { useChatInputResize } from '../utils/chat-input-resize'
+import ChatComposer from './ChatComposer.vue'
 import { chatEnterAction, chatEnterHint } from '../utils/chat-enter'
 import { useChatScroll } from '../utils/use-chat-scroll'
 import Win7ChatEditor from './Win7ChatEditor.vue'
@@ -86,7 +88,6 @@ function revealMessages(): void {
   showMembers.value = false
   showCabinet.value = false
   showEmoji.value = false
-  showPk.value = false
   closePeerProfile()
 }
 
@@ -143,7 +144,6 @@ async function sendScreenRequest(id: string, focusOnly = false): Promise<void> {
 }
 const { dragging, onDragOver, onDragLeave, onDrop } = useChatFileDrop(() => canSendMedia.value, sendDropped)
 
-const { inputShellHeight, inputResizer } = useChatInputResize()
 const showEmoji = ref(false)
 const showMembers = ref(false)
 const showCabinet = ref(false)
@@ -161,8 +161,6 @@ const inputEl = ref<HTMLTextAreaElement | null>(null)
 const win7EditorEl = ref<InstanceType<typeof Win7ChatEditor> | null>(null)
 const inputComposing = ref(false)
 let pickerSelection: { start: number; end: number } | null = null
-const pkScope = ref<HTMLElement | null>(null)
-const pkTrigger = ref<HTMLButtonElement | null>(null)
 const peerProfileScope = ref<HTMLElement | null>(null)
 const inputScrollTop = ref(0)
 const textActions = ref<InstanceType<typeof ChatTextActions> | null>(null)
@@ -198,7 +196,6 @@ const MSG_MENU_ITEM_HEIGHT = 32
 const MSG_MENU_PADDING = 10
 const MENU_MARGIN = 8
 const showPeerProfile = ref(false)
-const showPk = ref(false)
 const peerProfileRemark = ref('')
 const peerProfileSaving = ref(false)
 const peerProfileSaved = ref(false)
@@ -232,8 +229,9 @@ const cabinetDisabledReason = computed(() => {
 })
 const cabinetTitle = computed(() => cabinetDisabledReason.value || tr('文件柜'))
 
-function toggleCabinet(): void {
+function toggleCabinet(closeMenu: () => void): void {
   if (cabinetDisabledReason.value) return
+  closeMenu()
   showCabinet.value = !showCabinet.value
   if (showCabinet.value) showMembers.value = false
 }
@@ -251,7 +249,8 @@ const peerName = computed(() => {
   if (isGroup.value) return group.value?.name ?? tr('讨论组')
   return peer.value ? peer.value.remark || peer.value.nick : tr('未知节点')
 })
-const subtitle = computed(() => peer.value && chatSubtitle(peerName.value, peer.value))
+const directory = useDirectoryStore()
+const subtitle = computed(() => peer.value && chatSubtitle(peerName.value, peer.value, directory.identities.get(peer.value)))
 const peerOnline = computed(() => peer.value?.online ?? false)
 /** 群：成员才可发；单聊：文本随时可发（离线走补发） */
 const canSend = computed(() => (isGroup.value ? (group.value?.amMember ?? false) : true))
@@ -270,7 +269,6 @@ const canSendMedia = computed(() =>
 const canSendPk = computed(() =>
   isGroup.value ? canSend.value && onlineGroupRecipientCount.value > 0 : peerOnline.value
 )
-const pkLabel = computed(() => tr('猜拳或掷骰子'))
 const pkDisabledReason = computed(() => {
   if (!canSend.value) return tr('你已不在该讨论组，无法发言')
   return tr(isGroup.value ? '有其他群成员在线时才能猜拳或掷骰子' : '对方上线后即可猜拳或掷骰子')
@@ -342,7 +340,6 @@ function refreshInputFont(): void {
 function onDocumentPointerDown(event: MouseEvent): void {
   const target = event.target
   if (!(target instanceof Node)) return
-  if (showPk.value && !pkScope.value?.contains(target)) showPk.value = false
   if (showPeerProfile.value && !peerProfileScope.value?.contains(target)) closePeerProfile()
 }
 
@@ -350,7 +347,6 @@ function onEscape(event: KeyboardEvent): void {
   if (!isPlainEscape(event, inputComposing.value) || document.querySelector('[aria-modal="true"]')) return
   if (msgMenu.value) msgMenu.value = null
   else if (showMentionPicker.value) closeMentionPicker()
-  else if (showPk.value) closePkPicker()
   else if (showPeerProfile.value) closePeerProfile()
   else if (!props.historyOpen && attachments.selecting.value) attachments.selecting.value = false
   else if (!props.historyOpen && pendingAttachments.value.length && !attachmentsSending.value) cancelAttachments()
@@ -412,6 +408,7 @@ watch(
     // 文件柜面板跟着会话走：留着会直接挂到新对端身上，对方离线 / 不支持时
     // 顶部按钮已经灰掉、面板却还开着报错，状态自相矛盾（决议 #278）
     showCabinet.value = false
+    showEmoji.value = false
     closeMentionPicker()
     closePeerProfile()
     clearTablePasteHint()
@@ -482,6 +479,7 @@ function closePeerProfile(): void {
 function openPeerProfile(): void {
   const current = peer.value
   if (!current) return
+  peerProfileScope.value?.querySelector('button')?.focus({ preventScroll: true })
   showEmoji.value = false
   peerProfileRemark.value = current.remark
   peerProfileSaved.value = false
@@ -687,14 +685,8 @@ function scheduleClipboardImageFallback(): void {
   }, CLIPBOARD_NATIVE_FALLBACK_DELAY_MS)
 }
 
-function closePkPicker(): void {
-  if (pkScope.value?.contains(document.activeElement)) pkTrigger.value?.focus()
-  showPk.value = false
-}
-
 async function sendPk(game: PkGame): Promise<void> {
   if (!canSendPk.value) return
-  closePkPicker()
   await chatStore.sendPk(game)
 }
 
@@ -1234,12 +1226,14 @@ async function sendDropped(paths: string[]): Promise<void> {
       :busy="screenRequestBusy" @close="screenConfirmation = null" @confirm="sendScreenRequest(screenConfirmation.nodeId)" />
     <ForwardDialog v-if="forwardMsg" :msg="forwardMsg" @close="forwardMsg = null" />
     <div v-if="dragging" class="drop-mask">{{ tr('松手发送给 {0}', { 0: peerName }) }}</div>
-    <header class="head">
-      <div v-if="!isGroup && peer" ref="peerProfileScope" class="peer-profile-scope">
+    <header class="head" data-window-drag>
+      <div v-if="!isGroup && peer" ref="peerProfileScope" class="peer-profile-scope" data-window-drag>
         <button
           class="title-button"
           :class="{ active: showPeerProfile }"
           type="button"
+          :title="[peerName, subtitle?.full].filter(Boolean).join(' · ')"
+          :aria-expanded="showPeerProfile"
           :aria-label="[tr('查看对方资料'), peerName, subtitle?.full].filter(Boolean).join(' · ')"
           @click.stop="togglePeerProfile"
         >
@@ -1252,7 +1246,7 @@ async function sendDropped(paths: string[]): Promise<void> {
           />
           <span class="title-text">
             <span class="title">{{ peerName }}</span>
-            <span v-if="subtitle" class="subtitle" :title="subtitle.full">{{ subtitle.text }}</span>
+            <span v-if="subtitle?.text" class="subtitle">{{ subtitle.text }}</span>
           </span>
         </button>
         <section
@@ -1319,12 +1313,11 @@ async function sendDropped(paths: string[]): Promise<void> {
           :avatar-hash="group?.avatarHash"
           :icon-size="26"
         />
-        <span class="title-block">
+        <span class="title-text" :title="peerName" data-window-drag>
           <span class="title">{{ peerName }}</span>
           <span v-if="isGroup" class="subtitle">{{ tr('{0} 位成员', { 0: group?.members.length ?? 0 }) }}</span>
         </span>
       </template>
-      <span class="head-spacer"></span>
       <slot v-if="chatStore.viewingHistory || (historyOpen && chatStore.openScrollMode === 'target')" name="history-status" />
       <div class="head-actions">
         <button ref="findButton" type="button" class="icon-control head-btn find-button"
@@ -1332,25 +1325,26 @@ async function sendDropped(paths: string[]): Promise<void> {
           :title="tr('查找聊天记录') + (isMac ? ' (⌘F)' : ' (Ctrl+F)')" @click="emit('find')">
           <PantryIcon name="search" size="action" />
         </button>
-        <button v-if="!isGroup && peer?.caps.includes(CAPS.remoteView)" class="icon-control head-btn"
-          :disabled="!!screenDisabledReason" :title="screenDisabledReason || tr('查看屏幕')" :aria-label="tr('查看屏幕')"
-          :aria-description="screenDisabledReason || undefined"
-          @click="requestScreen"><PantryIcon name="screen" size="action" /></button>
-        <button
-          v-if="!isGroup"
-          class="icon-control head-btn"
-          :aria-expanded="showCabinet"
-          :aria-label="tr('文件柜')"
-          :aria-description="cabinetDisabledReason || undefined"
-          :title="cabinetTitle"
-          :aria-disabled="!!cabinetDisabledReason"
-          @click="toggleCabinet"
-        >
-          <PantryIcon name="cabinet" size="action" />
-        </button>
-        <button v-if="isGroup" class="icon-control head-btn" :title="tr('成员')" :aria-label="tr('成员')" :aria-expanded="showMembers" @click="showMembers = !showMembers">
-          <PantryIcon name="users" size="action" />
-        </button>
+        <ChatHeaderMenu :key="chatStore.activeConvId ?? ''" v-slot="{ close }">
+          <button v-if="isGroup" type="button" :aria-expanded="showMembers" @click="close(); showMembers = !showMembers">
+            <PantryIcon name="users" />{{ tr('成员') }}
+          </button>
+          <template v-else>
+            <button v-if="peer" type="button" @click="close(); openPeerProfile()">
+              <PantryIcon name="info" />{{ tr('查看对方资料') }}
+            </button>
+            <button v-if="peer?.caps.includes(CAPS.remoteView)" type="button"
+              :disabled="!!screenDisabledReason" :title="screenDisabledReason || tr('查看屏幕')" :aria-label="tr('查看屏幕')"
+              :aria-description="screenDisabledReason || undefined" @click="close(); requestScreen()">
+              <PantryIcon name="screen" />{{ tr('查看屏幕') }}
+            </button>
+            <button type="button" :aria-expanded="showCabinet" :aria-label="tr('文件柜')"
+              :aria-description="cabinetDisabledReason || undefined" :title="cabinetTitle"
+              :aria-disabled="!!cabinetDisabledReason" @click="toggleCabinet(close)">
+              <PantryIcon name="cabinet" />{{ tr('文件柜') }}
+            </button>
+          </template>
+        </ChatHeaderMenu>
       </div>
     </header>
 
@@ -1432,97 +1426,8 @@ async function sendDropped(paths: string[]): Promise<void> {
     </div>
 
     <footer class="input-area">
-      <div class="input-resizer" v-bind="inputResizer"></div>
-      <div class="toolbar" role="toolbar" :aria-label="tr('消息工具')">
-        <EmojiPicker :open="showEmoji" :disabled="!canSend" :sticker-enabled="canSendMedia" :composing="inputComposing"
-          @update:open="toggleEmoji" @select="insertEmoji" @sticker="sendStickerById" />
-        <span class="tool-wrap" :data-tip="mediaDisabledReason || tr('发送图片')">
-          <button
-            class="icon-control tool"
-            type="button"
-            :aria-label="tr('发送图片')"
-            :aria-description="mediaDisabledReason"
-            :disabled="!canSendMedia"
-            @click="sendImage"
-          >
-            <PantryIcon name="image" size="action" />
-          </button>
-        </span>
-        <span class="tool-wrap" :data-tip="mediaDisabledReason || tr('发送文件')">
-          <button
-            class="icon-control tool"
-            type="button"
-            :aria-label="tr('发送文件')"
-            :aria-description="mediaDisabledReason"
-            :disabled="!canSendMedia"
-            @click="sendFiles(false)"
-          >
-            <PantryIcon name="file" size="action" />
-          </button>
-        </span>
-        <span class="tool-wrap" :data-tip="mediaDisabledReason || tr('发送文件夹')">
-          <button
-            class="icon-control tool"
-            type="button"
-            :aria-label="tr('发送文件夹')"
-            :aria-description="mediaDisabledReason"
-            :disabled="!canSendMedia"
-            @click="sendFiles(true)"
-          >
-            <PantryIcon name="folder" size="action" />
-          </button>
-        </span>
-        <span class="tool-wrap" :data-tip="captureHint">
-          <button
-            class="icon-control tool"
-            type="button"
-            :aria-label="captureHint"
-            @click="window_startCapture"
-          >
-            <PantryIcon name="scissors" size="action" />
-          </button>
-        </span>
-        <span class="tool-divider" aria-hidden="true"></span>
-        <span ref="pkScope" class="pk-scope">
-          <span class="tool-wrap" :data-tip="canSendPk ? pkLabel : pkDisabledReason">
-            <button
-              class="icon-control tool"
-              type="button"
-              :aria-label="pkLabel"
-              :aria-description="canSendPk ? undefined : pkDisabledReason"
-              ref="pkTrigger"
-              :aria-controls="showPk ? 'chat-pk-options' : undefined"
-              :aria-expanded="showPk ? 'true' : 'false'"
-              @click="showPk = !showPk"
-            >
-              <PantryIcon name="pk" size="action" />
-            </button>
-          </span>
-          <div v-if="showPk" id="chat-pk-options" class="pk-popover" role="group" :aria-label="pkLabel">
-            <button
-              type="button"
-              :disabled="!canSendPk"
-              :title="canSendPk ? tr('猜拳') : pkDisabledReason"
-              @click="sendPk('rps')"
-            >
-              <span class="pk-pop-window"><PantryIcon name="pk-rps" :size="28" /></span>
-              <span>{{ tr('猜拳') }}</span>
-            </button>
-            <button
-              type="button"
-              :disabled="!canSendPk"
-              :title="canSendPk ? tr('骰子') : pkDisabledReason"
-              @click="sendPk('dice')"
-            >
-              <span class="pk-pop-window"><PantryIcon name="pk-dice" :size="28" /></span>
-              <span>{{ tr('骰子') }}</span>
-            </button>
-          </div>
-        </span>
-        <ChatNudgeButton v-if="!isGroup" :key="chatStore.activeConvId ?? ''" :online="peerOnline" :send="chatStore.sendNudge" />
-      </div>
       <span v-if="isGroup && canSend && onlineGroupRecipientCount === 0" class="tool-hint">{{ tr('全员离线，文字上线后补发，附件暂不可发。') }}</span>
-      <span v-else-if="isGroup && canSend && onlineGroupRecipientCount < mentionMembers.length" class="tool-hint">{{ tr('附件仅发送给在线成员。') }}</span>
+      <span v-else-if="isGroup && canSend && pendingAttachments.length && onlineGroupRecipientCount < mentionMembers.length" class="tool-hint">{{ tr('附件仅发送给在线成员。') }}</span>
       <span v-else-if="!isGroup && !peerOnline" class="tool-hint">{{ tr('对方离线，文字上线后送达，附件暂不可发。') }}</span>
       <div
         v-if="showMentionPicker"
@@ -1587,11 +1492,41 @@ async function sendDropped(paths: string[]): Promise<void> {
         @remove="attachments.remove"
         @cancel="cancelAttachments"
       />
-      <div
-        class="input-shell"
-        :class="{ 'has-mirror': draftUsesEmojiMirror }"
-        :style="{ height: `${inputShellHeight}px` }"
-      >
+      <span v-if="draftBytes > 600" class="counter" :class="{ over: overLimit }">
+        {{ tr('{0} / {1} 字节{2}', { 0: draftBytes, 1: TEXT_TCP_LIMIT, 2: overLimit ? tr('（文本过长）') : overUdpLimit ? tr('（将通过 TCP 发送）') : '' }) }}
+      </span>
+      <ChatComposer :key="chatStore.activeConvId ?? ''" :draft="draft" :composing="inputComposing"
+        :disabled="sendDisabled" :sending="attachmentsSending" :count="pendingAttachments.length"
+        :hint="canSend && !attachments.selecting.value ? sendKeyHint : undefined"
+        @send="send" @tools="toggleEmoji(false); closeMentionPicker()">
+        <template #tools>
+          <button type="button" :title="mediaDisabledReason" :disabled="!canSendMedia" @click="sendImage">
+            <PantryIcon name="image" />{{ tr('发送图片') }}
+          </button>
+          <button type="button" :title="mediaDisabledReason" :disabled="!canSendMedia" @click="sendFiles(false)">
+            <PantryIcon name="file" />{{ tr('发送文件') }}
+          </button>
+          <button type="button" :title="mediaDisabledReason" :disabled="!canSendMedia" @click="sendFiles(true)">
+            <PantryIcon name="folder" />{{ tr('发送文件夹') }}
+          </button>
+          <button type="button" :title="captureHint" @click="window_startCapture">
+            <PantryIcon name="scissors" />{{ tr('截图') }}
+          </button>
+          <button type="button" :title="canSendPk ? undefined : pkDisabledReason" :disabled="!canSendPk" @click="sendPk('rps')">
+            <PantryIcon name="pk-rps" />{{ tr('猜拳') }}
+          </button>
+          <button type="button" :title="canSendPk ? undefined : pkDisabledReason" :disabled="!canSendPk" @click="sendPk('dice')">
+            <PantryIcon name="pk-dice" />{{ tr('骰子') }}
+          </button>
+          <ChatNudgeButton v-if="!isGroup" :online="peerOnline" :send="chatStore.sendNudge" />
+          <p v-if="isGroup && canSendMedia && onlineGroupRecipientCount < mentionMembers.length" class="tool-hint">
+            {{ tr('附件仅发送给在线成员。') }}
+          </p>
+        </template>
+        <template #emoji>
+          <EmojiPicker :open="showEmoji" :disabled="!canSend" :sticker-enabled="canSendMedia" :composing="inputComposing"
+            @update:open="toggleEmoji" @select="insertEmoji" @sticker="sendStickerById" />
+        </template>
         <div
           v-if="draftUsesEmojiMirror"
           class="input-mirror"
@@ -1622,7 +1557,7 @@ async function sendDropped(paths: string[]): Promise<void> {
           :placeholder="inputPlaceholder"
           :title="tr('可粘贴截图或文件')"
           :aria-label="tr('输入消息')"
-          :aria-describedby="canSend ? 'composer-send-hint' : undefined"
+          :aria-describedby="canSend && !attachments.selecting.value ? 'composer-send-hint' : undefined"
           @update:model-value="onWin7EditorValue"
           @keydown="onKeydown"
           @keyup="syncMentionQuery"
@@ -1641,7 +1576,7 @@ async function sendDropped(paths: string[]): Promise<void> {
           :placeholder="inputPlaceholder"
           :title="tr('可粘贴截图或文件')"
           :aria-label="tr('输入消息')"
-          :aria-describedby="canSend ? 'composer-send-hint' : undefined"
+          :aria-describedby="canSend && !attachments.selecting.value ? 'composer-send-hint' : undefined"
           @keydown="onKeydown"
           @keyup="syncMentionQuery"
           @mouseup="syncMentionQuery"
@@ -1650,19 +1585,7 @@ async function sendDropped(paths: string[]): Promise<void> {
           @compositionstart="onInputCompositionStart"
           @compositionend="onInputCompositionEnd"
         ></textarea>
-      </div>
-      <div class="input-bar">
-        <span v-if="draftBytes > 600" class="counter" :class="{ over: overLimit }">
-          {{ tr('{0} / {1} 字节{2}', { 0: draftBytes, 1: TEXT_TCP_LIMIT, 2: overLimit ? tr('（文本过长）') : overUdpLimit ? tr('（将通过 TCP 发送）') : '' }) }}
-        </span>
-        <span v-if="canSend" id="composer-send-hint" hidden>{{ sendKeyHint }}</span>
-        <span class="send-wrap" :class="{ 'tool-wrap': canSend && !attachments.selecting.value }" :data-tip="sendKeyHint">
-          <button type="button" class="send" :aria-describedby="canSend ? 'composer-send-hint' : undefined" :disabled="sendDisabled" @click="send">
-            <PantryIcon name="send" size="inline" />
-            {{ attachmentsSending ? tr('正在发送…') : pendingAttachments.length ? tr('发送（{0}）', { 0: pendingAttachments.length }) : tr('发送') }}
-          </button>
-        </span>
-      </div>
+      </ChatComposer>
     </footer>
     <ChatTextActions ref="textActions" :key="chatStore.activeConvId ?? ''" />
   </div>
@@ -1671,76 +1594,10 @@ async function sendDropped(paths: string[]): Promise<void> {
 <style scoped src="../styles/chat-surface.css"></style>
 <style scoped>
 .screen-status { padding: 8px 16px; color: var(--text-2); background: var(--bg-list); font-size: var(--font-sm); border-bottom: 1px solid var(--line); }
-.pk-scope {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-}
-.pk-popover {
-  position: absolute;
-  /* 左对齐按钮向右展开：PK 按钮太靠近聊天面板左缘，居中弹出会让浮层左侧溢出 .chat 的 overflow:hidden 被裁切（决议 #144） */
-  left: 0;
-  bottom: calc(100% + 8px);
-  display: grid;
-  grid-template-columns: repeat(2, 74px);
-  gap: 6px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--material-strong);
-  box-shadow: var(--shadow-float);
-
-  z-index: 28;
-}
-.pk-popover button {
-  padding: 8px 6px 7px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-panel);
-  background: transparent;
-  color: var(--text-1);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 150ms ease, transform 100ms ease-out;
-}
-/* 玩法卡的图标小窗：与 PkBubble 开奖窗同底（--bg-chat）、同蓝色语义，让浮层与气泡视觉呼应 */
-.pk-pop-window {
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--bg-chat);
-  border: 1px solid var(--line);
-  color: var(--primary);
-  transition: border-color 140ms ease, background 140ms ease;
-}
-.pk-popover button:hover:not(:disabled) {
-  background: var(--surface-hover);
-}
-.pk-popover button:hover:not(:disabled) .pk-pop-window {
-  border-color: var(--primary);
-  background: var(--bg-window);
-}
-.pk-popover button:active:not(:disabled) {
-  transform: scale(0.97);
-}
-.pk-popover button:focus-visible {
-  outline: 2px solid rgba(var(--primary-rgb), 0.35);
-  outline-offset: 2px;
-}
-.pk-popover button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
 .mention-picker {
   position: absolute;
   left: 12px;
-  bottom: 104px;
+  bottom: min(calc(100% + 6px), 100vh - 270px);
   width: 220px;
   max-height: 180px;
   overflow-y: auto;
@@ -1889,42 +1746,26 @@ async function sendDropped(paths: string[]): Promise<void> {
   background: var(--line);
   color: var(--text-1);
 }
-.title-block {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.title-block .title,
-.title-button .title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .title-button .title {
   transition: color 150ms ease;
 }
 .peer-profile-scope {
   position: relative;
   min-width: 0;
-  /* 容纳「头像 + 名字 / 在线·完整 IP」两行，避免 IP 被截断（决议 #88） */
-  flex: 1 1 560px;
-  max-width: 680px;
+  flex: 1;
 }
 .title-button {
   min-width: 0;
-  width: 100%;
   max-width: 100%;
   border: none;
   background: transparent;
   color: inherit;
   border-radius: var(--radius-panel);
-  padding: 4px 4px 4px 0;
+  padding: 0;
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   text-align: left;
   cursor: pointer;
 }
@@ -1947,6 +1788,7 @@ async function sendDropped(paths: string[]): Promise<void> {
   left: 0;
   top: calc(100% + 9px);
   width: 360px;
+  max-width: 100cqw;
   z-index: 22;
   padding: 14px;
   border: 1px solid var(--line);
@@ -1977,7 +1819,6 @@ async function sendDropped(paths: string[]): Promise<void> {
 .profile-avatar {
   width: 46px;
   height: 46px;
-  border-radius: 50%;
   display: grid;
   place-items: center;
   color: #fff;
@@ -2102,10 +1943,6 @@ async function sendDropped(paths: string[]): Promise<void> {
   opacity: 0.55;
   cursor: default;
 }
-.head-spacer {
-  flex: 1;
-}
-.head-actions { display: flex; align-items: center; gap: 4px; flex: none; border-left: 1px solid var(--line); padding-left: 8px; }
 .loading-earlier {
   position: absolute;
   top: 0;
@@ -2232,12 +2069,10 @@ async function sendDropped(paths: string[]): Promise<void> {
   color: var(--danger);
 }
 @media (prefers-reduced-motion: reduce) {
-  .pk-popover button,
   .title-button .title,
   .profile-save {
     transition: none;
   }
-  .pk-popover button:active:not(:disabled),
   .profile-save:active:not(:disabled),
   .msg-menu button:active:not(:disabled) {
     transform: none;

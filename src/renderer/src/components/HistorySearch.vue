@@ -270,7 +270,7 @@ function clearQuery(): void {
 <template>
   <section class="history" :aria-label="tr('聊天记录')"
     @compositionstart="composing = true" @compositionend="composing = false">
-    <header class="history-head">
+    <header class="history-head" data-window-drag>
       <button type="button" class="icon-control compact-icon" :aria-label="tr('返回列表')" :title="tr('返回列表')" @click="emit('close')">
         <PantryIcon name="chevron-left" size="compact" />
       </button>

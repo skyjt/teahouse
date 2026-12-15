@@ -6,7 +6,7 @@ withDefaults(
     name: 'chat' | 'contacts' | 'cabinet' | 'refresh' | 'settings'
     size?: number
   }>(),
-  { size: 28 }
+  { size: 26 }
 )
 </script>
 
@@ -19,15 +19,15 @@ withDefaults(
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    stroke-width="1.65"
+    stroke-width="1.5"
     stroke-linecap="round"
     stroke-linejoin="round"
     aria-hidden="true"
     focusable="false"
   >
-    <!-- lucide: message-circle; original geometry, optical stroke weight set on the root. -->
     <g v-if="name === 'chat'">
-      <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+      <path class="chat-bubble" d="M12 2C6.2 2 1.8 6 1.8 11.5c0 2.3.9 4.4 2.5 6.1L3 22l4.7-1.9c1.3.5 2.8.9 4.3.9 5.8 0 10.2-4.1 10.2-9.5S17.8 2 12 2Z" />
+      <path class="chat-dots" d="M7 11.7h.1m4.9 0h.1m4.9 0h.1" stroke-width="2.7" />
     </g>
     <!-- lucide: users; original geometry, optical stroke weight set on the root. -->
     <g v-else-if="name === 'contacts'">
@@ -36,11 +36,9 @@ withDefaults(
       <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
       <path d="M16 3.13a4 4 0 0 1 0 7.75" />
     </g>
-    <!-- lucide: package-2; original geometry, optical stroke weight set on the root. -->
     <g v-else-if="name === 'cabinet'">
-      <path d="M3 9h18v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9Z" />
-      <path d="m3 9 2.45-4.9A2 2 0 0 1 7.24 3h9.52a2 2 0 0 1 1.8 1.1L21 9" />
-      <path d="M12 3v6" />
+      <rect x="3" y="3.5" width="18" height="17" rx="2" />
+      <path d="M3 8h18M10 12h4" />
     </g>
     <!-- lucide: refresh-cw; original geometry, optical stroke weight set on the root. -->
     <g v-else-if="name === 'refresh'">
@@ -63,4 +61,6 @@ withDefaults(
   flex-shrink: 0;
   pointer-events: none;
 }
+[aria-current] > .rail-icon .chat-bubble { fill: currentColor; }
+[aria-current] > .rail-icon .chat-dots { stroke: var(--rail-bg); }
 </style>

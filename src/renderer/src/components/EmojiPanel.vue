@@ -118,16 +118,14 @@ async function importStickers(): Promise<void> {
 
 <style scoped>
 .panel {
-  position: absolute;
-  bottom: 100%;
-  left: 0;
-  margin-bottom: 6px;
+  right: 0;
+  display: flex;
+  flex-direction: column;
   width: min(324px, 100%);
   background: var(--bg-window);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-float);
-  z-index: 8;
 }
 .search { display: flex; align-items: center; gap: 7px; margin: 8px 8px 4px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-control); color: var(--text-2); }
 .search input { flex: 1; min-width: 0; padding: 5px 0; color: var(--text-1); background: transparent; border: 0; outline: 0; font: inherit; font-size: 12px; }
@@ -171,6 +169,7 @@ async function importStickers(): Promise<void> {
   opacity: 0.55;
 }
 .grid {
+  min-height: 84px;
   height: clamp(100px, 29vh, 200px);
   overflow-y: auto;
   overscroll-behavior: contain;

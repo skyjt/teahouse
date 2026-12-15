@@ -50,6 +50,10 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 2. **Double-click your colleague in Contacts.** A bright green dot means online. A hollow gray ring means offline. Send a greeting, then paste a screenshot into the message box. To share work, drag a file or a whole folder into the chat.
 3. **Give a discussion its own group.** Click the plus button above the chat list and choose your teammates. You can @mention someone or quote a message when you reply. To follow up privately, click their avatar or name in the member list, or click an underlined @mention in a message.
 
+**When running from source**, use **+** next to search to create a group, or the funnel to show **Unread** or **Draft** chats. In the chat header, click the magnifier to search messages or **⋯** to view a contact’s profile or group members. Hover over a contact’s name in a private chat to check their IP address.
+
+Click **+** to the left of the message box to send a picture, file, folder or screenshot. On the right, click the smiley to choose an emoji and the paper plane to send. The box grows as you type. Drag its top edge to adjust the height. Neiwangtong chats show the tools both clients support.
+
 ## Chat with Neiwangtong users
 
 As of 0.70.0, you can chat with a colleague who uses Neiwangtong (内网通) for Windows while they stay in their usual app. Teahouse speaks its native protocol. Contacts appear automatically on the same subnet. From 0.70.1, Teahouse can also look for colleagues across routed subnets saved in its network settings.
@@ -59,7 +63,7 @@ Enable **Neiwangtong compatibility** during setup or under **Settings → Networ
 | Conversation | What you can do |
 | --- | --- |
 | **One to one** | Exchange Chinese or English text, emoticons and pictures. Send a file or nudge the other person’s window. File cards show transfer status. |
-| **Native Neiwangtong group** | Either app can create a group, invite people or join. Everyone can exchange text, emoticons and pictures in the same group. In Teahouse, choose **+ → Create a Neiwangtong group**, then search by nickname or IP. Sending invitations opens the group. Select the members icon to see who has joined, then click a name or avatar to message that person privately. |
+| **Native Neiwangtong group** | Either app can create a group, invite people or join. Everyone can exchange text, emoticons and pictures in the same group. Above the chat list, choose **+ → Create a Neiwangtong group**, then search by nickname or IP. Sending invitations opens the group. Open the member list at the top right to see who has joined, then click a name or avatar to message that person privately. |
 
 To send files in a private chat, copy one or more files in your file manager and press `Ctrl+V` (`⌘V` on Mac) in the message box. Review the names and press Send, or drag files into the chat. The transfer starts when the recipient accepts. Click **Accept** to save an incoming file in a subfolder named after the sender, or choose **Save as**. The card can open the saved file or show it in its folder, even after restarting.
 

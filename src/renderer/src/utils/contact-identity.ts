@@ -5,12 +5,15 @@ import { tr } from './i18n'
 type Person = PeerView | NwtPeer
 export type ContactIdentities = ReadonlyMap<PeerView | NwtContact, string>
 
-/** 头像已标出在线状态，副标题优先展示可区分联系人的信息。 */
-export function chatSubtitle(name: string, peer: Person, pending?: string) {
-  const identity = [peer.ip, organization(peer)].filter(value => value && value !== name).join(' · ')
+/** 标题沿用通讯录的同名标注，仅在组织不足以辨认时直接显示地址。 */
+export function chatSubtitle(name: string, peer: Person, identity?: string, pending?: string) {
+  const org = organization(peer)
+  const label = identity || org
   const state = pending || tr(peer.online ? '在线' : '离线')
-  const full = identity ? state + ' · ' + identity : state
-  return { text: peer.online && !pending && identity ? identity : full, full }
+  return {
+    text: [peer.online && !pending ? '' : state, label === name ? '' : label].filter(Boolean).join(' · '),
+    full: [state, peer.ip === name ? '' : peer.ip, org === name ? '' : org].filter(Boolean).join(' · ')
+  }
 }
 
 export function contactNameKey(peer: PeerView | NwtContact): string {
@@ -18,7 +21,7 @@ export function contactNameKey(peer: PeerView | NwtContact): string {
   return ('nodeId' in peer ? peer.remark || peer.nick : peer.name).trim().toLowerCase()
 }
 
-function organization(peer: Person): string {
+export function organization(peer: Person): string {
   if ('group' in peer) return peer.group.trim()
   return peer.dept.trim() || peer.team.trim() || peer.company.trim()
 }
