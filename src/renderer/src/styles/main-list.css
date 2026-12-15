@@ -20,6 +20,56 @@
 .recipient-option:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: -2px; }
 .recipient-option input { accent-color: var(--primary); }
 
+.list-heading {
+  flex: none;
+  padding: 42px 8px 14px 12px;
+}
+.list-heading.compact { padding-block: 40px 21px; }
+/* Linux 标题与头像、窗口按钮共用 64px 顶栏的中线。 */
+.main-window.linux .list-heading { padding-block: 20px 12px; }
+.main-window.linux .list-heading.compact { padding-block: 16px; }
+.chat-heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.directory-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.directory-heading h2 { flex: none; }
+.search-row {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-square);
+  gap: 2px;
+}
+.search-box {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  margin-inline-end: 8px;
+}
+.search-box:last-child { margin-inline-end: 4px; }
+.search-box .search {
+  flex: 1;
+  min-width: 0;
+  background-color: var(--surface-hover);
+  color: var(--text-2);
+}
+.search-box .search:focus-within { box-shadow: 0 0 0 1px var(--primary); }
+.search-box .n-input__prefix { margin-inline-end: 6px; }
+.search-box .n-input__prefix .pantry-icon { stroke-width: 2; }
+/* 选中筛选后按钮显示文字，窄栏优先给搜索输入和历史入口留空间。 */
+.list-heading:has(.filtered) .search-box { margin-inline-end: 2px; }
+@media (max-width: 960px) {
+  .list-heading:has(.filtered) .n-input__prefix { display: none; }
+}
+
 .list-tabs {
   display: grid;
   flex: none;

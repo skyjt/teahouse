@@ -176,7 +176,7 @@ onBeforeUnmount(() => {
         <header>
           <div>
             <h2 id="avatar-crop-title">{{ title || tr('调整头像') }}</h2>
-            <p>{{ tr('拖动图片并缩放，让头像落在圆形区域内。') }}</p>
+            <p>{{ tr('拖动或缩放图片，调整头像位置。') }}</p>
           </div>
           <button class="icon-control compact-icon" :title="tr('关闭')" :disabled="busy" @click="requestClose">
             <PantryIcon name="x" size="compact" />
@@ -197,8 +197,7 @@ onBeforeUnmount(() => {
             @load="imageReady"
             @error="imageFailed"
           />
-          <div class="crop-shade" aria-hidden="true"></div>
-          <div class="crop-circle" aria-hidden="true"></div>
+          <div class="crop-frame" aria-hidden="true"></div>
         </div>
 
         <div class="zoom-row">
@@ -240,12 +239,12 @@ onBeforeUnmount(() => {
   z-index: 1000;
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: 8px;
   background: var(--scrim);
 }
 .crop-dialog {
   width: min(420px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  max-height: calc(100vh - 16px);
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--line);
@@ -301,19 +300,13 @@ header p {
   user-select: none;
   pointer-events: none;
 }
-.crop-shade,
-.crop-circle {
+.crop-frame {
   position: absolute;
   inset: 0;
-  border-radius: 50%;
+  border-radius: var(--avatar-corner);
   pointer-events: none;
-}
-.crop-shade {
-  box-shadow: 0 0 0 9999px rgba(10, 18, 24, 0.56);
-}
-.crop-circle {
   border: 2px solid rgba(255, 255, 255, 0.92);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 0 0 9999px rgba(10, 18, 24, 0.56);
 }
 .zoom-row {
   gap: 8px;
@@ -351,7 +344,7 @@ footer {
 }
 footer button {
   height: 32px;
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-control);
   padding: 0 12px;
   font: inherit;
   font-size: 13px;
@@ -366,5 +359,14 @@ footer .primary {
   border: 1px solid var(--primary);
   background: var(--primary);
   color: var(--on-primary);
+}
+
+/* 设置窗口放大到 125% 时只有 384px 高，保留裁剪区的坐标和尺寸。 */
+@media (max-height: 450px) {
+  .crop-dialog { padding: 8px 12px; }
+  header { margin-bottom: 6px; }
+  header > div { display: flex; align-items: center; gap: 12px; }
+  header p { margin: 0; }
+  .zoom-row, footer { margin-top: 6px; }
 }
 </style>

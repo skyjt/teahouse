@@ -32,7 +32,7 @@ const { list, rows, remaining, showMore } = useContactBatch(() => props.branch.p
       :aria-expanded="expanded"
       @click="emit('toggle', branch.key)"
     >
-      <PantryIcon class="arrow" name="chevron-right" :size="14" />
+      <PantryIcon class="arrow" name="chevron-right" size="inline" />
       <span class="g-label">{{ branch.label }}</span>
       <span class="g-count">{{ branch.online }}/{{ branch.total }}</span>
     </button>

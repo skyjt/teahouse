@@ -871,7 +871,7 @@ async function confirmRemove(cidr: string): Promise<void> {
     <WindowControls buttons="close" />
     <aside class="sidebar">
       <header class="sidebar-heading">
-        <h2>{{ tr('设置') }}</h2>
+        <h2 class="pane-title">{{ tr('设置') }}</h2>
       </header>
       <nav class="nav" :aria-label="tr('设置分组')" @keydown="navigateSection">
         <button
@@ -884,7 +884,7 @@ async function confirmRemove(cidr: string): Promise<void> {
           :class="{ on: section === item.id }"
           @click="section = item.id"
         >
-          <SettingsNavIcon class="nav-icon" :name="item.icon" :size="22" />
+          <SettingsNavIcon class="nav-icon" :name="item.icon" :size="20" />
           <span>{{ item.label }}</span>
         </button>
       </nav>
@@ -892,8 +892,9 @@ async function confirmRemove(cidr: string): Promise<void> {
 
     <main ref="body" class="body">
       <header class="page-head">
-        <h1>{{ currentSection.label }}</h1>
-        <span v-if="activeNotice" class="notice">{{ activeNotice }}</span>
+        <h1 class="pane-title">{{ currentSection.label }}</h1>
+        <span v-if="section === 'profile'" id="profile-hint">{{ tr('同事可在通讯录中查看') }}</span>
+        <span v-else-if="activeNotice" class="notice">{{ activeNotice }}</span>
       </header>
 
       <div v-if="!settings" class="empty-panel">{{ tr('正在读取设置...') }}</div>
@@ -903,89 +904,82 @@ async function confirmRemove(cidr: string): Promise<void> {
           <div class="panel">
             <!-- 头像编辑器（决议 #50/#245）：三种模式按需展示动物、色板或上传入口 -->
             <div class="avatar-editor">
-              <div class="avatar-stage">
-                <AvatarMark
-                  class="avatar-preview"
-                  :avatar="avatar"
-                  :avatar-hash="avatarHash"
-                  :name="nick || tr('茶')"
-                />
-                <span class="avatar-current">{{ avatarSummary }}</span>
+              <AvatarMark
+                class="avatar-preview"
+                role="img"
+                :aria-label="avatarSummary"
+                :title="avatarSummary"
+                :avatar="avatar"
+                :avatar-hash="avatarHash"
+                :name="nick || tr('茶')"
+              />
+              <div
+                class="choice-group avatar-mode"
+                role="radiogroup"
+                :aria-label="tr('头像样式')"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  :aria-checked="avatarMode === 'animal'"
+                  @click="chooseAvatarEmoji(selectedAvatarEmoji >= 0 ? selectedAvatarEmoji : 0)"
+                >{{ tr('动物表情') }}</button>
+                <button
+                  type="button"
+                  role="radio"
+                  :aria-checked="avatarMode === 'initial'"
+                  @click="chooseInitialAvatar"
+                >{{ tr('昵称首字') }}</button>
+                <button
+                  type="button"
+                  role="radio"
+                  :aria-checked="avatarMode === 'custom'"
+                  @click="selectCustomAvatarMode"
+                >{{ tr('自定义头像') }}</button>
               </div>
-              <div class="avatar-mode-block">
-                <div
-                  class="choice-group avatar-mode"
-                  role="radiogroup"
-                  :aria-label="tr('头像样式')"
-                >
+              <template v-if="avatarMode !== 'custom'">
+                <div v-if="avatarMode === 'animal'" class="avatar-grid" role="group" :aria-label="tr('精选动物表情')">
                   <button
+                    v-for="(_, idx) in AVATAR_EMOJIS"
+                    :key="idx"
                     type="button"
-                    role="radio"
-                    :aria-checked="avatarMode === 'animal'"
-                    @click="chooseAvatarEmoji(selectedAvatarEmoji >= 0 ? selectedAvatarEmoji : 0)"
-                  >{{ tr('动物表情') }}</button>
-                  <button
-                    type="button"
-                    role="radio"
-                    :aria-checked="avatarMode === 'initial'"
-                    @click="chooseInitialAvatar"
-                  >{{ tr('昵称首字') }}</button>
-                  <button
-                    type="button"
-                    role="radio"
-                    :aria-checked="avatarMode === 'custom'"
-                    @click="selectCustomAvatarMode"
-                  >{{ tr('自定义头像') }}</button>
+                    class="avatar-choice"
+                    :aria-pressed="selectedAvatarEmoji === idx"
+                    :style="avatarOptionStyle(idx)"
+                    :aria-label="tr('动物表情 {0}', { 0: idx + 1 })"
+                    @click="chooseAvatarEmoji(idx)"
+                  >
+                    <AvatarGlyph :index="idx" />
+                  </button>
                 </div>
-                <p v-if="avatarMode === 'custom'" class="avatar-mode-hint">
-                  {{ tr('上传本地图片并裁剪；图片只会在局域网内按需同步。') }}
-                </p>
-              </div>
-              <div v-if="avatarMode !== 'custom'" class="avatar-pick">
-                <template v-if="avatarMode === 'animal'">
-                  <span class="avatar-label">{{ tr('动物表情') }}</span>
-                  <div class="avatar-grid" :aria-label="tr('精选动物表情')">
-                    <button
-                      v-for="(_, idx) in AVATAR_EMOJIS"
-                      :key="idx"
-                      type="button"
-                      class="avatar-choice"
-                      :class="{ on: selectedAvatarEmoji === idx }"
-                      :style="avatarOptionStyle(idx)"
-                      :aria-label="tr('动物表情 {0}', { 0: idx + 1 })"
-                      @click="chooseAvatarEmoji(idx)"
-                    >
-                      <AvatarGlyph :index="idx" />
-                    </button>
-                  </div>
-                </template>
-                <span class="avatar-label">{{ tr('背景颜色') }}</span>
-                <div class="avatar-colors" :aria-label="tr('头像背景颜色')">
+                <div class="avatar-colors" role="group" :aria-label="tr('头像背景颜色')">
                   <button
                     v-for="(color, idx) in AVATAR_COLORS"
                     :key="color.name"
                     type="button"
                     class="color-choice"
-                    :class="{ on: selectedAvatarColor === idx }"
-                    :style="{ backgroundColor: color.bg }"
+                    :aria-pressed="selectedAvatarColor === idx"
+                    :style="{ backgroundColor: color.bg, color: color.fg }"
                     :title="tr(color.name)"
                     :aria-label="tr('头像背景颜色：{0}', { 0: tr(color.name) })"
                     @click="chooseAvatarColor(idx)"
-                  ></button>
+                  >
+                    <PantryIcon v-if="selectedAvatarColor === idx" name="check" :size="16" />
+                  </button>
                 </div>
-              </div>
-              <div v-else class="avatar-pick avatar-picture-actions">
+              </template>
+              <div v-else class="avatar-picture-actions">
                 <button type="button" :disabled="avatarSaving" @click="pickCustomAvatar">{{ tr('上传图片') }}</button>
+                <p>{{ tr('图片仅在局域网内按需同步。') }}</p>
               </div>
             </div>
-            <div class="panel-head">
-              <p>{{ tr('昵称必填。头像和资料会显示在同事的通讯录里。') }}</p>
-            </div>
-            <div class="field-grid">
+            <div class="field-grid profile-fields">
               <label class="field">
-                <span>{{ tr('昵称') }}</span>
+                <span>{{ tr('昵称') }} <b aria-hidden="true">*</b></span>
                 <NInput
                   v-model:value="nick"
+                  size="small"
+                  :input-props="{ 'aria-required': true, 'aria-describedby': 'profile-hint' }"
                   maxlength="32"
                   :placeholder="tr('请输入昵称')"
                   @blur="autoSaveProfile"
@@ -995,6 +989,7 @@ async function confirmRemove(cidr: string): Promise<void> {
                 <span>{{ tr('公司') }}</span>
                 <NInput
                   v-model:value="company"
+                  size="small"
                   maxlength="32"
                   :placeholder="tr('选填')"
                   @blur="autoSaveProfile"
@@ -1004,6 +999,7 @@ async function confirmRemove(cidr: string): Promise<void> {
                 <span>{{ tr('部门') }}</span>
                 <NInput
                   v-model:value="dept"
+                  size="small"
                   maxlength="32"
                   :placeholder="tr('选填')"
                   @blur="autoSaveProfile"
@@ -1013,6 +1009,7 @@ async function confirmRemove(cidr: string): Promise<void> {
                 <span>{{ tr('团队') }}</span>
                 <NInput
                   v-model:value="team"
+                  size="small"
                   maxlength="32"
                   :placeholder="tr('选填')"
                   @blur="autoSaveProfile"
@@ -1040,7 +1037,7 @@ async function confirmRemove(cidr: string): Promise<void> {
             </div>
             <div class="setting-line">
               <strong>语言 / Language</strong>
-              <NSelect class="language-select" :value="settings.language" :options="languageOptions"
+              <NSelect class="language-select" size="small" :value="settings.language" :options="languageOptions"
                 aria-label="语言 / Language" @update:value="changeLanguage" />
             </div>
           </div>
@@ -1088,6 +1085,7 @@ async function confirmRemove(cidr: string): Promise<void> {
               <strong>{{ tr('提示音') }}</strong>
               <NSelect
                 class="control-select"
+                size="small"
                 :aria-label="tr('提示音')"
                 :value="settings.sound"
                 :options="soundOptions"
@@ -1418,10 +1416,10 @@ async function confirmRemove(cidr: string): Promise<void> {
               <div class="about-row">
                 <dt>{{ tr('源码') }}</dt>
                 <dd>
-                  <a class="about-link" @click="openUrl('https://github.com/skyjt/teahouse')">
+                  <button type="button" class="about-link" @click="openUrl('https://github.com/skyjt/teahouse')">
                     github.com/skyjt/teahouse
                     <PantryIcon name="external" :size="13" />
-                  </a>
+                  </button>
                 </dd>
               </div>
               <div class="about-row about-update-row" :class="'is-' + updateCheckKind">
@@ -1547,8 +1545,7 @@ async function confirmRemove(cidr: string): Promise<void> {
 
 <style scoped>
 .settings {
-  /* 设置页专属标尺（决议 #150）：间距 4px 基准台阶 / 圆角 Shape Lock（容器 8 · 控件 6 · 胶囊 999）/
-     字号 4 级阶梯，收敛全页魔数、统一节奏；仅设置页作用域，不影响聊天等其他界面 */
+  /* 设置页专属标尺，沿用主窗口的字号与圆角。 */
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
@@ -1558,7 +1555,6 @@ async function confirmRemove(cidr: string): Promise<void> {
   --r-card: var(--radius-panel);
   --r-control: var(--radius-control);
   --r-pill: var(--radius-pill);
-  --fs-title: 22px;
   --fs-section: 16px;
   --fs-body: var(--font-sm);
   --fs-aux: var(--font-xs);
@@ -1585,14 +1581,19 @@ async function confirmRemove(cidr: string): Promise<void> {
   flex-direction: column;
 }
 
+.sidebar-heading,
+.page-head {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  flex: none;
+  padding-bottom: var(--sp-1);
+}
+
 .sidebar-heading {
-  padding: 4px 12px 20px;
+  padding-inline: var(--sp-3);
 }
-.sidebar-heading h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-}
+
 .nav {
   display: flex;
   flex-direction: column;
@@ -1605,7 +1606,8 @@ async function confirmRemove(cidr: string): Promise<void> {
   border-radius: var(--r-control);
   background: transparent;
   color: var(--text-1);
-  font-size: var(--fs-body);
+  font-size: var(--font-md);
+  line-height: 20px;
   text-align: left;
   padding: 0 12px;
   cursor: pointer;
@@ -1615,8 +1617,8 @@ async function confirmRemove(cidr: string): Promise<void> {
   transition: color var(--motion-feedback) ease, background-color var(--motion-feedback) ease;
 }
 
-.nav-icon {
-  flex-shrink: 0;
+.nav button:not(.on) .nav-icon {
+  color: var(--text-2);
 }
 
 .nav button span {
@@ -1634,8 +1636,7 @@ async function confirmRemove(cidr: string): Promise<void> {
 .nav button.on {
   background: var(--surface-selected);
   color: var(--primary-hover);
-  font-weight: 650;
-  box-shadow: inset 3px 0 var(--primary);
+  font-weight: 700;
 }
 
 .nav button:active {
@@ -1647,28 +1648,18 @@ async function confirmRemove(cidr: string): Promise<void> {
   min-width: 0;
   /* 滚动视口从拖拽带下方开始，内容滚动时不会钻进顶部 32px 不可交互区 */
   margin-top: 32px;
-  padding: 4px 28px 24px;
+  padding: 0 28px 24px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
 
 .page-head {
-  min-height: 40px;
-  display: flex;
   justify-content: space-between;
   gap: var(--sp-4);
-  padding: 2px 2px 10px;
-  margin-bottom: var(--sp-3);
 }
 
-.page-head h1 {
-  margin: 0 0 var(--sp-1);
-  font-size: var(--fs-title);
-  font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-}
-
+#profile-hint,
 .panel-head p {
   color: var(--text-3);
   font-size: var(--fs-aux);
@@ -1676,7 +1667,6 @@ async function confirmRemove(cidr: string): Promise<void> {
 }
 
 .notice {
-  align-self: flex-start;
   max-width: 190px;
   border-radius: var(--r-control);
   background: var(--primary-weak);
@@ -1773,9 +1763,20 @@ async function confirmRemove(cidr: string): Promise<void> {
   line-height: 1.4;
 }
 
+.language-select,
 .control-select {
   width: 156px;
   flex: 0 0 auto;
+}
+
+.settings :deep(.n-base-selection) {
+  border-radius: var(--r-control);
+}
+
+/* Naive UI 深色默认边框透明。只补常态边线，保留悬停、焦点和错误态。 */
+html[data-theme='dark'] .settings :deep(.n-input__border),
+html[data-theme='dark'] .settings :deep(.n-base-selection__border) {
+  border-color: var(--control-edge);
 }
 
 .field {
@@ -1806,7 +1807,7 @@ async function confirmRemove(cidr: string): Promise<void> {
 
 .field-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-2) var(--sp-3);
 }
 
@@ -1814,12 +1815,22 @@ async function confirmRemove(cidr: string): Promise<void> {
   margin-bottom: 0;
 }
 
+.profile-fields {
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+
+.profile-fields .field > span {
+  font-size: var(--font-sm);
+  line-height: 18px;
+}
+
 .field input,
 .inline-form input,
 .date-range input {
   height: 32px;
   min-width: 0;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-edge);
   border-radius: var(--r-control);
   background: var(--material-strong);
   color: var(--text-1);
@@ -1872,157 +1883,94 @@ async function confirmRemove(cidr: string): Promise<void> {
   line-height: 1.5;
 }
 
-/* 头像编辑器（决议 #50）：预览与样式切换同行，图标网格与色板全宽分节 */
+/* 头像、色板共用十列，两行动物与一行底色对齐。 */
 .avatar-editor {
   display: grid;
-  grid-template-columns: 88px 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 14px;
-  margin-bottom: 16px;
-}
-
-.avatar-stage {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
+  gap: var(--sp-3) var(--sp-4);
+  margin-bottom: var(--sp-3);
 }
 
 .avatar-preview {
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-size: 30px;
-  box-shadow:
-    inset 0 0 0 1px rgba(0, 0, 0, 0.08),
-    0 4px 14px rgba(0, 0, 0, 0.1);
-}
-
-.avatar-current {
-  font-size: 11px;
-  color: var(--text-3);
-  text-align: center;
-  white-space: nowrap;
-}
-
-.avatar-mode-block {
-  min-width: 0;
-}
-
-.avatar-pick {
-  grid-column: 1 / -1;
-  min-width: 0;
+  --avatar-radius: var(--avatar-corner);
+  width: 56px;
+  height: 56px;
+  font-size: 26px;
 }
 
 .avatar-mode {
-  width: 276px;
-  max-width: 100%;
-  margin-bottom: 8px;
+  max-width: 300px;
 }
 
-.avatar-mode-hint {
-  font-size: 12px;
+.avatar-grid,
+.avatar-colors {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.avatar-choice,
+.color-choice {
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: var(--avatar-radius);
+  padding: 0;
+  cursor: pointer;
+}
+
+.avatar-choice {
+  grid-template: 100% / 100%;
+  width: 100%;
+  aspect-ratio: 1;
+  font-size: var(--font-lg);
+}
+
+.color-choice {
+  height: 24px;
+  border-radius: 6px;
+}
+
+.avatar-editor [aria-pressed="false"]:hover:not(:focus-visible) {
+  outline: 1px solid var(--primary-border);
+}
+
+.avatar-editor [aria-pressed="true"] {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.avatar-editor [aria-pressed="true"]:focus-visible {
+  outline-style: dashed;
+}
+
+.avatar-picture-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  font-size: var(--fs-aux);
   line-height: 1.5;
   color: var(--text-3);
 }
 
-.avatar-picture-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
-
 .avatar-picture-actions button {
-  height: 30px;
-  border: 1px solid var(--primary);
-  border-radius: 7px;
-  padding: 0 12px;
+  flex: none;
+  height: var(--control-square);
+  border: none;
+  border-radius: var(--r-control);
+  padding: 0 var(--sp-3);
   background: var(--primary);
   color: var(--on-primary);
-  font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-body);
   cursor: pointer;
 }
 
 .avatar-picture-actions button:disabled {
   cursor: default;
   opacity: 0.55;
-}
-
-.avatar-label {
-  display: block;
-  font-size: 12px;
-  color: var(--text-2);
-  margin-bottom: 6px;
-}
-
-.avatar-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, 30px);
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.avatar-choice {
-  width: 30px;
-  height: 30px;
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  font-size: 15px;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
-  transition: box-shadow var(--motion-feedback) ease;
-}
-
-.avatar-choice:hover {
-  box-shadow: 0 0 0 2px var(--primary-border);
-}
-
-.avatar-choice.on {
-  border-color: var(--primary);
-  box-shadow:
-    0 0 0 2px var(--primary),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.78);
-}
-
-.avatar-colors {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.color-choice {
-  position: relative;
-  width: 24px;
-  height: 24px;
-  border: 2px solid var(--bg-window);
-  border-radius: 50%;
-  box-shadow: 0 0 0 1px var(--line);
-  cursor: pointer;
-  transition: box-shadow var(--motion-feedback) ease;
-}
-
-.color-choice:hover {
-  box-shadow: 0 0 0 2px var(--primary-border);
-}
-
-.color-choice.on {
-  box-shadow: 0 0 0 2px var(--primary);
-}
-
-.color-choice.on::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.92);
 }
 
 .button-row,
@@ -2341,8 +2289,8 @@ async function confirmRemove(cidr: string): Promise<void> {
 /* 关于页（决议 #90 重设计）：单卡片承载——居中品牌标识 + 键值信息行 + 折叠开发者托盘 */
 .about-panel {
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--bg-window);
+  border-radius: var(--r-card);
+  background: var(--material-strong);
   overflow: hidden;
 }
 
@@ -2449,6 +2397,9 @@ async function confirmRemove(cidr: string): Promise<void> {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--primary);
   font-size: 13px;
   font-weight: 600;
@@ -2759,8 +2710,13 @@ html[data-theme='dark'] .port-warning-mask {
 
 @media (max-height: 430px) {
   .sidebar { padding-bottom: 8px; }
-  .sidebar-heading { padding-bottom: 8px; }
+  .sidebar-heading, .page-head { min-height: 40px; }
   .nav button { height: 32px; }
+  .panel-actions { margin-top: var(--sp-2); }
+  .avatar-editor { row-gap: var(--sp-2); margin-bottom: var(--sp-2); }
+  .avatar-preview { width: 48px; height: 48px; font-size: 22px; }
+  .profile-fields { padding-top: var(--sp-2); row-gap: var(--sp-1); }
+  .profile-fields .field { gap: var(--sp-1); }
 }
 
 @media (max-width: 660px) {
@@ -2774,17 +2730,16 @@ html[data-theme='dark'] .port-warning-mask {
   }
 
   .body {
-    padding: 4px 12px 12px;
+    padding: 0 4px 12px var(--sp-3);
   }
 
   .panel { padding: var(--sp-3); }
 
-  .nav button {
-    padding: 0 8px;
-  }
+  .sidebar-heading { padding-inline: var(--sp-2); }
+  /* 给加粗后的 Notifications 留出空间，保持图标与上方标题对齐。 */
+  .nav button { padding-inline: var(--sp-2) var(--sp-1); }
 
   .setting-line { flex-wrap: wrap; }
-  .setting-line > div:first-child { flex-basis: 15em; }
   .page-head { flex-wrap: wrap; }
 
   .about-update-row {
@@ -2812,9 +2767,10 @@ html[data-theme='dark'] .port-warning-mask {
 
 @media (max-width: 600px) {
   .avatar-mode button { height: 36px; white-space: normal; line-height: 1.25; }
+  .avatar-grid, .avatar-colors { gap: 6px; }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 500px) {
   .field-grid { grid-template-columns: 1fr; }
 }
 
@@ -2845,7 +2801,7 @@ html[data-theme='dark'] .port-warning-mask {
   flex: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .nav button, .avatar-choice, .color-choice {
+  .nav button {
     transition: none;
   }
   .port-warning-enter-active,
@@ -2859,8 +2815,4 @@ html[data-theme='dark'] .port-warning-mask {
     transform: none;
   }
 }
-</style>
-
-<style scoped>
-.language-select { width: 140px; flex-shrink: 0; }
 </style>

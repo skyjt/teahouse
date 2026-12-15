@@ -553,8 +553,8 @@ function onKey(event: KeyboardEvent): void {
       <AvatarMark v-else class="head-avatar" :name="peer.name" :avatar="-1" :compat-ready="direct?.chatConnected" :compat-photo="nwtAvatarUrl(peer)" :presence="pendingPresence ? undefined : peer.online ? 'online' : 'offline'" />
       <div class="title-text" data-window-drag :title="[peer.name, memberSummary || subtitle?.full].filter(Boolean).join(' · ')">
         <div class="peer-heading">
-          <h2 class="title">{{ peer.name }}</h2>
-          <NwtMark v-if="group || direct?.client === 'nwt'" :size="16" :group="!!group" />
+          <h2 class="title pane-title truncate">{{ peer.name }}</h2>
+          <NwtMark v-if="group || direct?.client === 'nwt'" :group="!!group" />
           <span v-else class="source">{{ direct?.client === 'unknown' ? tr('手动地址') : 'IP Messenger' }}</span>
         </div>
         <span v-if="group" class="subtitle">{{ memberSummary }}</span>

@@ -9,7 +9,7 @@ withDefaults(
 </script>
 
 <template>
-  <!-- 设置侧栏专用图标（决议 #239）：同一 24px 网格与 1.8px 圆角线条。 -->
+  <!-- 20px 图标在 24px 网格上用 1.9 的描边，显示线宽约 1.6px。 -->
   <svg
     class="settings-nav-icon"
     :width="size"
@@ -62,7 +62,7 @@ withDefaults(
   flex-shrink: 0;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 1.9;
   stroke-linecap: round;
   stroke-linejoin: round;
 }

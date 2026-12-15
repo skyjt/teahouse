@@ -34,18 +34,6 @@
   font-size: 17px;
 }
 
-.title {
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 19px;
-  font-weight: 700;
-  line-height: 1.3;
-  letter-spacing: -.02em;
-}
-
 .title-text {
   min-width: 0;
   display: flex;

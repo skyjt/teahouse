@@ -36,7 +36,7 @@ onMounted(() => dialog.value?.showModal())
             @chat="emit('chat', m.id)">
             <AvatarMark class="avatar" :avatar="-1" :name="m.name" :compat-ready="m.peer?.chatConnected" :compat-photo="m.peer ? nwtAvatarUrl(m.peer) : ''"
               :presence="m.self || m.peer?.online ? 'online' : 'offline'" />
-            <template v-if="!m.self && m.peer?.client === 'nwt'" #mark><NwtMark :size="15" /></template>
+            <template v-if="!m.self && m.peer?.client === 'nwt'" #mark><NwtMark /></template>
           </GroupMemberIdentity>
           <span v-if="m.owner" class="owner">{{ tr('群主') }}</span>
         </li></ul>

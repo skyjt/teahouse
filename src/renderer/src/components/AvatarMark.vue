@@ -65,7 +65,7 @@ watch(imageKey, () => {
 /* 仅裁切头像内容，定位容器保留右下角在线状态点。 */
 .avatar-mark {
   position: relative;
-  border-radius: var(--avatar-radius, 50%);
+  border-radius: var(--avatar-radius);
 }
 .avatar-face {
   position: absolute;

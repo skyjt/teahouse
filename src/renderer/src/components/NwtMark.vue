@@ -1,12 +1,28 @@
 <script setup lang="ts">
-import mark from '../assets/brand/nwt-mark.svg'
+import { computed } from 'vue'
 import { tr } from '../utils/i18n'
-withDefaults(defineProps<{ size?: number; group?: boolean; decorative?: boolean }>(), { size: 17 })
+
+const props = defineProps<{ group?: boolean; decorative?: boolean }>()
+const label = computed(() => props.decorative ? undefined : tr(props.group ? '内网通群' : '内网通'))
 </script>
+
 <template>
-  <img class="nwt-mark" :src="mark" :width="size" :height="size" draggable="false"
-    :alt="decorative ? '' : tr(group ? '内网通群' : '内网通')" :title="decorative ? undefined : tr(group ? '内网通群' : '内网通')" />
+  <span class="nwt-mark" role="img" :aria-hidden="decorative || undefined"
+    :aria-label="label" :title="label">{{ tr('通') }}</span>
 </template>
+
 <style scoped>
-.nwt-mark { display: inline-block; vertical-align: middle; flex: none; object-fit: contain; }
+.nwt-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: var(--font-xs);
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--nwt-text);
+  background: var(--nwt-bg);
+}
 </style>

@@ -290,9 +290,11 @@ try {
     return true
   })()`), 'The chat did not distinguish the first image from the refused transfer')
   await until(() => evaluate(`(() => {
-    const origin = document.querySelector('.nwt-chat .head .nwt-mark')
-    return origin?.alt === '内网通' && origin.naturalWidth > 0 && origin.getBoundingClientRect().width > 0 &&
-      document.querySelector('.nwt-row.active .nwt-mark')?.alt === origin.alt
+    return ['.nwt-chat .head', '.nwt-row.active'].every(selector => {
+      const mark = document.querySelector(selector + ' .nwt-mark[role="img"]')
+      return mark?.getAttribute('aria-label') === '内网通' && mark.title === '内网通' &&
+        mark.innerText === '通' && mark.offsetWidth === 16 && mark.offsetHeight === 16
+    })
   })()`), 'The open conversation and its selected row must both identify the native Neiwangtong peer')
   await command('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] })
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.nwt-row.active')).borderLeftWidth"), '2px')
@@ -301,6 +303,7 @@ try {
   await until(() => evaluate(`document.querySelector('.directory-toggle')?.getAttribute('aria-expanded') === 'false'`),
     'Compatible contacts should start in a collapsed directory section')
   assert.equal(await evaluate("document.querySelectorAll('.tree .nwt-row').length"), 0)
+  assert.equal(await evaluate("document.querySelector('.directory-toggle .nwt-mark')?.getAttribute('aria-hidden')"), 'true')
   await evaluate(`document.querySelector('.directory-toggle').click()`)
   await until(() => evaluate(`[...document.querySelectorAll('#compat-directory-members .nwt-row')].some(b => b.innerText.includes('Clipboard QA'))`),
     'Opening the compatible section did not reveal the peer')

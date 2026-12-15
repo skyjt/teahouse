@@ -108,9 +108,8 @@ header { margin-bottom: 8px; }
   gap: var(--msg-gap, 14px);
   padding: 10px 14px;
   margin-bottom: 6px;
-  border: 1px solid var(--line);
   border-radius: var(--r-control);
-  background: var(--bg-window);
+  background: var(--bg-chat);
 }
 .preview-bubble {
   max-width: 88%;
@@ -139,5 +138,10 @@ header { margin-bottom: 8px; }
 @media (max-width: 590px) {
   .accent-options button { padding: 6px 4px; }
   .chat-preview { padding: 8px; }
+}
+@media (max-height: 430px) {
+  header, .chat-preview { margin-bottom: 4px; }
+  .chat-preview { padding-block: 4px; }
+  .setting-line { min-height: 36px; padding-block: 1px; }
 }
 </style>

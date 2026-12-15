@@ -132,10 +132,36 @@ async function run() {
     console.log('[i18n-ui] 旧配置升级保留中文通过')
   } else {
     await waitFor(main, "document.querySelector('.conv') !== null")
+    // 英文标题宽度不同，切换页签时标题、搜索和首行的起点仍应固定。
+    const listLayout = async label => {
+      await main.webContents.executeJavaScript(`document.querySelector('.rail-btn[data-label="${label}"]').click()`)
+      await waitFor(main, `document.querySelector('.list-home h2')?.textContent.trim() === '${label}'`)
+      return main.webContents.executeJavaScript(`(() => {
+        const rect = selector => document.querySelector('.list-home ' + selector).getBoundingClientRect()
+        const title = rect('h2'), search = rect('.n-input'), first = rect('.tree-row')
+        const input = document.querySelector('.list-home input')
+        const hit = document.elementFromPoint(search.x + search.width / 2, search.y + search.height / 2)
+        if (!input.contains(hit)) throw Error('搜索输入框被遮挡')
+        return [title.x, title.y, title.height, search.x, search.y, search.height, first.x, first.y]
+      })()`)
+    }
+    const contacts = await listLayout('Contacts')
+    assert.deepEqual(await listLayout('File cabinet'), contacts, '通讯录与文件柜头部未对齐')
+    await main.webContents.executeJavaScript("document.querySelector('.rail-btn[data-label=\"Chats\"]').click()")
+    await waitFor(main, "document.querySelector('.conv') !== null")
+    const nameWeight = () => main.webContents.executeJavaScript("getComputedStyle(document.querySelector('.conv .conv-name')).fontWeight")
+    assert.equal(await nameWeight(), '400', '普通会话姓名使用常规字重')
     await main.webContents.executeJavaScript("document.querySelector('.conv').click()")
     await waitFor(main, "[...document.querySelectorAll('.system-line')].some(e => e.textContent.includes('Your contact sent a nudge'))")
     assert.equal(await main.webContents.executeJavaScript("document.querySelectorAll('.system-action').length"), 0)
     await waitFor(main, "document.querySelector('.composer-plus')?.getAttribute('aria-label') === 'Message tools'")
+    assert.equal(await nameWeight(), '700', '选中会话后加粗姓名')
+    const textStyles = await main.webContents.executeJavaScript(`['.msgs .bubble', '.input-area .input'].map(selector => {
+      const style = getComputedStyle(document.querySelector(selector))
+      return [style.fontSize, style.lineHeight, style.letterSpacing]
+    })`)
+    assert.deepEqual(textStyles[0], ['16px', '24px', 'normal'], '混排消息使用正常字距')
+    assert.deepEqual(textStyles[1], textStyles[0], '输入和发送后的字号、行高与字距一致')
     if (process.platform === 'linux') {
       // Linux 英文主窗也要让出完整的窗口按钮，并验证头像上沿没有被拖动区遮挡。
       const blocked = await main.webContents.executeJavaScript(`(() => {
@@ -169,6 +195,29 @@ async function run() {
     `)
     const settings = await waitWindow(() => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes('#/settings')))
     await waitFor(settings, "document.querySelector('.field-grid input')?.value === 'Test User'")
+    const profile = await settings.webContents.executeJavaScript(`(() => {
+      const rect = selector => document.querySelector(selector).getBoundingClientRect()
+      const face = document.querySelector('.avatar-preview .avatar-face')
+      return {
+        radius: getComputedStyle(face).borderTopLeftRadius,
+        titleOffset: rect('.sidebar-heading h2').top - rect('.page-head h1').top,
+        panelOffset: rect('.nav button').top - rect('.body .panel').top,
+        right: rect('.body .panel').right
+      }
+    })()`)
+    assert.equal(profile.radius, '25%', '独立设置窗口也使用与列表等比的圆角头像')
+    assert.equal(profile.titleOffset, 0, '两栏标题应对齐')
+    assert.equal(profile.panelOffset, 0, '导航首项和右侧面板应对齐')
+    await clickText(settings, '.nav button', 'Notifications')
+    await waitFor(settings, "document.querySelector('.nav button[aria-current] span')?.textContent === 'Notifications'")
+    assert.ok(await settings.webContents.executeJavaScript(`(() => {
+      const label = document.querySelector('.nav button[aria-current] span')
+      return label.scrollWidth <= label.clientWidth
+    })()`), '英文通知分组选中加粗后仍应完整显示')
+    await clickText(settings, '.nav button', 'About')
+    await waitFor(settings, "document.querySelector('.about-panel') !== null")
+    const aboutRight = await settings.webContents.executeJavaScript("document.querySelector('.about-panel').getBoundingClientRect().right")
+    assert.equal(aboutRight, profile.right, '切换到带滚动条的关于页时，面板右沿应保持不动')
     await clickText(settings, '.nav button', 'General')
     await waitFor(settings, "document.querySelector('.language-select') !== null")
     const extra = []

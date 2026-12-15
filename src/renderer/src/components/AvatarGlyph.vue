@@ -16,7 +16,7 @@ const src = computed(() => twemojiUrl(emojiToTwemojiCode(emoji.value)))
 
 <style scoped>
 .avatar-glyph {
-  /* 方形图标的对角线须短于头像直径，保留耳尖、角和尾巴。 */
+  /* 图标四周留白，避免圆角裁掉耳尖、角和尾巴。 */
   width: 70%;
   height: 70%;
   display: block;

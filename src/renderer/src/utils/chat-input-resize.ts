@@ -36,8 +36,17 @@ export function useChatInputResize(draft: Ref<string>) {
   const preferredHeight = ref(readStoredInputHeight())
   const autoHeight = ref(INPUT_MIN_H)
   const inputShellHeight = computed(() => Math.max(preferredHeight.value, autoHeight.value))
+  const multiline = computed(() => inputShellHeight.value >= INPUT_MIN_H + LINE_HEIGHT)
   let inputResizeMove: ((e: PointerEvent) => void) | null = null
   let inputResizeUp: (() => void) | null = null
+
+  function getEditor(): HTMLElement | null | undefined {
+    return inputShell.value?.querySelector<HTMLElement>('.input, .win7-chat-editor')
+  }
+
+  function focusEditor(): void {
+    getEditor()?.focus()
+  }
 
   watch(inputShell, (shell, _, cleanup) => {
     autoHeight.value = INPUT_MIN_H
@@ -55,7 +64,7 @@ export function useChatInputResize(draft: Ref<string>) {
       frame = requestAnimationFrame(() => {
         frame = undefined
         if (!draft.value && !composing) return
-        const editor = shell?.querySelector<HTMLElement>('.input, .win7-chat-editor')
+        const editor = getEditor()
         if (editor) autoHeight.value = contentHeight(editor)
       })
     }
@@ -141,5 +150,5 @@ export function useChatInputResize(draft: Ref<string>) {
     onKeydown: resizeByKey
   }))
   onScopeDispose(stopInputResize)
-  return { inputShellHeight, inputResizer, inputShell }
+  return { inputShellHeight, inputResizer, inputShell, multiline, focusEditor }
 }

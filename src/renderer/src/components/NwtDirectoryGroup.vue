@@ -19,8 +19,8 @@ const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
   <li class="compat-directory">
     <button type="button" class="tree-row group directory-toggle" :aria-expanded="expanded"
       aria-controls="compat-directory-members" @click="emit('toggle')">
-      <PantryIcon class="arrow" name="chevron-right" :size="14" />
-      <NwtMark :size="17" decorative />
+      <PantryIcon class="arrow" name="chevron-right" size="inline" />
+      <NwtMark decorative />
       <span class="g-label" :title="mode === 'ipmsg' ? tr('内网通与飞鸽联系人') : tr('内网通联系人')">
         {{ mode === 'ipmsg' ? tr('内网通与飞鸽') : tr('内网通') }}
       </span>

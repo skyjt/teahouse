@@ -105,7 +105,6 @@ function platformLabel(platform: PeerView['platform']): string {
       <header class="profile-hero">
         <AvatarMark
           class="avatar"
-          :class="{ off: !peer.online }"
           :avatar="peer.avatar"
           :avatar-hash="peer.avatarHash"
           :name="displayName"
@@ -197,7 +196,7 @@ function platformLabel(platform: PeerView['platform']): string {
 }
 .profile-sheet {
   width: min(600px, calc(100% - 48px));
-  margin: 50px auto 24px;
+  margin: var(--window-bar, 50px) auto 24px;
   align-self: flex-start;
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
@@ -215,18 +214,8 @@ function platformLabel(platform: PeerView['platform']): string {
 .avatar {
   width: 68px;
   height: 68px;
-  border-radius: 50%;
-  background: var(--primary);
-  color: var(--on-primary);
-  display: grid;
-  place-items: center;
   font-size: 24px;
-  font-weight: 600;
   flex-shrink: 0;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.34);
-}
-.avatar.off {
-  background: var(--offline);
 }
 .identity {
   min-width: 0;
@@ -239,7 +228,7 @@ function platformLabel(platform: PeerView['platform']): string {
   min-width: 0;
 }
 h2 {
-  font-size: 22px;
+  font-size: 20px;
   line-height: 1.25;
   font-weight: 600;
   color: var(--text-1);
@@ -339,14 +328,21 @@ h2 {
   color: var(--danger);
 }
 @container (max-width: 480px) {
-  .profile-sheet {
-    width: calc(100% - 24px);
-    margin-top: 40px;
-  }
-  .profile-hero {
-    padding: 16px;
-    align-items: flex-start;
-  }
+  .profile-sheet { width: calc(100% - 32px); }
+  .profile-hero { padding: 16px; }
+  .profile-section { margin-inline: 16px; }
+  .profile-actions { padding-inline: 16px; }
+}
+/* 缩放后高度更紧张，保留标签和值并排，避免把发消息按钮挤出首屏。 */
+@media (max-height: 600px) {
+  .profile-sheet { margin-bottom: 12px; }
+  .profile-hero { padding-block: 12px; }
+  .profile-section { padding-block: 12px; }
+  .section-head { margin-bottom: 8px; }
+  .info-list { gap: 8px; }
+}
+@container (max-width: 380px) {
+  .profile-hero { align-items: flex-start; }
   .identity-row h2 { max-width: 100%; }
   .identity-row {
     flex-direction: column;

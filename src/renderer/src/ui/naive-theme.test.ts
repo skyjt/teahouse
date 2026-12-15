@@ -51,7 +51,9 @@ describe('Naive UI 茶话间主题', () => {
       for (const [fg, bg] of [
         [foreground, common.primaryColor!], [common.placeholderColor!, common.inputColor!],
         [hex(css['bubble-mine-text']), css['bubble-mine']], [css['text-1'], css['bubble-peer']],
-        [css['rail-text'], css['rail-bg']], [css['rail-active'], css['rail-bg']]
+        [css['rail-text'], css['rail-bg']], [css['rail-active'], css['rail-bg']],
+        [css['nwt-text'], css['nwt-bg']], [css['primary-hover'], css['surface-selected']],
+        [css['text-3'], css['bg-list']], [css['text-2'], css['surface-selected']]
       ]) {
         const [low, high] = [luminance(fg), luminance(bg)].sort((a, b) => a - b)
         expect((high + 0.05) / (low + 0.05)).toBeGreaterThanOrEqual(4.5)

@@ -20,6 +20,7 @@ import { usePeersStore } from './stores/peers'
 import { useChatStore } from './stores/chat'
 import { useUpdateStore } from './stores/update'
 import GroupCreator from './components/GroupCreator.vue'
+import ListHeading from './components/ListHeading.vue'
 import PeerList from './components/PeerList.vue'
 import ConvList from './components/ConvList.vue'
 import ConversationFilterMenu from './components/ConversationFilterMenu.vue'
@@ -566,7 +567,7 @@ function onMainKeydown(event: KeyboardEvent): void {
   if (showGroupCreator.value || hasPopup) return
   event.preventDefault()
   if (history.value) closeHistory()
-  else if (searchQuery.value && event.target instanceof Element && event.target.closest('.list-home')) {
+  else if (tab.value !== 'cabinet' && searchQuery.value && event.target instanceof Element && event.target.closest('.list-home')) {
     searchQuery.value = ''
     globalInput.value?.focus()
   } else if (event.target instanceof HTMLElement && event.target.closest('.search-box')) event.target.blur()
@@ -832,15 +833,14 @@ onUnmounted(() => {
         :nwt-name="nwtChat?.name" :locate-nwt="nwtChatPane?.locate"
         @close="closeHistory" @located="showLocatedChat" />
       <div v-show="!history" class="list-home">
-      <header v-if="tab !== 'cabinet'" class="list-heading" data-window-drag>
-        <div v-if="tab === 'contacts'" class="directory-heading">
-          <h2>{{ tr('通讯录') }}</h2>
-          <span v-if="!searchQuery.trim()" class="online-count" :title="directoryCount">
-            {{ directoryOnline }}/{{ directoryTotal }} <span>{{ tr('在线') }}</span>
+      <ListHeading v-if="tab !== 'cabinet'" :compact="tab === 'chat'"
+        :title="tab === 'contacts' ? tr('通讯录') : tr('聊天')">
+        <template #summary>
+          <span v-if="!searchQuery.trim()" class="online-count" :title="directoryCount" data-window-drag>
+            {{ directoryOnline }}/{{ directoryTotal }} <span data-window-drag>{{ tr('在线') }}</span>
           </span>
-        </div>
-        <h2 v-else class="chat-heading">{{ tr('聊天') }}</h2>
-        <div class="search-box">
+        </template>
+        <template #default>
           <NInput
             ref="globalInput"
             v-model:value="searchQuery"
@@ -867,21 +867,23 @@ onUnmounted(() => {
             </template>
           </NInput>
           <span id="search-hint" hidden>{{ tr('搜索，支持首字母') }}</span>
-        </div>
-        <NwtGroupMenu v-if="nativeGroupsEnabled" @native="showGroupCreator = true" @compat="showNwtCreator = true" />
-        <NButton v-else-if="!nwtChat"
-          class="new-group"
-          size="small" quaternary
-          :title="tr('发起讨论组')"
-          :aria-label="tr('发起讨论组')"
-          @click="showGroupCreator = true"
-        >
-          <PantryIcon name="plus" :size="22" />
-        </NButton>
-        <ConversationFilterMenu v-if="tab === 'chat' && !searchQuery.trim()"
-          ref="filterMenu" v-model="conversationFilter" :counts="conversationList?.counts"
-          @focus-query="globalInput?.focus()" @focus-list="conversationList?.focusFirst()" />
-      </header>
+        </template>
+        <template #actions>
+          <NwtGroupMenu v-if="nativeGroupsEnabled" @native="showGroupCreator = true" @compat="showNwtCreator = true" />
+          <NButton v-else-if="!nwtChat"
+            class="new-group"
+            size="small" quaternary
+            :title="tr('发起讨论组')"
+            :aria-label="tr('发起讨论组')"
+            @click="showGroupCreator = true"
+          >
+            <PantryIcon name="plus" :size="22" />
+          </NButton>
+          <ConversationFilterMenu v-if="tab === 'chat' && !searchQuery.trim()"
+            ref="filterMenu" v-model="conversationFilter" :counts="conversationList?.counts"
+            @focus-query="globalInput?.focus()" @focus-list="conversationList?.focusFirst()" />
+        </template>
+      </ListHeading>
       <NwtGroupCreator v-if="showNwtCreator && nativeGroupsEnabled" :peers="nwt.directoryPeers"
         @created="openCreatedNwtGroup" @close="showNwtCreator = false" />
       <GroupCreator v-if="showGroupCreator" @created="showChat" @close="showGroupCreator = false" />
@@ -1031,7 +1033,6 @@ html[data-theme='dark'] .settings-scrim {
 }
 
 .shell {
-  --avatar-radius: min(25%, 9px);
   display: flex;
   height: 100%;
   min-height: 0;
@@ -1061,9 +1062,7 @@ html[data-theme='dark'] .settings-scrim {
   inset: -16px 0 100%;
 }
 .main-window.linux .rail { padding-top: 12px; }
-.main-window.linux .list-heading { padding-block: 16px; }
 .main-window.linux :deep(.history-head) { height: var(--window-bar); padding-top: 0; }
-.main-window.linux :deep(.cabinet-list) { padding-top: 6px; }
 
 /* 栏① 导航 */
 .rail {
@@ -1580,53 +1579,6 @@ html[data-theme='dark'] .settings-scrim {
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   white-space: nowrap;
-}
-.list-heading {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 2px;
-  padding: 40px 8px 21px 12px;
-}
-.chat-heading {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.directory-heading {
-  flex: 0 0 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.list-heading h2 {
-  flex: none;
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -.025em;
-  line-height: 1.2;
-}
-.search-box {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  margin-inline-end: 8px;
-}
-.search-box .search {
-  flex: 1;
-  min-width: 0;
-  background-color: var(--surface-hover);
-  color: var(--text-2);
-}
-.search-box .search:focus-within { box-shadow: 0 0 0 1px var(--primary); }
-.search-box :deep(.n-input__prefix) { margin-inline-end: 6px; }
-/* 选中筛选后按钮显示文字，窄栏优先给搜索输入和历史入口留空间。 */
-.list-heading:has(.filtered) .search-box { margin-inline-end: 2px; }
-@media (max-width: 960px) {
-  .list-heading:has(.filtered) :deep(.n-input__prefix) { display: none; }
 }
 .list-heading :deep(.new-group) {
   width: 32px;

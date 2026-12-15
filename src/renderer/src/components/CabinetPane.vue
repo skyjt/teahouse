@@ -172,9 +172,9 @@ onUnmounted(() => {
     <template v-if="cabinet.target.kind === 'mine'">
       <header class="head" data-window-drag>
         <span class="head-icon"><PantryIcon name="cabinet" size="action" /></span>
-        <span class="head-txt">
-          <span class="head-title" data-window-drag>{{ tr('我的文件柜') }}</span>
-          <span v-if="cabinet.settings" class="head-sub" data-window-drag>{{ cabinet.shareAudience }}</span>
+        <span class="head-txt" data-window-drag>
+          <span class="head-title pane-title truncate" data-window-drag>{{ tr('我的文件柜') }}</span>
+          <span v-if="cabinet.settings" class="head-sub truncate" data-window-drag>{{ cabinet.shareAudience }}</span>
         </span>
       </header>
       <CabinetMine />
@@ -189,15 +189,12 @@ onUnmounted(() => {
           :name="cabinetPeerName(cabinet.activePeer)"
           :presence="cabinet.activePeer.online ? 'online' : 'offline'"
         />
-        <span class="head-txt" :title="peerTitle">
-          <span class="head-title" data-window-drag>{{ peerTitle }}</span>
-          <span class="head-sub" data-window-drag>
-            {{ peerSubtitle }}
-            <template v-if="available">{{ tr('· 共 {0} 项', { 0: cabinet.total }) }}</template>
+        <span class="head-txt" :title="[peerTitle, peerSubtitle].filter(Boolean).join(' · ')" data-window-drag>
+          <span class="head-title pane-title truncate" data-window-drag>{{ peerTitle }}</span>
+          <span class="head-sub truncate" data-window-drag>{{ peerSubtitle }}</span>
+          <span v-if="available" class="perm" :class="cabinet.perm" data-window-drag>
+            {{ cabinet.canUpload ? tr('可下载和上传') : tr('可下载') }}
           </span>
-        </span>
-        <span v-if="available" class="perm" :class="cabinet.perm">
-          {{ cabinet.canUpload ? tr('可下载和上传') : tr('可下载') }}
         </span>
         <span v-if="available" class="choice-group seg-view" role="group" :aria-label="tr('视图')">
           <button
@@ -226,7 +223,7 @@ onUnmounted(() => {
           :disabled="cabinet.loading"
           @click="cabinet.load(cabinet.path)"
         >
-          <PantryIcon name="refresh" size="compact" />
+          <PantryIcon name="refresh" size="action" />
         </button>
       </header>
 
@@ -253,6 +250,7 @@ onUnmounted(() => {
               {{ c.name }}
             </button>
           </template>
+          <span v-if="available" class="item-count">{{ tr('· 共 {0} 项', { 0: cabinet.total }) }}</span>
         </div>
         <div v-if="cabinet.canUpload" class="actions tool-wrap" :data-tip="uploadHint">
           <NButton size="small" quaternary :aria-description="uploadHint" :disabled="cabinet.uploading" @click="cabinet.upload(true)">{{ tr('上传文件夹') }}</NButton>
@@ -475,21 +473,17 @@ onUnmounted(() => {
 @media (max-width: 900px) {
   .main-window.linux .head { gap: 6px; }
   .main-window.linux .head-title { font-size: 17px; }
-  .main-window.linux .perm { max-width: 9em; text-align: center; }
 }
 
-.head-avatar {
+.head-avatar, .head-icon {
   flex: none;
   width: var(--avatar-heading);
   height: var(--avatar-heading);
 }
 
 .head-icon {
-  flex: none;
   display: grid;
   place-items: center;
-  width: var(--avatar-heading);
-  height: var(--avatar-heading);
   border-radius: var(--radius-panel);
   background: var(--primary-weak);
   color: var(--primary);
@@ -498,29 +492,20 @@ onUnmounted(() => {
 .head-txt {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.head-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: -.02em;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .head-sub {
+  grid-column: 1;
   font-size: 12px;
   color: var(--text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .perm {
-  flex: none;
+  grid-area: 1 / 2 / 3;
+  align-self: center;
+  margin-inline-start: 10px;
   padding: 3px 9px;
   border-radius: 999px;
   font-size: 11.5px;
@@ -532,6 +517,18 @@ onUnmounted(() => {
 .perm.write {
   background: var(--primary-weak);
   color: var(--primary);
+}
+
+/* Linux 窗控占据标题栏右侧。窄窗将权限放在第二行，悬停仍能核对部门和状态。 */
+@media (max-width: 1024px) {
+  .main-window.linux .head-txt:has(.perm) .head-sub { display: none; }
+  .main-window.linux .perm {
+    grid-area: 2 / 1;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    font-size: var(--font-xs);
+  }
 }
 
 .seg-view { width: 68px; }
@@ -572,7 +569,7 @@ onUnmounted(() => {
   cursor: default;
 }
 
-.crumb-sep {
+.crumb-sep, .item-count {
   flex: none;
   color: var(--text-3);
   font-size: 13px;
@@ -580,20 +577,22 @@ onUnmounted(() => {
 
 .cols {
   flex: none;
-  height: 28px;
+  height: 30px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 12px 0 16px;
+  padding: 0 var(--pane-inset);
   border-bottom: 1px solid var(--line);
-  font-size: 11.5px;
-  color: var(--text-3);
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--text-2);
 }
 
 .pick-all {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 47px; /* 与下方复选框、间距和文件图标的总宽度一致。 */
   cursor: pointer;
 }
 
@@ -601,20 +600,24 @@ onUnmounted(() => {
   flex: 1;
 }
 
-.c-size {
+.c-size, .row-size {
   width: 76px;
   text-align: right;
 }
 
-.c-time {
+.c-time, .row-time {
   width: 104px;
   text-align: right;
 }
 
+/* 长列表出现滚动条时，表头和行的末两列仍共用右边线。 */
+.cols, .rows {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
 .rows {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px 6px;
 }
@@ -643,6 +646,8 @@ onUnmounted(() => {
 .row.picked {
   background: var(--surface-selected);
 }
+.row.picked:has(+ .row.picked) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.row.picked + .row.picked { border-top-left-radius: 0; border-top-right-radius: 0; }
 
 .row.cursor {
   box-shadow: inset 0 0 0 1px var(--primary);
@@ -679,16 +684,7 @@ onUnmounted(() => {
   flex: none;
   font-size: 12px;
   color: var(--text-3);
-  text-align: right;
   font-variant-numeric: tabular-nums;
-}
-
-.row-size {
-  width: 76px;
-}
-
-.row-time {
-  width: 104px;
 }
 
 .grid {

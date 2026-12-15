@@ -62,7 +62,7 @@ const detail = computed(() => {
       />
     </template>
     <template #source>
-      <NwtMark v-if="isNwtGroup(peer) || peer.client === 'nwt'" :group="isNwtGroup(peer)" :size="15" />
+      <NwtMark v-if="isNwtGroup(peer) || peer.client === 'nwt'" :group="isNwtGroup(peer)" />
       <small v-else-if="peer.client === 'unknown'" class="source" :title="tr('手动地址')">{{ tr('手动地址') }}</small>
       <small v-else class="source" :class="{ compact: identity }" title="IP Messenger" aria-label="IP Messenger">
         {{ identity ? 'IPM' : 'IP Messenger' }}

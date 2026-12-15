@@ -26,6 +26,9 @@ head { display: none; }
   --control-square-sm: 28px;
   --avatar-list: 36px;
   --avatar-heading: 40px;
+  /* 预览和裁剪框按列表头像等比放大，实际头像的圆角最多为 9px。 */
+  --avatar-corner: 25%;
+  --avatar-radius: min(var(--avatar-corner), 9px);
   /* 截图和看图工具条始终覆盖在不确定明暗的图像上。 */
   --media-toolbar: #202a38;
   --media-ink: #e6edf6;
@@ -60,6 +63,8 @@ head { display: none; }
   --danger-surface: #fcf0ef;
   --badge: #c73d4f;
   --on-badge: #fff;
+  --nwt-text: #a34a10;
+  --nwt-bg: #ffe9cf;
   --rail-bg: #f2f5fa;
   --rail-end: #e0e5ee;
   --rail-text: #435167;
@@ -107,6 +112,8 @@ html[data-theme='dark'] {
   --danger-surface: #392c32;
   --badge: #ec838b;
   --on-badge: #261a1c;
+  --nwt-text: #ffc182;
+  --nwt-bg: #553921;
   --rail-bg: #17283c;
   --rail-end: #112033;
   --rail-text: #dce7f6;
@@ -195,6 +202,16 @@ html[data-window='capture'] #app {
 
 button, input, textarea, select {
   font-family: inherit;
+}
+.pane-title {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 24px;
+}
+.truncate {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 ::selection {
   background: var(--surface-selected);

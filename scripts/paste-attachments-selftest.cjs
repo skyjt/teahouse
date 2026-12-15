@@ -119,6 +119,8 @@ async function run() {
   const choose = name => main.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.conv')).find(el => el.textContent.includes(${JSON.stringify(name)})).click()`)
   await choose('林小满')
   await until(() => main.webContents.executeJavaScript('!!document.querySelector("textarea.input")'), '聊天输入框')
+  // 在线名单分批推送。等界面同步后再测布局，避免离线提示在测量中途收起。
+  await until(() => main.webContents.executeJavaScript('!!document.querySelector(".head-avatar .is-online")'), '聊天窗口显示回环同事在线')
   main.setSize(1120, 800); main.show()
   const js = code => main.webContents.executeJavaScript(code)
   const count = () => js('document.querySelectorAll(".attachment-card").length')
@@ -150,12 +152,42 @@ async function run() {
     return r.width && r.height && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
       el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
   })`)
+  const checkComposer = async (height, withText = false) => {
+    await until(() => js(`document.querySelector('.input-bar').offsetHeight === ${height}`), `输入区高度 ${height}px`)
+    const layout = await js(`(() => {
+      const rect = selector => document.querySelector(selector).getBoundingClientRect()
+      const input = document.querySelector('textarea.input'), style = getComputedStyle(input)
+      const lastLine = rect('textarea.input').top + parseFloat(style.paddingTop) - input.scrollTop +
+        (input.value.split('\\n').length - 0.5) * parseFloat(style.lineHeight)
+      const plus = rect('.composer-plus'), send = rect('.send'), well = rect('.input-well')
+      const centers = ['.composer-plus svg', '.emoji-scope > button svg', '.send svg'].map(selector => {
+        const r = rect(selector)
+        return r.top + r.height / 2
+      })
+      const sendHit = document.querySelector('.send').contains(document.elementFromPoint(send.right + 3, send.top + send.height / 2))
+      return { sizes: [plus.width, plus.height, send.height], sendWidth: send.width, sendHit, centers, lastLine, middle: well.top + well.height / 2 }
+    })()`)
+    assert.ok(layout.sizes.every(size => Math.abs(size - 36) < 1), '加号和发送按钮同高')
+    assert.ok(withText ? layout.sendWidth > 37 : Math.abs(layout.sendWidth - 36) < 1, '仅带文字时加宽发送按钮')
+    assert.ok(layout.sendHit, '发送按钮缩小后边缘仍可点击')
+    if (height < 68) assert.ok(Math.abs(layout.lastLine - layout.middle) <= 1, '单行文字居中')
+    assert.ok(layout.centers.every(y => Math.abs(y - layout.lastLine) <= 1), `${height}px 输入区图标与末行文字对齐`)
+  }
   await click('.composer-plus')
   await until(() => js("document.activeElement.matches('.toolbar button')"), '键盘展开工具后聚焦可用操作')
   press('Escape')
   await until(() => js("document.activeElement.matches('.composer-plus') && !document.querySelector('.toolbar').offsetHeight"), '只关闭消息工具并恢复焦点')
+  await checkComposer(44)
+  await js("document.querySelector('.input-resizer').focus()")
+  press('Up')
+  await checkComposer(56)
+  await click('.input-well')
+  assert.ok(await js("document.activeElement.matches('textarea.input')"), '点击单行留白区域也能输入')
+  await js("document.querySelector('.input-resizer').focus()")
+  press('Down')
+  await checkComposer(44)
   await text('第一行\n第二行\n第三行')
-  await until(() => js("document.querySelector('.input-bar').offsetHeight === 92"), '三行草稿自动展开')
+  await checkComposer(92)
   for (const [trigger, panel] of [['.composer-plus', '.toolbar'], ['.emoji-scope > button', '.emoji-scope .panel']]) {
     await click(trigger)
     await until(() => js(`document.querySelector('${panel}')?.offsetHeight > 0`), '展开消息面板')
@@ -170,7 +202,7 @@ async function run() {
   await until(async () => await count() === 1, '首次按需加载附件列表')
   assert.equal((await records()).length, 0, '粘贴不得创建消息')
   await until(() => js('document.querySelector(".attachment-preview img")?.naturalWidth > 0'), '缩略图解码')
-  await until(() => js("document.querySelector('.input-bar').offsetHeight === 44"), '单行草稿恢复紧凑高度')
+  await checkComposer(44, true)
   await screenshot('01-image-preview')
   const pdfPath = path.join(directory, '项目方案.pdf'); fs.writeFileSync(pdfPath, Buffer.alloc(2048))
   await paste([{ name: '项目方案.pdf', path: pdfPath, size: 2048 }])

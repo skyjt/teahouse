@@ -24,19 +24,20 @@ describe('设置分组导航图标', () => {
     }
     expect(Array.from(settingsSource.matchAll(/icon: '(settings-[^']+)'/g), match => match[1])).toEqual(iconNames)
     expect(settingsSource).toContain(
-      '<SettingsNavIcon class="nav-icon" :name="item.icon" :size="22" />'
+      '<SettingsNavIcon class="nav-icon" :name="item.icon" :size="20" />'
     )
     expect(sharedIconSource).not.toContain("name === 'settings-profile'")
   })
 
-  it('图标与文字同一行并继承导航状态颜色', () => {
+  it('图标与文字同一行，普通图标弱化，当前项跟随选中文字颜色', () => {
     const navButtonRule = settingsSource.match(/\.nav button \{[\s\S]*?\n\}/)?.[0] ?? ''
-    const navIconRule = settingsSource.match(/\.nav-icon \{[\s\S]*?\n\}/)?.[0] ?? ''
 
     expect(navButtonRule).toContain('display: flex')
     expect(navButtonRule).toContain('align-items: center')
     expect(navButtonRule).toContain('gap: 9px')
-    expect(navIconRule).not.toContain('color:')
+    expect(navButtonRule).toContain('font-size: var(--font-md)')
+    expect(settingsSource).toMatch(/\.nav button:not\(\.on\) \.nav-icon \{[^}]*color: var\(--text-2\)/)
+    expect(iconSource).toContain('stroke: currentColor')
     expect(settingsSource).toMatch(/\.nav button\.on \{[^}]*color: var\(--primary-hover\)/)
   })
 

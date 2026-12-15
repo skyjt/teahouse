@@ -77,7 +77,7 @@ Filtering preserves the order of pinned and recent chats without opening any cha
 
 **Draft indicator.** Show Draft next to the latest message preview. Use the pencil icon when an unread badge and other flags compete for space. Keep draft contents private. Hovering over the indicator explains that quitting clears drafts.
 
-Regular and compatible chats use two lines, a minimum height of 64px and a 38px rounded square avatar. The first line shows the 15px display name, source mark, identity details and right-aligned time. Bold names indicate the active chat and unmuted unread chats. The second line keeps a 13px preview. A red @ signals a mention. Draft, pin, mute and unread indicators stay on the right. Muted counts use a neutral badge. Counts above 99 display as 99+.
+Regular and compatible chats use two lines, a minimum height of 64px and a 38px rounded square avatar. The first line shows the 15px display name, source mark, identity details and right-aligned time. Bold names indicate the active chat and unmuted unread chats. The 16px Neiwangtong badge shows a 12px “N” in English or “通” in Chinese. Its tooltip and accessible name distinguish people from groups. The second line keeps a 13px preview. A red @ signals a mention. Draft, pin, mute and unread indicators stay on the right. Muted counts use a neutral badge. Counts above 99 display as 99+.
 
 Local notes take precedence over nicknames. Show the department beside the name, falling back to team or company. For compatible contacts, show the group. If these details cannot distinguish people with the same name across sources, show the IP address. Narrow rows keep the end of an IPv4 address visible and expose its full value on hover. Contacts from different sources stay separate even with the same name or IP.
 
@@ -108,12 +108,12 @@ Ungrouped
 ```
 
 - The heading and each branch show online and total counts. The company, department and team levels are collapsible. Find colleagues focuses the search field.
-- Built-in animal icons sit centered at 70% of the avatar diameter so ears and horns stay inside the circle. Custom and Neiwangtong photos fill the circle from the center. Presence dots sit near the outer edge.
+- Avatars are rounded squares. Built-in animal icons use 70% of the width and height to keep ears and horns visible. Custom and Neiwangtong photos fill the frame from the center. Presence dots sit near the outer edge.
 - Online peers sort first. Presence dots sit on avatars. Offline peers use gray names and avatars. Duplicate names keep their IPs visible. Hover to verify details or use Tab to reveal a regular contact’s address.
 - A persistent search filters notes, nickname, organization, IP, and other contexts defined by requirements.
 - A single click opens the complete contact profile in the content pane. It includes avatar, note/display name, status, organization, IP, hostname, platform, last-seen time, local-note editing, and a Send message action.
 - A double click opens the private chat and triggers the secondary liveness probe.
-- A network icon and online count identify the Neiwangtong section above the organization tree. It starts collapsed and remembers its state during the session. Expand it to see people and group chats. Choose Manage to discover contacts or add addresses. Both directory types load 40 people at a time. Keyboard activation focuses the first new contact. Search opens a chat directly. Native Neiwangtong contacts show the custom photo published by their client, with their initial as the fallback.
+- A source badge and online count identify the Neiwangtong section above the organization tree. It starts collapsed and remembers its state during the session. Expand it to see people and group chats. Choose Manage to discover contacts or add addresses. Both directory types load 40 people at a time. Keyboard activation focuses the first new contact. Search opens a chat directly. Native Neiwangtong contacts show the custom photo published by their client, with their initial as the fallback.
 
 ## 5. Chat content
 
@@ -300,7 +300,7 @@ Bulk subnet entry (issue #10): Below the single-range scan field, an expandable 
 
 ### 8.1 Settings
 
-The 640×480 frameless Settings window lists Profile, General, Appearance, Notifications, Chats & files, Network, Shortcuts and About in the sidebar. Each 36px row has a 22px line icon with a 9px gap before the label. The selected row has an accent line on the left. The sidebar does not repeat avatar/nickname summary content.
+The 640×480 frameless Settings window lists Profile, General, Appearance, Notifications, Chats & files, Network, Shortcuts and About in the sidebar. The two 18px headings align, as do the first navigation item and the first panel. A stable scrollbar gutter keeps the panel width consistent across pages. Rows are 36px tall, or 32px when the viewport height is 430px or less. Each row has a 20px line icon with a 9px gap before the 14px label. The selected row uses the accent color for both the icon and the bold label. The sidebar does not repeat avatar/nickname summary content.
 
 | Section | Current controls |
 |---|---|
@@ -315,7 +315,11 @@ The 640×480 frameless Settings window lists Profile, General, Appearance, Notif
 
 **Settings → Appearance** follows General in the sidebar. Language remains under General. Changes to theme, accent, message spacing and font zoom take effect immediately. The live preview uses two sample messages without accessing real conversations. **Reset appearance** restores only Light, Mist blue, Standard spacing and 100% zoom. Spacing and fine rules separate settings groups. The selected navigation item uses the current accent.
 
-Avatar mode, theme, accent, send key, file cabinet view and table view share flat buttons with a 4px gap. Only the selected button gets a tinted background. Keyboard focus stays visible. Standard buttons are 32px high. Cabinet icons use 2px strokes on a 24px grid. The send key buttons show the platform key symbols directly. The theme selector pairs sun and moon icons with Light and Dark labels and responds to the left and right arrow keys. Avatar cropping uses a global circular preview, drag, multiplicative zoom, reset, bounded high-quality 192×192 WebP output, validation errors, focus restoration, and reduced-motion behavior.
+Avatar mode, theme, accent, send key, file cabinet view and table view share flat buttons with a 4px gap. Only the selected button gets a tinted background. Keyboard focus stays visible. Standard buttons are 32px high. Cabinet icons use 2px strokes on a 24px grid. The send key buttons show the platform key symbols directly. The theme selector pairs sun and moon icons with Light and Dark labels and responds to the left and right arrow keys.
+
+The Profile header indicates who can see the profile. The avatar preview is a rounded square, 56px wide or 48px in a short window. Two rows of ten animals align with the ten background colors. A check mark identifies the selected color. Initial mode shows just the colors. Presets apply immediately. Choosing a custom photo keeps the previous avatar until the user applies the crop.
+
+Profile and group photos share a rounded square crop preview. At 125% zoom the title and hint share a row, keeping the controls in view. Drag to reposition, zoom in increments, or reset to the centered view. Output remains a square 192×192 WebP. The dialog retains validation errors and restores focus when closed.
 
 Port inputs stay read-only until a modal explains that discovery, messaging, and file transfer require matching configurations and firewall policy. Confirmation unlocks one field, focuses/selects it, validates 1–65535 on blur, then relocks it.
 
@@ -343,15 +347,17 @@ Desktop file-manager semantics apply: single-click select, double-click enter, C
 
 Light with Mist blue is the default. Mist blue, Tea green and Graphite use primary colors `#416D9F`, `#08745E` and `#495768` in light mode, and `#86ADE0`, `#71D7B5` and `#C2CDDD` in dark mode.
 
-Both chat types use 15px message text, 1.55 line height and 13px horizontal bubble padding. Message spacing adjusts only vertical measurements. Values below are in CSS pixels.
+Chat, Contacts, File cabinet and Settings share 18px headings with a 24px line height. Narrow chat panels and narrow Linux cabinet windows use 17px headings. Contact profiles display the name at 20px.
+
+In both chat types, messages and the composer use 16px text with a 24px line height and normal letter spacing. Text bubbles have 16px of padding on each side. Message spacing adjusts only vertical measurements. Values below are in CSS pixels.
 
 | Message spacing | Regular row gap | Consecutive text gap | Vertical bubble padding |
 |---|---:|---:|---:|
 | Compact | 8 | 3 | 5 |
-| Standard (default) | 14 | 5 | 8 |
+| Standard (default) | 17 | 6 | 8 |
 | Relaxed | 20 | 7 | 11 |
 
-Conversation names use primary text, previews use `--text-2`, and timestamps and secondary indicators use `--text-3`. The following table uses light Mist blue.
+Names in Chats, Contacts and File cabinet use 15px text at weight 400. Selected names and unmuted unread chats use weight 700. Selected names use `--primary-hover`. Chat previews use `--text-2`. Timestamps and identity details use `--text-3`, switching to `--text-2` on hover or selection. The following table uses light Mist blue.
 
 | Token | Light value or role |
 |---|---|
@@ -376,7 +382,7 @@ Conversation names use primary text, previews use `--text-2`, and timestamps and
 
 With dark Mist blue, the window, list panel, chat and input backgrounds are `#171E29`, `#202A38`, `#18212B` and `#212C3A` respectively. Software rendering reduces shadow costs.
 
-Circular avatars, local line icons, file-type artwork, tray graphics, and brand art remain consistent across light/dark surfaces and supported operating systems.
+The 26px navigation rail icons and the File cabinet view share the same drawer and refresh shapes. The cabinet header uses a 22px refresh icon. Pins, muted bells and directory arrows use 16px icons.
 
 ## 10. Change record
 

@@ -1245,7 +1245,7 @@ async function sendDropped(paths: string[]): Promise<void> {
             :presence="peerOnline ? 'online' : 'offline'"
           />
           <span class="title-text">
-            <span class="title">{{ peerName }}</span>
+            <span class="title pane-title truncate">{{ peerName }}</span>
             <span v-if="subtitle?.text" class="subtitle">{{ subtitle.text }}</span>
           </span>
         </button>
@@ -1314,7 +1314,7 @@ async function sendDropped(paths: string[]): Promise<void> {
           :icon-size="26"
         />
         <span class="title-text" :title="peerName" data-window-drag>
-          <span class="title">{{ peerName }}</span>
+          <span class="title pane-title truncate">{{ peerName }}</span>
           <span v-if="isGroup" class="subtitle">{{ tr('{0} 位成员', { 0: group?.members.length ?? 0 }) }}</span>
         </span>
       </template>

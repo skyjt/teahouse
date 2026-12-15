@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import SharedNavGlyph from './SharedNavGlyph.vue'
 
 const iconSizes = { action: 22, compact: 18, inline: 16 } as const
 const props = withDefaults(
@@ -229,9 +230,7 @@ const pixels = computed(() => typeof props.size === 'number' ? props.size : icon
       <path d="M5.5 17.8 6.4 14l8-8 3.2 3.2-8 8-4.1.6Z" />
       <path d="m12.9 7.5 3.2 3.2" />
     </g>
-    <g v-else-if="name === 'refresh'">
-      <path d="M20 4v5.2h-5.2m5-.2A8 8 0 0 0 5.1 7.2M4 20v-5.2h5.2m-5 .2a8 8 0 0 0 14.7 1.8" />
-    </g>
+    <SharedNavGlyph v-else-if="name === 'cabinet' || name === 'refresh'" :name="name" />
     <g v-else-if="name === 'chevron-up'">
       <path d="m5.8 15.1 6.2-6.2 6.2 6.2" />
     </g>
@@ -256,11 +255,6 @@ const pixels = computed(() => typeof props.size === 'number' ? props.size : icon
     </g>
     <g v-else-if="name === 'external'">
       <path d="M14 4h6v6m0-6-9 9m-.8-7.5H6a2 2 0 0 0-2 2V18a2 2 0 0 0 2 2h10.5a2 2 0 0 0 2-2v-4.2" />
-    </g>
-    <!-- 文件柜（决议 #283）：带提手的收纳箱，与主导航使用同一轮廓 -->
-    <g v-else-if="name === 'cabinet'">
-      <path d="m3.1 8 2.6-4.2h12.6L20.9 8v10.3a1.9 1.9 0 0 1-1.9 1.9H5a1.9 1.9 0 0 1-1.9-1.9Z" />
-      <path d="M3.4 8.6h17.2m-11.2 4.8h5.2" />
     </g>
     <g v-else-if="name === 'list'" stroke-width="2">
       <path d="M4 6h.1M9 6h11M4 12h.1M9 12h11M4 18h.1M9 18h11" />

@@ -47,12 +47,17 @@ describe('自定义头像渲染入口', () => {
     expect(groupAvatar).not.toContain('`pantry-avatar://${')
   })
 
-  it('主窗口列表、会话标题和消息使用同一圆角，在线状态点不受裁切', () => {
-    const main = readFileSync(new URL('../App.vue', import.meta.url), 'utf8')
-    expect(main).toMatch(/\.shell\s*\{[^}]*--avatar-radius:\s*min\(25%, 9px\)/)
+  it('主窗口、独立设置窗口和裁剪弹窗共用头像圆角，在线状态点不受裁切', () => {
+    const tokens = readFileSync(new URL('../styles/tokens.css', import.meta.url), 'utf8')
+    expect(tokens).toMatch(/:root\s*\{[^}]*--avatar-corner:\s*25%/)
+    expect(tokens).toContain('--avatar-radius: min(var(--avatar-corner), 9px)')
     for (const component of [avatarMark, groupAvatar]) {
-      expect(component).toContain('border-radius: var(--avatar-radius, 50%)')
+      expect(component).toContain('border-radius: var(--avatar-radius)')
     }
+    expect(settings).toMatch(/\.avatar-preview\s*\{[^}]*--avatar-radius: var\(--avatar-corner\)/)
+    expect(settings).toMatch(/\.avatar-choice[^{]*\{[^}]*border-radius: var\(--avatar-radius\)/)
+    expect(crop).toMatch(/\.crop-frame\s*\{[^}]*border-radius: var\(--avatar-corner\)/)
+    expect(crop).not.toContain('圆形区域')
     expect(avatarMark).toMatch(/\.avatar-face\s*\{[^}]*overflow: hidden;[^}]*border-radius: inherit/)
     expect(avatarMark).not.toMatch(/\.avatar-mark\s*\{[^}]*overflow: hidden/)
     for (const file of ['chat-surface', 'message-surface']) {
@@ -87,6 +92,8 @@ describe('自定义头像渲染入口', () => {
     expect(settings).toContain("v-if=\"avatarMode !== 'custom'\"")
     expect(settings).toContain("v-if=\"avatarMode === 'animal'\"")
     expect(settings).toContain('背景颜色')
+    expect(settings).toContain(':aria-pressed="selectedAvatarEmoji === idx"')
+    expect(settings).toContain(':aria-pressed="selectedAvatarColor === idx"')
     expect(settings).toContain('上传图片')
     expect(settings).toContain('@click="pickCustomAvatar"')
     expect(settings).toContain("avatarMode.value === 'initial'")
