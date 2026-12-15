@@ -2,17 +2,19 @@ import { createSocket, type Socket as UdpSocket } from 'node:dgram'
 import { createServer, type Server } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NwtSession } from './nwt'
-import { bindLoopbackPeer } from './test/loopback-peer'
+import { afterLoopbackClose, bindLoopbackPeer } from './test/loopback-peer'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn() })
 
-function closeUdp(socket: UdpSocket): Promise<void> {
-  return new Promise(resolve => socket.close(() => resolve()))
+async function closeUdp(socket: UdpSocket): Promise<void> {
+  await new Promise<void>(resolve => socket.close(() => resolve()))
+  await afterLoopbackClose()
 }
 
-function closeTcp(server: Server): Promise<void> {
-  return new Promise(resolve => server.close(() => resolve()))
+async function closeTcp(server: Server): Promise<void> {
+  await new Promise<void>(resolve => server.close(() => resolve()))
+  await afterLoopbackClose()
 }
 
 // Windows may hand UDP a port excluded for TCP. Probe both transports on 127.0.0.1
@@ -75,7 +77,7 @@ describe('legacy compatibility atomic startup', () => {
     await closeUdp(probe)
 
     await session.setEnabled(true)
-    expect(session.snapshot()).toMatchObject({ running: true, error: '' })
+    expect(session.snapshot(), session.enableIssue()).toMatchObject({ running: true, error: '' })
     expect(session.enableIssue()).toBeUndefined()
     await session.setEnabled(false)
     expect(session.snapshot().running).toBe(false)
@@ -96,7 +98,7 @@ describe('legacy compatibility atomic startup', () => {
     await closeUdp(probe)
     await closeTcp(blocker)
     await session.setEnabled(true)
-    expect(session.snapshot()).toMatchObject({ running: true, error: '' })
+    expect(session.snapshot(), session.enableIssue()).toMatchObject({ running: true, error: '' })
     expect(session.enableIssue()).toBeUndefined()
   })
 
@@ -113,7 +115,7 @@ describe('legacy compatibility atomic startup', () => {
     expect(session.enableIssue()).toBe('compat-start-failed')
 
     await session.setEnabled(true)
-    expect(session.snapshot()).toMatchObject({ running: true, error: '' })
+    expect(session.snapshot(), session.enableIssue()).toMatchObject({ running: true, error: '' })
     expect(session.enableIssue()).toBeUndefined()
   })
 })
