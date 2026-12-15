@@ -21,8 +21,8 @@ const { opening, openFailed, open } = useImagePreview(() => props.viewerId)
   <span v-else role="status">{{ tr(error || '图片已从预览缓存移除') }}</span>
 </template>
 <style scoped>
-/* Constrain the whole thumbnail so intrinsic image width cannot shift sent photos inward. */
-.nwt-image-frame { width: fit-content; min-width: 0; max-width: min(100%, 280px); }
+/* 用固定上限参与消息列的固有宽度计算，避免回执按大图原宽排版。窄窗由 fit-content 和内部的 100% 收缩。 */
+.nwt-image-frame { width: fit-content; min-width: 0; max-width: 280px; }
 .inline-image { display: flex; justify-content: flex-start; min-width: 0; max-width: 100%; border: 0; margin: 0; padding: 0; background: transparent; border-radius: 8px; cursor: zoom-in; }
 .inline-image.mine { justify-content: flex-end; }
 .inline-image img { display: block; width: auto; height: auto; min-width: 0; max-width: 100%; max-height: 280px; border-radius: inherit; outline: 1px solid var(--image-edge); outline-offset: -1px; }

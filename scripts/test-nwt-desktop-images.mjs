@@ -431,13 +431,22 @@ try {
       const mine = row.classList.contains('mine')
       const rowBounds = row.getBoundingClientRect()
       const photo = img.getBoundingClientRect()
+      const stack = row.querySelector('.message-stack').getBoundingClientRect()
+      const receipt = row.querySelector('.text-receipt .pantry-icon')?.getBoundingClientRect()
       return [{ mine, edgeGap: Math.abs(mine ? rowBounds.right - photo.right : photo.left - rowBounds.left),
+        stackGap: photo.left - stack.left, receiptGap: receipt && photo.left - receipt.right,
+        rowGap: parseFloat(getComputedStyle(row).columnGap),
         width: photo.width, height: photo.height, aspect: img.naturalWidth / img.naturalHeight }]
     })
     return measured.some(x => x.mine && x.aspect === 1920 / 1500) && measured.some(x => !x.mine && x.aspect === 1920 / 1500) && measured
   })()`), 'Both directions must render compatibility thumbnails')
   for (const image of alignment) {
     assert.ok(image.edgeGap <= 1, 'Thumbnail must align to the message side: ' + JSON.stringify(image))
+    if (image.mine) {
+      assert.ok(Math.abs(image.stackGap) <= 1, 'Sent thumbnail must not reserve unused width: ' + JSON.stringify(image))
+      if (image.receiptGap != null) assert.ok(Math.abs(image.receiptGap - image.rowGap) <= 1,
+        'Receipt must be next to the visible thumbnail: ' + JSON.stringify(image))
+    }
     assert.ok(image.width <= 281 && image.height <= 281, 'Thumbnail must fit its bounds')
     assert.ok(Math.abs(image.width - image.height * image.aspect) <= 1, 'Thumbnail must preserve its aspect ratio')
   }

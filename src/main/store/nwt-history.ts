@@ -45,12 +45,14 @@ export class NwtHistory {
   private revisions = new Map<string, number>()
   private editRevisions = new Map<string, number>()
   private entries?: NwtHistoryEntry[]
+  private unreadTotal?: number
   private profiles = new Map<string, string>()
   private statements = new Map<string, Statement<unknown[]>>()
 
   constructor(
     private db: AppDatabase,
-    readonly mode: NwtMode
+    readonly mode: NwtMode,
+    private readonly onIncoming?: (mode: NwtMode, message: NwtMessage) => void
   ) {}
 
   recoverInterrupted(): void {
@@ -96,6 +98,7 @@ export class NwtHistory {
   }
 
   invalidate(): void {
+    this.unreadTotal = undefined
     this.profiles.clear()
     this.revisions.clear()
     this.editRevisions.clear()
@@ -119,6 +122,7 @@ export class NwtHistory {
       delete profile.profilePending
       delete profile.presencePending
       delete profile.chatConnected
+      delete profile.supportsDirectFile
       delete profile.nativeOnly
     }
     const signature = JSON.stringify(profile)
@@ -133,7 +137,11 @@ export class NwtHistory {
         WHERE profile<>excluded.profile OR opened<excluded.opened OR (excluded.opened>0 AND hidden<>0)`
       ).run(this.mode, key, json, time)
       this.profiles.set(key, signature)
-      if (result.changes) { this.entries = undefined; this.revision++ }
+      if (result.changes) {
+        if (opened) this.unreadTotal = undefined
+        this.entries = undefined
+        this.revision++
+      }
     })
   }
 
@@ -150,7 +158,11 @@ export class NwtHistory {
     return this.io(false, () => {
       const changed = this.sql(`UPDATE nwt_contacts SET ${setting}=? WHERE mode=? AND key=?`)
         .run(Number(enabled), this.mode, key).changes
-      if (changed) { this.entries = undefined; this.revision++ }
+      if (changed) {
+        if (setting === 'hidden') this.unreadTotal = undefined
+        this.entries = undefined
+        this.revision++
+      }
       return changed > 0
     })
   }
@@ -160,7 +172,7 @@ export class NwtHistory {
   }
 
   add(m: NwtMessage, live = true): void {
-    this.io(undefined, () =>
+    const inserted = this.io(false, () =>
       this.db.transaction(() => {
         const result = this.sql(
           `INSERT INTO nwt_messages(mode,conversation,id,received,transient,payload) VALUES(?,?,?,?,?,?)
@@ -173,7 +185,7 @@ export class NwtHistory {
           Number(!!isTransient(m)),
           JSON.stringify(m)
         )
-        if (!result.changes) return
+        if (!result.changes) return false
         if (live && m.state === 'received') {
           this.sql('UPDATE nwt_contacts SET hidden=0 WHERE mode=? AND key=? AND hidden=1').run(this.mode, nwtMessageKey(m))
         }
@@ -187,8 +199,14 @@ export class NwtHistory {
             )
         }
         this.changed(nwtMessageKey(m), 'append')
+        return true
       })()
     )
+    // 仅新入库的实收消息触发提醒。导入、重传和图片/文件状态更新均不重复提醒。
+    if (inserted && m.state === 'received') {
+      this.unreadTotal = undefined
+      if (live) this.onIncoming?.(this.mode, m)
+    }
   }
 
   update(m: NwtMessage, savedPath?: string): void {
@@ -234,6 +252,7 @@ export class NwtHistory {
     this.io(undefined, () => {
       const m = this.get(id)
       this.sql('DELETE FROM nwt_messages WHERE mode=? AND id=?').run(this.mode, id)
+      if (m?.state === 'received') this.unreadTotal = undefined
       if (m) this.changed(nwtMessageKey(m), 'edit')
     })
   }
@@ -252,9 +271,23 @@ export class NwtHistory {
           row.seq
         ).changes
       ) {
+        this.unreadTotal = undefined
         this.entries = undefined
         this.revision++
       }
+    })
+  }
+
+  /** 后台窗口暂停拉取会话列表。直接用未读索引统计，避免传输进度、在线状态变化时重读消息。 */
+  unreadCount(): number {
+    if (this.unreadTotal !== undefined) return this.unreadTotal
+    return this.io(0, () => {
+      const row = this.sql(`
+        SELECT sum((SELECT count(*) FROM nwt_messages
+          WHERE mode=c.mode AND conversation=c.key AND received=1 AND seq>c.read_seq)) AS total
+        FROM nwt_contacts c WHERE c.mode=? AND c.hidden=0
+      `).get(this.mode) as { total: number | null }
+      return (this.unreadTotal = row.total ?? 0)
     })
   }
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 const crop = readFileSync(new URL('../components/AvatarCropDialog.vue', import.meta.url), 'utf8')
 const avatarMark = readFileSync(new URL('../components/AvatarMark.vue', import.meta.url), 'utf8')
+const avatarGlyph = readFileSync(new URL('../components/AvatarGlyph.vue', import.meta.url), 'utf8')
 const groupAvatar = readFileSync(new URL('../components/GroupAvatar.vue', import.meta.url), 'utf8')
 const settings = readFileSync(new URL('../SettingsApp.vue', import.meta.url), 'utf8')
 const groupPanel = readFileSync(new URL('../components/GroupPanel.vue', import.meta.url), 'utf8')
@@ -44,6 +45,25 @@ describe('自定义头像渲染入口', () => {
     expect(groupAvatar).toContain("import { avatarImageUrl } from '../../../shared/avatar-url'")
     expect(avatarMark).not.toContain('`pantry-avatar://${')
     expect(groupAvatar).not.toContain('`pantry-avatar://${')
+  })
+
+  it('动物图标在预览和列表中完整落在圆内，不继承照片的铺满样式', () => {
+    expect(settings).toContain('<AvatarGlyph')
+    expect(avatarMark).toContain('<AvatarGlyph')
+    // Vue 会把父组件的 scoped 样式也应用到子组件的根 img。
+    expect(avatarMark).not.toMatch(/\.avatar-face\s*>?\s*img\s*\{/)
+    const glyph = avatarGlyph.match(/\.avatar-glyph\s*\{([^}]*)\}/)?.[1] ?? ''
+    const width = Number(glyph.match(/width:\s*([\d.]+)%/)?.[1])
+    const height = Number(glyph.match(/height:\s*([\d.]+)%/)?.[1])
+    expect(glyph).toContain('object-fit: contain')
+    expect(width).toBe(height)
+    expect(Math.hypot(width, height)).toBeLessThanOrEqual(100)
+  })
+
+  it('非方形联系人照片固定在头像网格内居中铺满', () => {
+    expect(avatarMark).toMatch(/<img\s+[^>]*class="avatar-photo"/)
+    expect(avatarMark).toMatch(/\.avatar-face\s*\{[^}]*grid-template:\s*100% \/ 100%/)
+    expect(avatarMark).toMatch(/\.avatar-photo\s*\{[^}]*object-fit:\s*cover/)
   })
 
   it('设置页按动物、首字和自定义模式分别展示对应选项', () => {

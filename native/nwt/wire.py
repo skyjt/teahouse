@@ -67,6 +67,14 @@ def user_face(element):
     return None
 
 
+def active_send(root):
+    """A partial profile change can omit ACTIVE_SEND. Only a single explicit 1 opts in."""
+    flags = root.findall("INFO/ACTIVE_SEND") + root.findall("ACTIVE_SEND")
+    if not flags:
+        return None
+    return len(flags) == 1 and len(flags[0]) == 0 and flags[0].text == "1"
+
+
 def fields(**values):
     return "".join("<{0}>{1}</{0}>".format(k, escape(str(v))) for k, v in values.items())
 

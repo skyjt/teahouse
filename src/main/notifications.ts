@@ -1,6 +1,7 @@
 import { tr } from '../i18n'
 import { posix, win32 } from 'node:path'
 import type { MessageView } from '../shared/ipc'
+import { nwtMessageKey, nwtNoticeText, type NwtMessage } from '../shared/nwt'
 import { emojiSafePlainText } from '../shared/compat-emoji'
 import { pkLabel } from '../shared/pk'
 
@@ -37,12 +38,38 @@ export function notificationIconPath(input: NotificationIconPathInput): string |
 
 export function messageNotificationPreview(msg: MessageView, hidePreview: boolean): string {
   if (hidePreview) return tr('收到一条新消息')
+  return preview(mediaPreviewText(msg) ?? msg.text)
+}
 
-  const raw = mediaPreviewText(msg) ?? msg.text
+function preview(raw: string): string {
   const clean = emojiSafePlainText(raw.trim(), tr('[表情]')).trim() || tr('收到一条新消息')
   return clean.length > MAX_NOTIFICATION_BODY_CHARS
     ? `${clean.slice(0, MAX_NOTIFICATION_BODY_CHARS)}…`
     : clean
+}
+
+function nwtPreview(msg: NwtMessage): string {
+  if (msg.file) return tr('[文件] {0}', { 0: msg.file.name })
+  if (msg.notice) return tr(nwtNoticeText[msg.notice])
+  if (!msg.parts?.length) return msg.text
+  return msg.parts.map(part => {
+    if (part.kind === 'text') return part.text
+    return part.kind === 'image' || part.image ? tr('[图片]') : tr('[不支持的内容]')
+  }).join('')
+}
+
+export function nwtNotificationOptions(input: {
+  msg: NwtMessage
+  contactName?: string
+  hidePreview: boolean
+  silent: boolean
+}): IncomingNotificationOptions {
+  const { msg, contactName, hidePreview, silent } = input
+  const group = nwtMessageKey(msg).startsWith('group:')
+  const sender = msg.sender?.trim() || msg.ip || tr('新成员')
+  const title = contactName?.trim() || (group ? tr('讨论组') : sender)
+  const content = hidePreview ? tr('收到一条新消息') : preview(nwtPreview(msg))
+  return { title, body: group && !hidePreview ? `${sender}：${content}` : content, silent }
 }
 
 export function incomingNotificationOptions(input: IncomingNotificationInput): IncomingNotificationOptions {

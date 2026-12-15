@@ -82,7 +82,14 @@ def receive_chunks(sock, fid, size, deadline=None):
         yield b[88:]
 
 
-def serve_stream(sock, stream, fid, size, mtime):
+def checked_source(task):
+    info = os.fstat(task["stream"].fileno())
+    if info.st_size != task["size"] or info.st_mtime_ns != task["mtime"]:
+        raise OSError("source changed")
+    return info
+
+
+def serve_stream(sock, stream, fid, size, mtime, task=None):
     sock.sendall(packet(2, 108, fid, size, mtime))
     key, offset = struct.unpack_from("!QQ", frame(sock, 3, 108), 40)
     if key != fid or offset > size:
@@ -97,6 +104,8 @@ def serve_stream(sock, stream, fid, size, mtime):
         b[100:] = part
         sock.sendall(b)
         offset += len(part)
+        if task is not None:
+            task["transferred"] = offset
 
 
 def number(value):
@@ -120,11 +129,22 @@ def filename(name):
     )
 
 
-def direct_directory(value):
+def direct_filename(name):
+    return (
+        not PureWindowsPath(name).is_reserved()
+        and not name.startswith(".") and not name.endswith((".", " "))
+        and not any(c in '<>"|?*' for c in name)
+    )
+
+
+def direct_directory(value, *, create=False):
     if not isinstance(value, str) or not Path(value).is_absolute():
         return None
     try:
         selected = Path(value)
+        # Only create the app's default folder, never recreate a missing custom location.
+        if create is True:
+            selected.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = selected.lstat()
         if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             return None
@@ -132,6 +152,10 @@ def direct_directory(value):
         return folder if folder != folder.parent and os.access(folder, os.W_OK | os.X_OK) else None
     except (OSError, RuntimeError, ValueError):
         return None
+
+
+def configured_directory(conf):
+    return direct_directory(conf.get("directReceiveDir"), create=conf.get("createDirectDir"))
 
 
 def publish_in_directory(temp, name, dir_fd):
@@ -166,12 +190,12 @@ def publish_direct(temp, dest, dir_fd):
 
 
 class Files:
-    def __init__(self, bind, emit, signal, direct_dir=None):
+    def __init__(self, bind, emit, signal):
         self.emit, self.signal = emit, signal
         self.bind = bind
         self.tasks, self.workers = {}, set()
         self.pictures = {}
-        self.direct_dir = direct_directory(direct_dir)
+        self.direct_dir = None
         self.lock = threading.RLock()
         self.events = queue.Queue()
         self.limit = threading.BoundedSemaphore(12)
@@ -215,6 +239,19 @@ class Files:
         t["state"] = state
         saved = {"savedName": Path(t["savedPath"]).name, "savedPath": t["savedPath"]} if state == "saved" else {}
         self.emit("fileState", key=t["key"], state=state, **saved)
+
+    def report_progress(self, t, now, final=False):
+        # Workers only replace a byte count. Coalesce it on the endpoint thread
+        # instead of adding a pipe message (or a queue entry) for every chunk.
+        done = t.get("transferred")
+        if done is None:
+            return
+        if "reported" not in t:
+            self.emit("fileProgress", key=t["key"], transferred=0)
+            t.update(reported=0, reportDue=now + 0.25)
+        if done > t["reported"] and (final or now >= t["reportDue"]):
+            self.emit("fileProgress", key=t["key"], transferred=done)
+            t.update(reported=done, reportDue=now + 0.25)
 
     def end(self, t, state):
         self.tasks.pop(t["key"], None)
@@ -350,11 +387,7 @@ class Files:
                 self.op(t, True, 3)
                 return
             t["port"] = port
-            t["safeDirectName"] = (
-                ".." not in PureWindowsPath(remote_name).parts and not PureWindowsPath(name).is_reserved()
-                and not name.startswith(".") and not name.endswith((".", " "))
-                and not any(c in '<>"|?*' for c in name)
-            )
+            t["safeDirectName"] = ".." not in PureWindowsPath(remote_name).parts and direct_filename(name)
             self.tasks[t["key"]] = t
             self.initial(t)
 
@@ -365,6 +398,8 @@ class Files:
             self.limit.release()
             return "network"
         t["direct"] = automatic
+        t["transferred"] = 0
+        t.pop("reported", None)
         self.state(t, "saving")
         threading.Thread(target=self.pull, args=(t, dest, directory_identity), daemon=True).start()
         return "ok"
@@ -400,6 +435,26 @@ class Files:
                 return "ok"
             return "disabled"
 
+    def request_direct(self, key, permitted):
+        with self.lock:
+            t = self.tasks.get(key) if isinstance(key, str) else None
+            if (not t or t["direction"] != "out" or t["state"] != "waiting" or t["sock"]
+                    or "transferred" in t or time.monotonic() >= t["expires"] or not t["stream"]):
+                return "file-unavailable"
+            if (t.get("direct") or t["size"] > MAX_DIRECT_BYTES or not direct_filename(t["name"])
+                    or not permitted(t["uid"], t["ip"])):
+                return "direct-unavailable"
+            try:
+                checked_source(t)
+            except (OSError, ValueError):
+                return "file-unavailable"
+            # Upgrade the outstanding offer in place. A failed send is retryable
+            # and never consumes the ordinary offer or opens another stream.
+            if not self.op(t, False, 2):
+                return "network"
+            t["direct"] = True
+            return "ok"
+
     def operate(self, uid, cmd, root, ip):
         task = number(root.findtext("TASK_ID", ""))
         direction = "out" if cmd == 1011 else "in"
@@ -410,10 +465,14 @@ class Files:
                 return
             if cmd == 1010 and root.tag == "X_OPERATE_SEND_FILE" and op == "2":
                 # Classic 3.4.3055 sends this follow-up only after the sender clicks 主动发送.
-                if (t["state"] == "offered" and t["safeDirectName"] and "directToken" not in t
+                if (self.direct_dir and t["state"] == "offered" and t["safeDirectName"]
+                        and t["size"] <= MAX_DIRECT_BYTES and "directToken" not in t
                         and len(root.findall("OP")) == 1 and len(root.findall("TASK_ID")) == 1):
                     t["directToken"] = secrets.token_hex(16)
                     self.emit("directFileRequest", uid=uid, key=t["key"], token=t["directToken"])
+            elif cmd == 1011 and op == "2" and t["state"] == "waiting":
+                # The receiver may have accepted manually before the TCP request arrives.
+                t.setdefault("transferred", 0)
             elif op in ("1", "3"):
                 self.end(t, "declined" if direction == "out" and op == "3" else "cancelled")
 
@@ -476,10 +535,9 @@ class Files:
                 t = match
                 t["sock"] = sock
                 f = t["stream"]
-                s = os.fstat(f.fileno())
-                if s.st_size != t["size"] or s.st_mtime_ns != t["mtime"]:
-                    raise OSError("source changed")
-            serve_stream(sock, f, fid, t["size"], max(0, int(s.st_mtime)))
+                s = checked_source(t)
+                t["transferred"] = 0
+            serve_stream(sock, f, fid, t["size"], max(0, int(s.st_mtime)), t)
             with self.lock:
                 if self.tasks.get(t["key"]) is t:
                     t["state"] = "served"
@@ -523,7 +581,7 @@ class Files:
                     fd, temp = tempfile.mkstemp(prefix=".teahouse-nwt-", dir=dest.parent)
                 with os.fdopen(fd, "wb") as output:
                     for chunk in receive_chunks(sock, t["fid"], size, deadline):
-                        output.write(chunk)
+                        t["transferred"] += output.write(chunk)
                 with self.lock:
                     if self.tasks.get(t["key"]) is not t or self.closed:
                         return
@@ -553,6 +611,7 @@ class Files:
 
     def tick(self):
         with self.lock:
+            now = time.monotonic()
             while not self.events.empty():
                 t, state = self.events.get_nowait()
                 if self.tasks.get(t["key"]) is not t:
@@ -562,10 +621,14 @@ class Files:
                     self.op(t, True, 1)
                     self.state(t, "failed")
                 else:
+                    if state in ("saved", "served"):
+                        self.report_progress(t, now, final=True)
                     self.end(t, state)
             for t in list(self.tasks.values()):
-                if t["expires"] < time.monotonic() and not t["sock"] and t["state"] != "saving":
+                if t["expires"] < now and not t["sock"] and t["state"] != "saving":
                     self.end(t, "expired")
+                elif t["state"] in ("waiting", "saving"):
+                    self.report_progress(t, now)
             for fid in [fid for fid, p in self.pictures.items() if p["expires"] <= time.monotonic()]:
                 del self.pictures[fid]
             try:

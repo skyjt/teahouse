@@ -58,7 +58,7 @@ def fixture_png(width=1024, height=110):
 
 
 class Client:
-    def __init__(self, address, other, discovery, enet, folder, uid=None, cached=()):
+    def __init__(self, address, other, discovery, enet, folder, uid=None, cached=(), **config):
         self.uid = uid or uuid.uuid4().hex
         self.process = subprocess.Popen(
             [sys.executable, "-I", "-B", "-u", str(RUNTIME / "endpoint.py")],
@@ -82,6 +82,7 @@ class Client:
                 cacheBatches=(len(cached) + 255) // 256,
                 discoveryPort=discovery,
                 enetPort=enet,
+                **config,
             )
         )
         for i in range(0, len(cached), 256):
@@ -494,6 +495,173 @@ class NativeTest(unittest.TestCase):
             self.assertEqual(
                 a.request("text", target="group:" + gid, num="539", text="离线"), "members-offline"
             )
+
+    def test_native_direct_file_round_trip_uses_one_offer_and_tracks_permission(self):
+        with socket.socket(type=socket.SOCK_DGRAM) as first, socket.socket(type=socket.SOCK_DGRAM) as second:
+            first.bind(("127.0.0.1", 0))
+            second.bind(("127.0.0.1", 0))
+            ports = first.getsockname()[1], second.getsockname()[1]
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d).resolve()
+            src = folder / "图表.csv"
+            src.write_bytes(os.urandom(261119))
+            dest = folder / "文档" / "teahouse"
+            missing = folder / "失效的自选目录"
+            ip_a, ip_b = "127.0.0.1", "127.0.0.2"
+            with closing(Client(ip_a, ip_b, *ports, folder, directReceiveDir=str(dest), createDirectDir=True)) as a, \
+                    closing(Client(ip_b, ip_a, *ports, folder, directReceiveDir=str(missing))) as b:
+                self.assertTrue(b.take("peer", uid=a.uid)["directFile"])
+                self.assertFalse(a.take("peer", uid=b.uid)["directFile"])
+                self.assertTrue(dest.is_dir())
+                self.assertFalse(missing.exists())
+                (dest / src.name).write_bytes(b"keep")
+                # A normal offer must stay usable when the recipient opts out mid-offer.
+                self.assertEqual(b.request("offer", target="nwt:" + a.uid, path=str(src)), "ok")
+                out = b.take("file", direction="out")
+                inc = a.take("file", direction="in")
+                self.assertEqual(a.request("configure", targets=[ip_b], directReceiveDir="", nick="手动"), "ok")
+                b.take("peer", uid=a.uid, name="手动", directFile=False)
+                self.assertEqual(b.request("direct", key=out["key"]), "direct-unavailable")
+                manual = folder / "手动保存.csv"
+                self.assertEqual(a.request("save", key=inc["key"], path=str(manual)), "ok")
+                a.take("fileState", key=inc["key"], state="saved")
+                b.take("fileState", key=out["key"], state="served")
+                self.assertEqual(manual.read_bytes(), src.read_bytes())
+                # Exercise both directions through two real endpoint processes.
+                for i, (sender, receiver, ip) in enumerate(((a, b, ip_a), (b, a, ip_b)), 1):
+                    target = "nwt:" + receiver.uid
+                    self.assertEqual(sender.request("offer", target=target, path=str(src)), "ok")
+                    out = sender.take("file", direction="out")
+                    inc = receiver.take("file", direction="in")
+                    self.assertEqual(receiver.request("direct", key=inc["key"]), "file-unavailable")
+                    self.assertEqual(sender.request("direct", key=out["key"]), "direct-unavailable")
+                    self.assertEqual(receiver.request("configure", targets=[ip], directReceiveDir=str(dest), nick="自动"), "ok")
+                    sender.take("peer", uid=receiver.uid, name="自动", directFile=True)
+                    self.assertEqual(sender.request("direct", key=out["key"]), "ok")
+                    self.assertEqual(sender.request("direct", key=out["key"]), "direct-unavailable")
+                    check = receiver.take("directFileRequest", uid=sender.uid, key=inc["key"])
+                    self.assertEqual(receiver.request("answerDirectFile", key=inc["key"], token=check["token"],
+                                                      directory=str(dest)), "ok")
+                    saved = receiver.take("fileState", key=inc["key"], state="saved")
+                    sender.take("fileState", key=out["key"], state="served")
+                    self.assertEqual(saved["savedName"], f"图表 ({i}).csv")
+                    self.assertEqual(Path(saved["savedPath"]).read_bytes(), src.read_bytes())
+                    self.assertEqual(sender.request("direct", key=out["key"]), "file-unavailable")
+                    for end, transfer in ((sender, out), (receiver, inc)):
+                        counts = [e["transferred"] for e in end.history
+                                  if e["event"] == "fileProgress" and e["key"] == transfer["key"]]
+                        self.assertEqual(counts, sorted(set(counts)))
+                        self.assertEqual((counts[0], counts[-1]), (0, src.stat().st_size))
+                        self.assertFalse(any(e["event"] == "file" for e in end.history))
+            self.assertEqual((dest / src.name).read_bytes(), b"keep")
+
+    def test_direct_requires_current_peer_and_permission_on_both_connections(self):
+        uid, ip = "a" * 32, "127.0.0.2"
+        conf = dict(uid="b" * 32, nick="发送方", bind="127.0.0.1", targets=[ip], discoveryPort=0, enetPort=0)
+        with tempfile.TemporaryDirectory() as d, patch("endpoint.emit") as event, closing(Endpoint(conf)) as ep:
+            src = Path(d) / "report.csv"
+            src.write_bytes(b"v1")
+            ep.send_slot = Mock(return_value=True)
+            ep.slots = {slot: dict(uid=uid, ip=ip, port=9012) for slot in (1, 2)}
+            ep.by_uid[uid] = 2
+            hello = encode_payload(1000, profile("同事", "c" * 32, 9001, allow_direct=True))
+            for slot in (1, 2):
+                ep.on_data(slot, ep.slots[slot], hello)
+            self.assertTrue(event.call_args.kwargs["directFile"])
+            self.assertEqual(ep.command(dict(op="offer", target="nwt:" + uid, path=str(src))), "ok")
+            key = event.call_args.kwargs["key"]
+            task_id = ElementTree.fromstring(ep.send_slot.call_args.args[2]).findtext("TASK_ID")
+            ep.send_slot.reset_mock()
+            request = dict(op="direct", key=key)
+            # A change on the other connection applies to this pending offer too.
+            for body in (fields(ACTIVE_SEND=0), fields(ACTIVE_SEND="1") + fields(ACTIVE_SEND="0"),
+                         fields(ACTIVE_SEND="unknown"), "<INFO><ACTIVE_SEND>0</ACTIVE_SEND></INFO>"):
+                ep.on_data(1, ep.slots[1], encode_payload(1003, doc("X_CHANGE_INFO", body)))
+                self.assertFalse(event.call_args.kwargs["directFile"])
+                self.assertEqual(ep.command(request), "direct-unavailable")
+            ep.on_data(2, ep.slots[2], encode_payload(1003, doc("X_CHANGE_INFO", fields(ACTIVE_SEND=1))))
+            ep.on_data(1, ep.slots[1], encode_payload(1003, doc("X_CHANGE_INFO", fields(NAME="改名"))))
+            self.assertTrue(event.call_args.kwargs["directFile"])
+            ep.forget(2)
+            with patch.dict(ep.slots[1], ip="127.0.0.3"):
+                self.assertEqual(ep.command(request), "direct-unavailable")
+            with patch.dict(ep.by_uid, clear=True):
+                self.assertEqual(ep.command(request), "direct-unavailable")
+            ep.send_slot.assert_not_called()
+            ep.send_slot.return_value = False
+            self.assertEqual(ep.command(request), "network")
+            ep.send_slot.return_value = True
+            self.assertEqual(ep.command(request), "ok")
+            self.assertEqual(ep.command(request), "direct-unavailable")
+            self.assertEqual(ep.send_slot.call_count, 2)
+            for call in ep.send_slot.call_args_list:
+                self.assertEqual(call.args[:2], (1, 1010))
+                self.assertEqual(call.args[2], doc("X_OPERATE_SEND_FILE", fields(TASK_ID=task_id, OP=2)))
+            self.assertEqual(ep.command(dict(op="cancel", key=key)), "ok")
+            self.assertEqual(ep.command(request), "file-unavailable")
+
+    def test_late_ready_does_not_restore_revoked_direct_permission(self):
+        uid, ip = "a" * 32, "127.0.0.2"
+        conf = dict(uid="b" * 32, nick="发送方", bind="127.0.0.1", targets=[ip], discoveryPort=0, enetPort=0)
+        hello = encode_payload(1000, profile("接收方", "c" * 32, 9001, allow_direct=True))
+        ready = encode_payload(1018, doc("X_READY", fields(USER_ID=uid)))
+        disable = encode_payload(1003, doc("X_CHANGE_INFO", fields(ACTIVE_SEND=0)))
+        with patch("endpoint.emit") as event, closing(Endpoint(conf)) as ep:
+            for slot in (1, 2):
+                peer = ep.slots[slot] = dict(ip=ip, port=9012, card=uid)
+                ep.on_data(slot, peer, hello)
+            ep.on_data(1, ep.slots[1], ready)
+            self.assertTrue(event.call_args.kwargs["directFile"])
+            ep.on_data(1, ep.slots[1], disable)
+            ep.on_data(2, ep.slots[2], ready)
+            self.assertFalse(event.call_args.kwargs["directFile"])
+            self.assertFalse(ep.can_request_direct(uid, ip))
+            ep.forget(2)
+            self.assertFalse(ep.can_request_direct(uid, ip))
+
+    def test_direct_rejects_stale_changed_and_already_claimed_files(self):
+        uid, ip = "a" * 32, "127.0.0.1"
+        permitted = Mock(return_value=True)
+        with tempfile.TemporaryDirectory() as d, closing(Files(ip, Mock(), Mock(return_value=True))) as files:
+            src = Path(d) / "report.txt"
+            src.write_bytes(b"v1")
+            self.assertEqual(files.offer(uid, ip, src), "ok")
+            key = files.emit.call_args.kwargs["key"]
+            task = files.tasks[key]
+            files.signal.reset_mock()
+            for overrides in (dict(size=MAX_DIRECT_BYTES + 1), dict(name=".hidden")):
+                with patch.dict(task, **overrides):
+                    self.assertEqual(files.request_direct(key, permitted), "direct-unavailable")
+            for overrides in (dict(expires=0), dict(sock=object()), dict(state="served")):
+                with patch.dict(task, **overrides):
+                    self.assertEqual(files.request_direct(key, permitted), "file-unavailable")
+            src.write_bytes(b"new content")
+            self.assertEqual(files.request_direct(key, permitted), "file-unavailable")
+            ack = ElementTree.fromstring(doc("X_OPERATE_RECV_FILE", fields(TASK_ID=task["task"], OP=2)))
+            files.operate(uid, 1011, ack, ip)
+            permitted.reset_mock()
+            self.assertEqual(files.request_direct(key, permitted), "file-unavailable")
+            permitted.assert_not_called()
+            files.signal.assert_not_called()
+            self.assertEqual(files.action(key, "cancel"), "ok")
+
+    def test_file_progress_is_coalesced_and_never_follows_completion(self):
+        with closing(Files("127.0.0.1", Mock(), Mock())) as files:
+            t = files.create("a" * 32, "127.0.0.1", 1, 1, "report.txt", 1000, "out")
+            files.tasks[t["key"]] = t
+            with patch("files.time.monotonic", return_value=10) as clock:
+                for done in (0, 1, 100, 225):
+                    t["transferred"] = done
+                    files.tick()
+                clock.return_value += 0.25
+                files.tick()
+                t["transferred"] = 1000
+                files.events.put((t, "served"))
+                files.tick()
+                clock.return_value += 1
+                files.tick()
+            self.assertEqual([(e.args[0], e.kwargs.get("transferred")) for e in files.emit.call_args_list],
+                             [("fileProgress", 0), ("fileProgress", 225), ("fileProgress", 1000), ("fileState", None)])
 
     def test_saved_file_reports_completion_to_the_classic_sender(self):
         signal = Mock()

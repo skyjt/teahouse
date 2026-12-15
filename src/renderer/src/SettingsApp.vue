@@ -1116,7 +1116,7 @@ async function confirmRemove(cidr: string): Promise<void> {
             <div class="setting-line">
               <div>
                 <strong>{{ tr('允许同事直接发送文件') }}</strong>
-                <small id="direct-file-info">{{ tr('开启后，私聊文件可免确认接收。内网通主动发送的文件会保存到你在上方手动选择的目录。') }}</small>
+                <small id="direct-file-info">{{ tr('开启后，私聊文件可免确认接收。内网通同事主动发送的文件保存在上方目录，同名文件自动更名。') }}</small>
               </div>
               <NSwitch
                 :aria-label="tr('允许同事直接发送文件')"

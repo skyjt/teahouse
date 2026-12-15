@@ -14,6 +14,7 @@ export const IpcChannels = {
   nwtMessageContext: 'nwt:message-context',
   nwtRead: 'nwt:read', nwtImage: 'nwt:image', nwtRetryImage: 'nwt:retry-image', nwtMode: 'nwt:mode', nwtNudge: 'nwt:nudge', nwtGroupAnswer: 'nwt:group-answer', nwtGroupCreate: 'nwt:group-create',
   nwtHistory: 'nwt:history', nwtOpenChat: 'nwt:open-chat', nwtChatSetting: 'nwt:chat-setting', nwtView: 'nwt:view', nwtControl: 'nwt:control', nwtAvailability: 'nwt:availability', nwtGuideComplete: 'nwt:guide-complete', nwtEnable: 'nwt:enable', nwtTarget: 'nwt:target', nwtRefresh: 'nwt:refresh', nwtSend: 'nwt:send', nwtSaveFile: 'nwt:save-file', nwtDeclineFile: 'nwt:decline-file', nwtCancelFile: 'nwt:cancel-file', nwtOfferFile: 'nwt:offer-file', nwtClipboardFiles: 'nwt:clipboard-files', nwtHasClipboardFiles: 'nwt:has-clipboard-files', nwtSendImageBytes: 'nwt:send-image-bytes', nwtStickerSource: 'nwt:sticker-source',
+  nwtDirectFile: 'nwt:direct-file',
   diagnosticsExport: 'diagnostics:export',
   diagnosticsCopy: 'diagnostics:copy',
   diagnosticsReveal: 'diagnostics:reveal',
@@ -151,6 +152,7 @@ export const IpcChannels = {
 /** main → renderer 的事件推送 */
 export const IpcEvents = {
   nwtChanged: 'nwt:changed',
+  openNwtConv: 'ui:open-nwt-conv',
   nwtControlChanged: 'nwt:control-changed',
   screenState: 'screen:state',
   screenSample: 'screen:sample',
@@ -844,8 +846,9 @@ export interface PantryApi {
   saveNwtFile(id: string, useDefaultLocation?: boolean): Promise<NwtResult>
   declineNwtFile(id: string): Promise<NwtResult>
   cancelNwtFile(id: string): Promise<NwtResult>
+  directNwtFile(id: string): Promise<NwtResult>
   setNwtMode(mode: NwtMode): Promise<NwtResult>
-  readNwt(target: string, lastId: string): Promise<void>
+  readNwt(target: string, lastId: string): Promise<boolean>
   retryNwtImage(key: string): Promise<NwtResult>
   readNwtImage(key: string): Promise<NwtInlineImage | null>
   nudgeNwt(target: string): Promise<NudgeResult>
@@ -865,6 +868,7 @@ export interface PantryApi {
   refreshNwt(): Promise<void>
   sendNwt(ip: string, text: string): Promise<NwtResult>
   onNwtChanged(listener: () => void): () => void
+  onOpenNwtConv(listener: (target: { mode: NwtMode; key: string }) => void): () => void
   onNwtControlChanged(listener: () => void): () => void
   requestScreen(peerId: string, focusOnly?: boolean): Promise<ScreenRequestResult>
   getScreenSources(sessionId: string): Promise<ScreenSource[]>

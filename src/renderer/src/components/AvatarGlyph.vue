@@ -16,8 +16,9 @@ const src = computed(() => twemojiUrl(emojiToTwemojiCode(emoji.value)))
 
 <style scoped>
 .avatar-glyph {
-  width: 78%;
-  height: 78%;
+  /* 方形图标的对角线须短于头像直径，保留耳尖、角和尾巴。 */
+  width: 70%;
+  height: 70%;
   display: block;
   object-fit: contain;
   pointer-events: none;

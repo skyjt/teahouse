@@ -20,13 +20,14 @@ from itertools import chain
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from native_transport import Transport
 from presence import PresenceChecks
-from files import Files, direct_directory
+from files import Files, configured_directory
 from images import Images, MAX_IMAGE
 from groups import Groups
 from wire import (
     PROBE_INSTANCE,
     TAGS,
     MAX_TEXT,
+    active_send,
     doc,
     fields,
     message_number,
@@ -86,7 +87,8 @@ class Endpoint:
         self.seen, self.feedback_at = OrderedDict(), {}
         self.receipts = OrderedDict()
         self.groups = Groups(self.uid, conf.get("stateFile"), emit, self.send_to)
-        self.files = Files(bind, emit, self.send_to, conf.get("directReceiveDir"))
+        self.files = Files(bind, emit, self.send_to)
+        self.files.direct_dir = configured_directory(conf)
         self.images = Images(bind, self.image_complete, self.request_image_reverse, self.avatar_complete)
         self.next_announce = 0
         self.cold_retries = 2
@@ -354,6 +356,10 @@ class Endpoint:
         if announced and announced[0] != uid:
             return
         s["uid"] = uid
+        # A second READY can arrive after the first connection has seen a revocation.
+        # Conflicting profiles never turn on direct sending by themselves.
+        if active is not None and s.get("directFile") != self.slots[active].get("directFile"):
+            self.set_direct_permission(s, False)
         self.by_uid[uid] = slot
         self.present[uid] = s["ip"]
         self.checks.addresses[uid] = s["ip"]
@@ -367,16 +373,36 @@ class Endpoint:
             self.groups.connected(uid)
 
     def publish_peer(self, s):
+        active = self.slots[self.slot_for(s["uid"])]
         emit(
             "peer",
             ip=s["ip"],
             uid=s["uid"],
             name=s["name"],
             file=bool(s.get("filePort")),
+            directFile=bool(active.get("filePort") and active.get("directFile")),
             groupChat=s.get("groupChat", False),
             nudge=s.get("nudge", False),
             avatar=s["avatar"][1] if s.get("avatar") else None,
         )
+
+    def set_direct_permission(self, s, enabled):
+        s["directFile"] = enabled
+        if not s.get("uid"):
+            return
+        # Classic can notify on either direction of a simultaneous connection.
+        # Keep the other direction up to date even if this one disconnects.
+        for peer in self.slots.values():
+            if peer.get("uid") != s["uid"] or peer["ip"] != s["ip"]:
+                continue
+            if s.get("instance") and peer.get("instance") and s["instance"] != peer["instance"]:
+                continue
+            peer["directFile"] = enabled
+
+    def can_request_direct(self, uid, ip):
+        peer = self.slots.get(self.slot_for(uid))
+        return bool(peer and peer.get("uid") == uid and peer["ip"] == ip and self.allowed(ip)
+                    and peer.get("filePort") and peer.get("directFile"))
 
     def remember(self, key):
         if key in self.seen:
@@ -458,6 +484,7 @@ class Endpoint:
                 and root.findtext("FEATURE/MSG", "") not in ("", "0"),
                 groupChat=root.findtext("FEATURE/QGROUP_MSG", "") not in ("", "0"),
             )
+            self.set_direct_permission(s, active_send(root) is True)
             if s.get("uid"):
                 self.publish_peer(s)
             self.register(slot, s)
@@ -469,6 +496,10 @@ class Endpoint:
                 s["ready"] = uid
                 self.register(slot, s)
             return
+        # Permission can change between the profile and READY.
+        enabled = active_send(root) if cmd == 1003 else None
+        if enabled is not None:
+            self.set_direct_permission(s, enabled)
         if not s.get("uid"):
             return
         uid, ip = s["uid"], s["ip"]
@@ -495,7 +526,7 @@ class Endpoint:
                 s["avatar"] = user_face(face)
             if name:
                 s["name"] = name
-            if name or face is not None:
+            if name or face is not None or enabled is not None:
                 self.publish_peer(s)
         elif cmd in (1004, 3011):
             num = message_number(root)
@@ -718,7 +749,7 @@ class Endpoint:
             old_networks, old_targets, old_ranges = self.networks, self.targets, self.scan_ranges
             direct_changed = False
             if "directReceiveDir" in m:
-                folder = direct_directory(m["directReceiveDir"])
+                folder = configured_directory(m)
                 with self.files.lock:
                     direct_changed = bool(folder) != bool(self.files.direct_dir)
                     self.files.direct_dir = folder
@@ -784,6 +815,8 @@ class Endpoint:
             return self.groups.create(m.get("name"), invitees, self.nick, m.get("gid"))
         if op == "answerDirectFile":
             return self.files.authorize_direct(m.get("key"), m.get("token"), m.get("directory"))
+        if op == "direct":
+            return self.files.request_direct(m.get("key"), self.can_request_direct)
         if op in ("save", "saveNew", "cancel", "decline"):
             return self.files.action(m.get("key"), op, m.get("path"))
         target = m.get("target", "")

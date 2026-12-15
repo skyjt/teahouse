@@ -277,6 +277,65 @@ it('keeps removed chats in the directory and restores a pinned, muted chat on a 
   expect(store.recent[0]).toMatchObject({ pinned: true, muted: true })
 })
 
+it('点击通知时等待最新快照，首次收信和窗口恢复并发也只打开一次，旧协议通知不能跳转', async () => {
+  const page = Object.assign(new EventTarget(), { hidden: true })
+  vi.stubGlobal('document', page)
+  const key = '192.0.2.77'
+  const snapshot: NwtView = { mode: 'ipmsg', running: true, error: '', targets: [], peers: [], messages: [] }
+  const open = vi.fn()
+  const stopOpen = vi.fn()
+  let changed!: () => void
+  let click!: (target: { mode: 'native' | 'ipmsg'; key: string }) => void
+  vi.stubGlobal('window', { pantry: {
+    getNwt: async () => structuredClone(snapshot),
+    onNwtChanged: (listener: typeof changed) => { changed = listener; return () => {} },
+    onOpenNwtConv: (listener: typeof click) => { click = listener; return stopOpen }
+  } })
+  const store = useNwtStore()
+  store.start(open)
+  await Promise.resolve()
+  changed()
+  click({ mode: 'ipmsg', key })
+  snapshot.peers.push({ ip: key, name: '小周', group: '', online: true, client: 'ipmsg', seen: 1 })
+  page.hidden = false
+  page.dispatchEvent(new Event('visibilitychange'))
+  await Promise.resolve()
+  expect(open).toHaveBeenCalledTimes(1)
+  expect(open).toHaveBeenCalledWith(key)
+  click({ mode: 'native', key })
+  await Promise.resolve()
+  click({ mode: 'ipmsg', key: '192.0.2.96' })
+  await Promise.resolve()
+  expect(open).toHaveBeenCalledTimes(1)
+  store.stop()
+  expect(stopOpen).toHaveBeenCalledTimes(1)
+})
+
+it('置读时失焦会恢复未读，下次聚焦可重新置读，旧请求不可覆盖新消息', async () => {
+  const readNwt = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+  vi.stubGlobal('window', { pantry: { readNwt } })
+  const store = useNwtStore()
+  const ip = '192.0.2.77'
+  const contact = { ip, name: '小周', group: '', online: true, client: 'ipmsg' as const, seen: 1 }
+  const view = (id: string): NwtView => ({
+    running: true, mode: 'ipmsg', targets: [], error: '', peers: [contact], messages: [],
+    history: [{ contact, opened: 1, revision: 1, lastReceivedId: id, unread: 1 }]
+  })
+  store.view = view('m1')
+  await store.markRead(ip)
+  expect(store.totalUnread).toBe(1)
+  await store.markRead(ip)
+  expect(store.totalUnread).toBe(0)
+  expect(readNwt).toHaveBeenCalledTimes(2)
+  store.view = view('m2')
+  readNwt.mockResolvedValueOnce(false)
+  const older = store.markRead(ip)
+  store.view = view('m3')
+  await store.markRead(ip)
+  await older
+  expect(store.totalUnread).toBe(0)
+})
+
 it('coalesces background presence and message changes into one refresh on restore', async () => {
   const page = Object.assign(new EventTarget(), { hidden: false })
   vi.stubGlobal('document', page)

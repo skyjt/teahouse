@@ -4,6 +4,16 @@
 
 Native private and group chats use the standard emoji picker and desktop image viewer. Search 84 Originals and 15 Bus Kid faces, sent by their Classic IDs or filenames. Saved still and animated stickers travel as inline PNG and GIF respectively. The orange Neiwangtong mark identifies contacts in the directory and in conversations.
 
+## Direct file delivery in native private chats in 0.83.0
+
+The sender first offers a file as usual. **Deliver directly** appears on the sender's waiting card only when the recipient is online, the current native session advertises file support and `ACTIVE_SEND=1`, and the file is at most 2 GiB. Recheck after profile or connection changes. Groups, IP Messenger and offline records have no direct delivery action.
+
+The request sends `X_OPERATE_SEND_FILE` with `OP=2` and the original `TASK_ID` on the existing card. Block duplicate requests while sending and after a successful request. If permission changes or the request fails, an active offer remains available for manual acceptance or cancellation. Progress reflects bytes transferred. Only the recipient can confirm the file was saved.
+
+The receiver checks the pending offer, sender and address, then rechecks **Allow direct file delivery** and the save location. Both the individual file and the sum of concurrent automatic transfers are limited to 2 GiB. If the checks fail, keep the offer available for manual acceptance. Use the `teahouse` folder in Documents when no location was chosen. If a custom location becomes unavailable, keep that choice and wait for manual action. Direct deliveries go into the save folder itself. Preserve existing files by renaming duplicates and leave files for the user to open. **Accept** still uses the sender's subfolder and **Save as** uses the chosen path.
+
+Direct delivery from Teahouse to the original Neiwangtong client still needs testing on a physical machine. Check the destination, the original file with the same name and the checksum of the received file.
+
 ## Receiving web links in 0.82.1
 
 Native private and group chats keep HTTP and HTTPS link fragments in their original order as visible addresses in message text, previews and history search. Pages open only on click. A supported link alone triggers no unsupported media notice or failure reply. Images, files and unknown content retain their existing handling.

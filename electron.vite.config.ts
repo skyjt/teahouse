@@ -41,7 +41,9 @@ export default defineConfig({
         if (id.includes('/components/SearchMatch.vue') || id.endsWith('/utils/search-highlight.ts') ||
             id.endsWith('/src/shared/person-search.ts') || id.endsWith('/src/shared/search-terms.ts')) return 'search-match'
         if (id.includes('/components/ChatNudgeButton.vue') || id.includes('/styles/chat-tool-tip.css')) return 'chat-nudge'
-        if (id.includes('/components/FileCardLayout.vue') || id.includes('/components/FileName.vue') || id.includes('/components/ReceivedFileActions.vue') || id.endsWith('/utils/file-name.ts') || id.includes('/styles/file-card.css')) return 'chat-file-card'
+        if (id.includes('/components/FileCardLayout.vue') || id.includes('/components/FileName.vue') ||
+            id.includes('/components/ReceivedFileActions.vue') || id.endsWith('/utils/file-name.ts') ||
+            id.endsWith('/utils/file-transfer.ts') || id.includes('/styles/file-card.css')) return 'chat-file-card'
         if (id.includes('/components/ChatTextActions.vue') || id.endsWith('/utils/chat-selection.ts')) return 'chat-text-actions'
         if (id.includes('/components/ChatImageActions.vue') || id.endsWith('/utils/use-image-preview.ts')) return 'chat-image-actions'
         if (id.includes('/components/EmojiPicker.vue')) return 'emoji-picker'

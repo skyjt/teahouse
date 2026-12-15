@@ -20,6 +20,7 @@ export const nwtErrors: Record<Exclude<NwtResult, 'ok'>, string> = {
   'file-port-busy': '发送附件需要使用 TCP 2425，该端口已被占用。',
   'image-unavailable': '请选择不超过 32 MiB 且可预览的图片。',
   'directory-unsupported': '内网通会话暂不支持发送文件夹，请选择文件。',
+  'direct-unavailable': '暂时无法直接发送，对方仍可手动接收。',
   'file-unavailable': '无法读取或发送所选文件。', 'offer-limit': '等待领取的附件已达上限，请稍后再试。',
   'invalid-target': '请输入对端电脑的单播 IPv4 地址。', 'too-many': '最多可添加 32 个测试地址。',
   disabled: '请先开启兼容模式。', 'invalid-text': '请输入 1 至 4096 字节的文字。',

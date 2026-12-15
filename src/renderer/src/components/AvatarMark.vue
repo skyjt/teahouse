@@ -41,10 +41,12 @@ watch(imageKey, () => {
 
 <template>
   <span class="avatar-mark">
-    <span class="avatar-face" :class="{ 'custom-offline': offline && showImage }" :style="markStyle">
+    <span class="avatar-face" :style="markStyle">
       <img
         v-if="showImage"
         :key="imageKey"
+        class="avatar-photo"
+        :class="{ 'custom-offline': offline }"
         :src="imageSrc"
         alt=""
         draggable="false"
@@ -73,6 +75,7 @@ watch(imageKey, () => {
   width: 100%;
   height: 100%;
   display: grid;
+  grid-template: 100% / 100%;
   place-items: center;
   overflow: hidden;
   border-radius: 50%;
@@ -81,21 +84,22 @@ watch(imageKey, () => {
 .avatar-initial {
   line-height: 1;
 }
-.avatar-face img {
+/* 仅照片铺满圆形。AvatarGlyph 的根元素也是 img，尺寸由它自己控制。 */
+.avatar-photo {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
-.avatar-face.custom-offline img {
+.custom-offline {
   filter: grayscale(1);
   opacity: 0.72;
 }
 .avatar-presence {
   position: absolute;
-  right: 1px;
-  bottom: 1px;
-  width: clamp(10px, 30%, 14px);
-  height: clamp(10px, 30%, 14px);
+  right: -1px;
+  bottom: -1px;
+  width: clamp(9px, 25%, 12px);
+  height: clamp(9px, 25%, 12px);
   box-shadow: 0 0 0 2px var(--bg-window);
 }
 </style>

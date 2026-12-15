@@ -563,7 +563,11 @@ onMounted(async () => {
     settingsWindowOpen.value = open
   })
   stopCabinetOpen = window.pantry.onCabinetFocusPeer((peerId) => showCabinet(peerId))
-  nwt.start()
+  nwt.start(key => {
+    if (nwt.activeKey === key) nwtChatPane.value?.jumpToLatest()
+    conversationFilter.value = 'all'
+    openNwtChat(key)
+  })
   void peersStore.init()
   void chatStore.init(showChat)
   void groupsStore.init()

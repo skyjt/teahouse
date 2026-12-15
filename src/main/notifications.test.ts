@@ -3,6 +3,7 @@ import type { MessageView } from '../shared/ipc'
 import {
   incomingNotificationOptions,
   messageNotificationPreview,
+  nwtNotificationOptions,
   notificationIconPath
 } from './notifications'
 
@@ -22,6 +23,32 @@ function makeMessage(patch: Partial<MessageView>): MessageView {
 }
 
 describe('notification helpers', () => {
+  const received = { id: 'm', ip: '192.0.2.2', text: '安排👍', at: 1, state: 'received' as const }
+  it('内网通私聊使用联系人名，兼容飞鸽文件及无昵称的地址', () => {
+    const input = { msg: received, hidePreview: false, silent: true }
+    expect(nwtNotificationOptions({ ...input, contactName: '张敏' })).toEqual({
+      title: '张敏', body: '安排[表情]', silent: true
+    })
+    const msg = { ...received, file: { name: '项目表.xlsx', state: 'offered' as const, size: 356 } }
+    expect(nwtNotificationOptions({ ...input, msg })).toMatchObject({ title: received.ip, body: '[文件] 项目表.xlsx' })
+    expect(nwtNotificationOptions({ ...input, msg, hidePreview: true }).body).toBe('收到一条新消息')
+    expect(nwtNotificationOptions({ ...input, msg: { ...received, notice: 'protected' } }).body).toBe('无法读取加密或加锁的消息')
+  })
+
+  it('内网通群按可见顺序预览图文，隐藏预览后不泄露发送人、图片标识或文字', () => {
+    const input = {
+      contactName: '研发群', hidePreview: false, silent: false,
+      msg: { ...received, conversation: 'group:g1', sender: '张敏', parts: [
+        { kind: 'image' as const, key: 'private-id', state: 'loading' as const },
+        { kind: 'text' as const, text: '请查收' }
+      ] }
+    }
+    expect(nwtNotificationOptions(input)).toEqual({ title: '研发群', body: '张敏：[图片]请查收', silent: false })
+    expect(nwtNotificationOptions({ ...input, hidePreview: true })).toEqual({
+      title: '研发群', body: '收到一条新消息', silent: false
+    })
+  })
+
   it('把通知正文里的内置 emoji 降级为文本占位', () => {
     const msg = makeMessage({ text: '收到👍，安排❤️ OK' })
 

@@ -1,6 +1,7 @@
 import { SYSTEM_MESSAGE_TEMPLATES } from './i18n'
 
 export const NWT_MAX_INLINE_IMAGE_BYTES = 32 * 1024 * 1024
+export const NWT_MAX_DIRECT_FILE_BYTES = 2 * 1024 ** 3
 
 export type NwtMode = 'native' | 'ipmsg'
 export type NwtChatSetting = 'pinned' | 'muted' | 'hidden'
@@ -22,6 +23,8 @@ export interface NwtPeer {
   /** MD5 advertised by Classic for this peer's custom photo. */
   avatarDigest?: string
   supportsFile?: boolean
+  /** Only valid for the currently connected Classic session. */
+  supportsDirectFile?: boolean
   supportsNudge?: boolean
   supportsGroup?: boolean
 }
@@ -125,8 +128,24 @@ export interface NwtMessage {
   /** Pieces of one incoming message, in the order chosen by its sender. */
   parts?: NwtContentPart[]
   notice?: NwtNotice
-  file?: { name: string; size: number; state: 'offered' | 'saving' | 'saved' | 'failed' | 'waiting' | 'served' | 'expired' | 'declining' | 'declined' | 'cancelled' }
+  file?: {
+    name: string
+    size: number
+    state: 'offered' | 'saving' | 'saved' | 'failed' | 'waiting' | 'served' | 'expired' | 'declining' | 'declined' | 'cancelled'
+    /** Live transfer only. A request is not confirmation that the peer saved the file. */
+    directRequested?: boolean
+    transferred?: number
+  }
   state: 'received' | 'sent' | 'partial' | 'pending' | 'acknowledged' | 'unconfirmed' | 'failed'
+}
+
+export function canRequestNwtDirectFile(peer: NwtContact | undefined, message: NwtMessage): boolean {
+  const file = message.file
+  return isKnownNwtPeer(peer) && peer.online && peer.chatConnected === true &&
+    peer.supportsFile === true && peer.supportsDirectFile === true &&
+    message.conversation === nwtKey(peer) && message.ip === peer.ip && message.state === 'sent' &&
+    file?.state === 'waiting' && !file.directRequested && file.transferred === undefined &&
+    Number.isSafeInteger(file.size) && file.size >= 0 && file.size <= NWT_MAX_DIRECT_FILE_BYTES
 }
 
 export type NwtEnableIssue = 'client-running' | 'udp-9011-busy' | 'udp-9012-busy' | 'udp-2425-busy' | 'tcp-2425-busy' | 'native-ports-busy' | 'check-unavailable' | 'compat-start-failed' | 'compat-save-failed'
@@ -170,7 +189,7 @@ export interface NwtView {
 
 export interface NwtClipboardFile { path: string; name: string; size: number; directory: boolean }
 
-export type NwtResult = NwtEnableIssue | 'ok' | 'invalid-target' | 'too-many' | 'disabled' | 'native-only' | 'invalid-text' | 'encoding' | 'network' | 'file-port-busy' | 'image-unavailable' | 'file-unavailable' | 'directory-unsupported' | 'offer-limit' | 'members-offline' | 'peer-unreachable' | 'partial-group' | 'group-unavailable' | 'group-limit' | 'rate-limited'
+export type NwtResult = NwtEnableIssue | 'ok' | 'invalid-target' | 'too-many' | 'disabled' | 'native-only' | 'invalid-text' | 'encoding' | 'network' | 'file-port-busy' | 'image-unavailable' | 'file-unavailable' | 'direct-unavailable' | 'directory-unsupported' | 'offer-limit' | 'members-offline' | 'peer-unreachable' | 'partial-group' | 'group-unavailable' | 'group-limit' | 'rate-limited'
 
 /** Capabilities of the classic client’s IP Messenger transport, independently of its native protocol. */
 export const nwtCapabilities = {

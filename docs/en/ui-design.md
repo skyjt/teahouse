@@ -4,7 +4,7 @@
 
 | Field | Value |
 |---|---|
-| Current design | v2.07 · v0.82.2 recipient layout and duplicate names |
+| Current design | v2.08 · v0.83.0 Neiwangtong file delivery, message alerts and avatars |
 | Date | 2026-12-14 |
 | Main-window model | Three columns with Chat, Contacts, and File Cabinet tabs |
 | Authority | [ui-design.md](../ui-design.md) is the canonical UI and interaction record |
@@ -104,6 +104,7 @@ Ungrouped
 ```
 
 - The heading and each branch show online and total counts. The company, department and team levels are collapsible. Find colleagues focuses the search field.
+- Built-in animal icons sit centered at 70% of the avatar diameter so ears and horns stay inside the circle. Custom and Neiwangtong photos fill the circle from the center. Presence dots sit near the outer edge.
 - Online peers sort first. Presence dots sit on avatars. Offline peers use gray names and avatars. Duplicate names keep their IPs visible. Hover to verify details or use Tab to reveal a regular contact’s address.
 - A persistent search filters notes, nickname, organization, IP, and other contexts defined by requirements.
 - A single click opens the complete contact profile in the content pane. It includes avatar, note/display name, status, organization, IP, hostname, platform, last-seen time, local-note editing, and a Send message action.
@@ -217,9 +218,15 @@ Group descriptions and announcements appear below the avatar in the member panel
 
 ### 7.2 Receive a file
 
-An ordinary offer creates a file card with Receive and Save as. Default receive and private direct-send use `save directory/contact name/`; Save as uses the selected directory directly. Transfer progress remains on the card. A receiver cancellation keeps resume state when supported. Expiry removes receive/resume actions and gives each side an explicit terminal label.
+For Teahouse contacts, an ordinary offer creates a file card with Accept and Save as. Acceptance and private direct delivery use `save directory/contact name/`. Save as uses the selected directory directly. Transfer progress remains on the card. A receiver cancellation keeps resume state when supported. Expiry removes receive/resume actions and gives each side an explicit terminal label.
+
+**Native Neiwangtong private chats**. A waiting file card shows **Deliver directly** beside Cancel when the online recipient's current session allows automatic acceptance and the file is at most 2 GiB. Groups and IP Messenger / FeiQ hide this action. The same card shows **Direct delivery requested**, then progress based on bytes transferred, then **File data sent**. Only the receiver sees **File saved** after a successful save. Active offers remain available for manual acceptance when direct delivery is unavailable.
 
 ### 7.3 Tray and notifications
+
+Tray counts include visible conversations in Teahouse and the selected compatibility mode, even with notifications muted. With message previews disabled, group notifications show only the group name and a generic alert. Image loading, transfer progress and history imports do not trigger new notifications.
+
+Clicking a compatibility notification opens the latest messages in its private or group chat. After a protocol switch, an older notification only brings the main window forward. Sent Neiwangtong images use the same 9 px receipt gap as text, with the icon vertically centered even for very short thumbnails.
 
 Clicking a notification opens the exact conversation. Tray unread attention uses platform-appropriate icons/badges. Notifications respect focus/visibility, mute, content privacy, mentions, and nudge rules. Linux/Windows use a local app icon.
 
@@ -295,7 +302,7 @@ The 640×480 frameless Settings window lists Profile, General, Appearance, Notif
 | General | Auto-start, close behavior, language, Reset application settings |
 | Appearance | Live chat preview, light/dark theme, accent color (Mist blue, Tea green or Graphite), message spacing (Compact, Standard or Relaxed), 100/110/125% font zoom, Reset appearance |
 | Notifications | System notification, message-content privacy, optional sound |
-| Chats & files | Save directory, allow direct private files, Open File Cabinet guidance, send-key control, export/import, transfer records |
+| Chats & files | Save location, Allow direct file delivery (private chats only, on by default), Open File Cabinet guidance, send-key control, export/import, transfer records. Native Neiwangtong direct deliveries go into the displayed save folder itself. Manual acceptance uses a sender subfolder. |
 | Network | Manual peers, CIDR ranges, per-range refresh/remove, confirmed UDP/TCP port editing, paused compatibility placeholders |
 | Shortcuts | Record-style capture and show/hide bindings, conflict error, restore defaults, hide app during capture |
 | About | Brand/trust statement, version, GPL license, source link, LAN update status/action, expandable runtime and attribution details |
@@ -367,6 +374,7 @@ Circular avatars, local line icons, file-type artwork, tray graphics, and brand 
 
 ## 10. Change record
 
+- 2026-12-14 v2.08, application **0.83.0**. Added direct delivery and progress for native Neiwangtong private files, restored compatibility notifications and tray counts, and adjusted image receipts and built-in avatar spacing.
 - 2026-12-14 v2.07, application **0.82.2**. Aligned recipient dialogs, reduced persistent labels and kept duplicate names distinct across the full directory.
 - 2026-12-14 v2.06, application **0.82.0**. Unified recipient selection for groups, invitations and forwarding, with duplicate name details, keyboard navigation and retries.
 - 2026-12-14 v2.05, application **0.81.0**. Simplified search and contacts, kept matching fields visible and fixed keyboard navigation between scopes.

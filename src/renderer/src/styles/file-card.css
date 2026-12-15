@@ -44,6 +44,18 @@
   font-variant-numeric: tabular-nums;
   white-space: normal;
 }
+.chat-file-card .bar {
+  height: 4px;
+  background: var(--line);
+  border-radius: 2px;
+  margin-top: 6px;
+  overflow: hidden;
+}
+.chat-file-card .fill {
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.2s;
+}
 .chat-file-card .failure-reason {
   margin-top: 4px;
   color: var(--danger);
@@ -152,6 +164,6 @@
   color: var(--text-3);
 }
 @media (prefers-reduced-motion: reduce) {
-  .chat-file-card button { transition: none; }
+  .chat-file-card button, .chat-file-card .fill { transition: none; }
   .chat-file-card button:enabled:active { transform: none; }
 }

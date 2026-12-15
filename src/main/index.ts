@@ -28,7 +28,7 @@ import { hostname, networkInterfaces } from 'node:os'
 import { NwtSession } from './net/compat/nwt'
 import { NativeSession } from './net/compat/native-session'
 import { checkNwtAvailability as inspectNwtAvailability } from './net/compat/availability'
-import { isNwtGroup, nwtKey, isNwtViewerId, parseNwtAvatarUrl, type NwtControlState, type NwtEnableIssue, type NwtMode, type NwtResult } from '../shared/nwt'
+import { isNwtGroup, nwtKey, nwtMessageKey, isNwtViewerId, parseNwtAvatarUrl, type NwtControlState, type NwtEnableIssue, type NwtMessage, type NwtMode, type NwtResult } from '../shared/nwt'
 import { readGnomeCopiedFiles, readMacCopiedFiles } from './net/compat/clipboard-files'
 import { atomicWriteJson } from './util/atomic-write'
 import { isIPv4 } from 'node:net'
@@ -149,6 +149,8 @@ import { fitImageViewerContent } from './windows/image-viewer-sizing'
 import { showWindowForeground } from './windows/foreground'
 import {
   incomingNotificationOptions,
+  nwtNotificationOptions,
+  type IncomingNotificationOptions,
   notificationIconPath
 } from './notifications'
 import { StickerRepo } from './store/sticker-repo'
@@ -344,11 +346,36 @@ if (!gotLock) {
   let avatarPruneTimer: ReturnType<typeof setTimeout> | null = null
   let appState: AppState | null = null
   let nwtUpdate: NodeJS.Timeout | undefined
+  let chatUnread = 0
+  let trayUnread = -1
+  function refreshUnread(): void {
+    if (isQuitting) return
+    const total = chatUnread + (currentNwtHistory()?.unreadCount() ?? 0)
+    if (total === trayUnread) return
+    updateTrayUnread(tray, mainWindow, total)
+    trayUnread = total
+  }
+  // 同一份飞鸽报文可能拆成正文和多张文件卡，只弹一次通知。
+  const incomingNwt = new Map<string, { mode: NwtMode; msg: NwtMessage }>()
+  function onNwtIncoming(mode: NwtMode, msg: NwtMessage): void {
+    if (mode !== currentNwtMode() || isQuitting) return
+    const key = nwtMessageKey(msg)
+    if (msg.notice !== 'nudge' && !incomingNwt.has(key) && canNotify()) {
+      incomingNwt.set(key, { mode, msg })
+    }
+    nwtChanged()
+  }
   const nativeAvailable = ['linux', 'darwin', 'win32'].includes(process.platform)
   function nwtChanged(): void {
     if (nwtUpdate) return
     nwtUpdate = setTimeout(() => {
       nwtUpdate = undefined
+      if (isQuitting) return
+      refreshUnread()
+      for (const [key, { mode, msg }] of incomingNwt) {
+        if (mode === currentNwtMode()) notifyNwtIncoming(mode, key, msg)
+      }
+      incomingNwt.clear()
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IpcEvents.nwtChanged)
       sendNwtControl()
     }, 40)
@@ -366,7 +393,11 @@ if (!gotLock) {
     root: nwtRoot,
     python: app.isPackaged ? join(nwtRoot, 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3.11') : undefined,
     groupFile: join(app.getPath('userData'), 'nwt-groups.json'),
-    directReceiveDir: () => appState?.config.allowDirectFileSend ? appState.config.fileDir : undefined,
+    directReceiveDir: () => {
+      const config = appState?.config
+      if (!config?.allowDirectFileSend) return
+      return { path: config.fileDir || defaultFileDir(), useDefault: !config.fileDir }
+    },
     scanScope: () => ({ scanRanges: appState?.config.scanRanges ?? [], manualPeers: appState?.config.manualPeers ?? [] }),
     identity: () => ({ nick: appState?.config.nick || 'Teahouse', uid: (appState?.nodeId || '').replace(/-/g, '') }),
     onNudge: shakeMainWindowForNudge, changed: nwtChanged
@@ -1428,8 +1459,8 @@ if (!gotLock) {
       }
     }
     if (db) {
-      nativeHistory = new NwtHistory(db, 'native')
-      legacyHistory = new NwtHistory(db, 'ipmsg')
+      nativeHistory = new NwtHistory(db, 'native', onNwtIncoming)
+      legacyHistory = new NwtHistory(db, 'ipmsg', onNwtIncoming)
       nativeNwt.restoreGroupContacts()
       nativeHistory.recoverInterrupted()
       legacyHistory.recoverInterrupted()
@@ -1499,8 +1530,8 @@ if (!gotLock) {
       }
       const onConvs = (convs: Array<{ unread: number }>): void => {
         mainWindow?.webContents.send(IpcEvents.convsUpdated, convs)
-        const total = convs.reduce((sum, c) => sum + c.unread, 0)
-        updateTrayUnread(tray, mainWindow, total)
+        chatUnread = convs.reduce((sum, c) => sum + c.unread, 0)
+        refreshUnread()
       }
       chat.on('message', onMessage)
       chat.on('message-updated', (msg: MessageView) => mainWindow?.webContents.send(IpcEvents.msgUpdated, msg))
@@ -1799,21 +1830,65 @@ if (!gotLock) {
     }
   }
 
+  function mainWindowActive(): boolean {
+    return !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() &&
+      !mainWindow.isMinimized() && mainWindow.isFocused()
+  }
+
+  function canNotify(): boolean {
+    return !isQuitting && appState?.config.notifications !== false && !mainWindowActive() && Notification.isSupported()
+  }
+
+  // Electron 22 在 Linux 上可能先回收 JS 对象，桌面仍展示通知却无法响应点击。
+  // 某些通知服务不回报关闭事件，限制保留的对象数量。
+  const activeNotifications = new Set<Notification>()
+  function showIncomingNotification(options: IncomingNotificationOptions, open: () => void): void {
+    try {
+      const icon = systemNotificationIcon()
+      const notification = new Notification({ ...options, ...(icon ? { icon } : {}) })
+      const release = () => activeNotifications.delete(notification)
+      notification.once('close', release)
+      notification.once('failed', release)
+      notification.once('click', () => {
+        release()
+        if (isQuitting) return
+        showMainWindow()
+        open()
+      })
+      notification.show()
+      activeNotifications.add(notification)
+      if (activeNotifications.size > 64) {
+        const oldest = activeNotifications.values().next().value
+        if (oldest) activeNotifications.delete(oldest)
+      }
+      if (process.platform === 'win32') mainWindow?.flashFrame(true)
+    } catch (err) {
+      console.warn('[notification] 无法显示系统通知', err)
+    }
+  }
+
+  function notifyNwtIncoming(mode: NwtMode, key: string, msg: NwtMessage): void {
+    const history = currentNwtHistory()
+    if (!canNotify() || !history || history.isMuted(key)) return
+    showIncomingNotification(nwtNotificationOptions({
+      msg,
+      contactName: history.findContact(key)?.name,
+      hidePreview: appState?.config.showMessagePreview === false,
+      silent: appState?.config.sound === 'none'
+    }), () => {
+      if (mode === currentNwtMode()) mainWindow?.webContents.send(IpcEvents.openNwtConv, { mode, key })
+    })
+  }
+
   /** 新消息系统通知（F-SYS-2）：窗口聚焦时不打扰（应用内角标已可见）；点击直达会话 */
   function notifyIncoming(msg: MessageView): void {
-    if (msg.isMine) return
-    if (msg.kind === 'system') return
-    if (appState && appState.config.notifications === false) return
-    if (chat?.isMuted(msg.convId)) return
-    if (mainWindow && mainWindow.isFocused() && mainWindow.isVisible()) return
-    if (!Notification.isSupported()) return
+    if (msg.isMine || msg.kind === 'system' || !canNotify() || chat?.isMuted(msg.convId)) return
 
     const senderNick = registry?.get(msg.senderId)?.profile.nick ?? tr('新成员')
     const hidePreview = appState?.config.showMessagePreview === false
     const groupName = msg.convId.startsWith('group:')
       ? groups?.get(msg.convId.slice(6))?.name
       : undefined
-    const icon = systemNotificationIcon()
     // 群消息：标题=群名，正文=「发送人：内容」（微信式，决议 #66）；正文走系统通知安全文本（决议 #108）
     const options = incomingNotificationOptions({
       msg,
@@ -1822,16 +1897,8 @@ if (!gotLock) {
       hidePreview,
       silent: appState?.config.sound === 'none'
     })
-    const notification = new Notification({
-      ...options,
-      ...(icon ? { icon } : {})
-    })
-    notification.on('click', () => {
-      showMainWindow()
-      mainWindow?.webContents.send(IpcEvents.openConv, msg.convId)
-    })
-    notification.show()
-    if (process.platform === 'win32') mainWindow?.flashFrame(true) // 任务栏闪烁提醒
+    const { convId } = msg
+    showIncomingNotification(options, () => mainWindow?.webContents.send(IpcEvents.openConv, convId))
   }
 
   function createMainWindow(): BrowserWindow {
@@ -2045,6 +2112,10 @@ if (!gotLock) {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting || !(nwt instanceof NativeSession)) return 'disabled'
     return nwt.offerImageBytes(target, bytes)
   })
+  ipcMain.handle(IpcChannels.nwtDirectFile, (event, id: unknown): Promise<NwtResult> | NwtResult => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting || nwt !== nativeNwt || typeof id !== 'string') return 'disabled'
+    return nativeNwt.directFile(id)
+  })
   ipcMain.handle(IpcChannels.nwtCancelFile, (event, id: unknown) => {
     if (!mainWindow || event.sender !== mainWindow.webContents || isQuitting) return 'disabled'
     return nwt.cancelFile(id)
@@ -2219,10 +2290,11 @@ if (!gotLock) {
     mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt
       ? nativeNwt.createGroup(name, invitees, groupId) : 'disabled')
   ipcMain.handle(IpcChannels.nwtRead, (event, target: unknown, lastId: unknown) => {
-    if (!mainWindow?.isFocused() || event.sender !== mainWindow.webContents || isQuitting || typeof target !== 'string' || typeof lastId !== 'string') return
+    if (!mainWindowActive() || event.sender !== mainWindow?.webContents || isQuitting || typeof target !== 'string' || typeof lastId !== 'string') return false
     currentNwtHistory()?.markRead(target, lastId)
     if (nwt === nativeNwt) nativeNwt.markRead(target, lastId)
     nwtChanged()
+    return true
   })
   ipcMain.handle(IpcChannels.nwtRetryImage, (event, key: unknown) =>
     mainWindow && event.sender === mainWindow.webContents && !isQuitting && nwt === nativeNwt ? nativeNwt.retryImage(key) : 'disabled')

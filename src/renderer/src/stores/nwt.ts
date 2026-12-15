@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { createConversationDrafts } from '../utils/conversation-drafts'
 import { nwtMatchRank, rankedPeople } from '../utils/person-filter'
 import { snapshotList } from '../utils/nwt-snapshot'
-import { nwtKey, nwtMessageKey, isNwtGroup, type NwtChatSetting, type NwtContact, type NwtPeer, type NwtMessage, type NwtView } from '../../../shared/nwt'
+import { nwtKey, nwtMessageKey, isNwtGroup, type NwtChatSetting, type NwtContact, type NwtMode, type NwtPeer, type NwtMessage, type NwtView } from '../../../shared/nwt'
 
 /** 手动添加的同一个 IP 在两种兼容协议下可能指向不同的人。 */
 export function nwtDraftKey(mode: NwtView['mode'], key: string): string {
@@ -106,6 +106,8 @@ export const useNwtStore = defineStore('nwt', () => {
   const totalUnread = computed(() => recent.value.reduce((n, conversation) => n + conversation.unread, 0))
   let generation = 0
   let unsubscribe: (() => void) | undefined
+  let unsubscribeOpen: (() => void) | undefined
+  let pendingOpen: { mode: NwtMode; key: string; open: (key: string) => void } | undefined
   let refreshOnShow = false
   async function reload(): Promise<void> {
     const run = ++generation
@@ -122,8 +124,13 @@ export const useNwtStore = defineStore('nwt', () => {
         } else next.peers = previous.peers
       }
     }
+    if (previous.mode !== next.mode) lastRead.value = {}
     view.value = next
     if (activeKey.value && !byKey.value.has(activeKey.value)) activeKey.value = ''
+    // 隐藏窗口可能尚未见过发信人。通知跳转只在最新快照生效后执行，避免与恢复显示时的刷新竞争。
+    const target = pendingOpen
+    pendingOpen = undefined
+    if (target && target.mode === next.mode && byKey.value.has(target.key)) target.open(target.key)
   }
   async function setChatSetting(key: string, setting: NwtChatSetting, enabled: boolean): Promise<boolean> {
     const mode = view.value.mode
@@ -146,7 +153,7 @@ export const useNwtStore = defineStore('nwt', () => {
     refreshOnShow = false
     void reload()
   }
-  function start(): void {
+  function start(openFromNotification?: (key: string) => void): void {
     if (unsubscribe) return
     document.addEventListener('visibilitychange', onVisibilityChange)
     unsubscribe = window.pantry.onNwtChanged(() => {
@@ -154,12 +161,21 @@ export const useNwtStore = defineStore('nwt', () => {
       if (document.hidden) refreshOnShow = true
       else { refreshOnShow = false; void reload() }
     })
+    if (openFromNotification) {
+      unsubscribeOpen = window.pantry.onOpenNwtConv(target => {
+        pendingOpen = { ...target, open: openFromNotification }
+        void reload()
+      })
+    }
     void reload()
   }
   function stop(): void {
     document.removeEventListener('visibilitychange', onVisibilityChange)
     refreshOnShow = false
     generation++
+    pendingOpen = undefined
+    unsubscribeOpen?.()
+    unsubscribeOpen = undefined
     unsubscribe?.()
     unsubscribe = undefined
   }
@@ -183,7 +199,7 @@ export const useNwtStore = defineStore('nwt', () => {
       client: 'nwt', group: '', online: false, seen: 0 }
     open(key, activeKey.value, source?.id)
   }
-  function markRead(ip: string): void {
+  async function markRead(ip: string): Promise<void> {
     const entry = archives.value.get(ip)
     let incoming = entry?.lastReceivedId
     if (!incoming || view.value.historyStorageError) {
@@ -193,8 +209,17 @@ export const useNwtStore = defineStore('nwt', () => {
       }
     }
     if (!incoming || incoming === lastRead.value[ip]) return
-    if (view.value.mode === 'native' || entry) void window.pantry.readNwt(ip, incoming)
+    const mode = view.value.mode
     lastRead.value = { ...lastRead.value, [ip]: incoming }
+    if (mode !== 'native' && !entry) return
+    // IPC 到达时窗口可能刚失焦。撤销该次乐观置读，重新聚焦后允许重试。
+    let accepted = false
+    try { accepted = await window.pantry.readNwt(ip, incoming) } catch { /* 窗口或服务正在关闭 */ }
+    if (accepted === false && view.value.mode === mode && lastRead.value[ip] === incoming) {
+      const next = { ...lastRead.value }
+      delete next[ip]
+      lastRead.value = next
+    }
   }
   function match(query: string): NwtContact[] {
     if (!query.trim()) return [...contacts.value]

@@ -7,7 +7,7 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NativeSession } from './native-session'
 import type { NwtHistory } from '../../store/nwt-history'
-import { nwtAvatarUrl, parseNwtAvatarUrl } from '../../../shared/nwt'
+import { NWT_MAX_DIRECT_FILE_BYTES, nwtAvatarUrl, parseNwtAvatarUrl } from '../../../shared/nwt'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
@@ -17,14 +17,14 @@ const md5 = (data: Buffer) => createHash('md5').update(data).digest('hex')
 let cleanup: (() => void) | undefined
 afterEach(() => cleanup?.())
 
-async function start(history?: NwtHistory) {
+async function start(history?: NwtHistory, directReceiveDir?: () => { path: string; useDefault: boolean } | undefined) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough()
   })
   vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>)
   const session = new NativeSession({
     history: () => history, root: '.', groupFile: 'groups', identity: () => ({ uid: 'a'.repeat(32), nick: 'Test' }),
-    interfaces: () => [], changed: vi.fn(), onNudge: vi.fn()
+    interfaces: () => [], changed: vi.fn(), onNudge: vi.fn(), directReceiveDir
   })
   const commands: Record<string, unknown>[] = []
   child.stdin.on('data', chunk => commands.push(JSON.parse(chunk.toString())))
@@ -107,6 +107,124 @@ describe('native received files', () => {
     expect(await saving).toBe('file-unavailable')
     expect(await session.declineFile(first.id)).toBe('file-unavailable')
     expect(commands.some(c => c.op === 'save' || c.op === 'decline')).toBe(false)
+  })
+})
+
+describe('内网通私聊文件直发', () => {
+  const peer = { event: 'peer', uid, ip: '192.0.2.1', name: '张明', file: true, directFile: true }
+  const key = 'native-file/out/' + uid + '/12'
+  const offer = { event: 'file', uid, ip: peer.ip, key, name: '报表.csv', size: 100, state: 'waiting', direction: 'out' }
+
+  it('只使用当前连接和对应的单聊文件，权限变化即时生效', async () => {
+    const { session, event, commands } = await start()
+    event(offer)
+    const [m] = session.snapshot().messages
+    expect(await session.directFile(m.id)).toBe('direct-unavailable')
+    event(peer)
+    const snapshot = session.snapshot()
+    expect(snapshot.peers[0].supportsDirectFile).toBe(true)
+    event({ ...peer, directFile: false })
+    expect(session.snapshot(snapshot.peersRevision).peers[0].supportsDirectFile).toBe(false)
+    expect(await session.directFile(m.id)).toBe('direct-unavailable')
+    event(peer)
+    event({ event: 'offline', uid })
+    expect(await session.directFile(m.id)).toBe('direct-unavailable')
+    event({ event: 'present', uid, ip: peer.ip })
+    expect(await session.directFile(m.id)).toBe('direct-unavailable')
+    event({ ...peer, ip: '192.0.2.2' })
+    expect(await session.directFile(m.id)).toBe('direct-unavailable')
+    event({ ...peer, file: false })
+    expect(await session.directFile(m.id)).toBe('direct-unavailable')
+    expect(commands.some(c => c.op === 'direct')).toBe(false)
+  })
+
+  it('同一文件只发送一次请求，成功回包不会标成已保存，仍可取消', async () => {
+    const { session, event, commands } = await start()
+    event(peer)
+    event({ ...offer, size: NWT_MAX_DIRECT_FILE_BYTES })
+    const [m] = session.snapshot().messages
+    const sent = session.directFile(m.id)
+    const second = session.directFile(m.id)
+    const direct = commands.at(-1)!
+    expect(direct).toEqual({ op: 'direct', req: expect.any(Number), key })
+    event({ event: 'reply', req: direct.req, result: 'ok' })
+    expect(await Promise.all([sent, second])).toEqual(['ok', 'ok'])
+    expect(await session.directFile(m.id)).toBe('ok')
+    expect(commands.filter(c => c.op === 'direct')).toHaveLength(1)
+    expect(m.file).toMatchObject({ state: 'waiting', directRequested: true })
+    const cancelled = session.cancelFile(m.id)
+    expect(commands.at(-1)).toMatchObject({ op: 'cancel', key })
+    event({ event: 'fileState', key, state: 'cancelled' })
+    event({ event: 'reply', req: commands.at(-1)!.req, result: 'ok' })
+    expect(await cancelled).toBe('ok')
+    expect(m.file?.directRequested).toBeUndefined()
+    expect(await session.directFile(m.id)).toBe('file-unavailable')
+  })
+
+  it('超限、收到的邀请和未知 ID 不能直发', async () => {
+    const { session, event, commands } = await start()
+    event(peer)
+    event({ ...offer, size: NWT_MAX_DIRECT_FILE_BYTES + 1 })
+    event({ ...offer, key: 'in/12', state: 'offered', direction: 'in' })
+    const [huge, incoming] = session.snapshot().messages
+    expect(await session.directFile(huge.id)).toBe('direct-unavailable')
+    expect(await session.directFile(incoming.id)).toBe('file-unavailable')
+    expect(await session.directFile(key)).toBe('file-unavailable')
+    expect(commands.some(c => c.op === 'direct')).toBe(false)
+  })
+
+  it('直发失败仍能重试，任务号复用时迟到的回包不影响新文件', async () => {
+    const { session, event, commands } = await start()
+    event(peer)
+    event(offer)
+    const [first] = session.snapshot().messages
+    const attempt = session.directFile(first.id)
+    event({ event: 'reply', req: commands.at(-1)!.req, result: 'network' })
+    expect(await attempt).toBe('network')
+    expect(first.file?.directRequested).toBeUndefined()
+    const retry = session.directFile(first.id)
+    const req = commands.at(-1)!.req
+    event({ event: 'fileState', key, state: 'served' })
+    event(offer)
+    event({ event: 'reply', req, result: 'ok' })
+    await retry
+    const [, next] = session.snapshot().messages
+    expect(commands.filter(c => c.op === 'direct')).toHaveLength(2)
+    expect(first.file?.state).toBe('served')
+    expect(next.file).toEqual({ name: offer.name, size: offer.size, state: 'waiting' })
+  })
+
+  it('进度只更新内存，忽略倒退、越界和结束后的事件，未结束时不能重复直发', async () => {
+    const history = { list: () => [], add: vi.fn(), update: vi.fn(), contact: vi.fn(), findContact: vi.fn() }
+    const { session, event } = await start(history as unknown as NwtHistory)
+    event(peer)
+    event(offer)
+    const [m] = session.snapshot().messages
+    for (const transferred of [0, 52, 19, 200, 77.2, -1]) event({ event: 'fileProgress', key, transferred })
+    expect(m.file?.transferred).toBe(52)
+    expect(await session.directFile(m.id)).toBe('direct-unavailable')
+    expect(history.update).not.toHaveBeenCalled()
+    event({ event: 'fileState', key, state: 'served' })
+    event({ event: 'fileProgress', key, transferred: 98 })
+    expect(m.file).toEqual({ name: offer.name, size: offer.size, state: 'served' })
+    expect(history.update).toHaveBeenCalledTimes(1)
+  })
+
+  it('默认位置才自动建目录，每次接收前重新核对开关和保存位置', async () => {
+    let directory: { path: string; useDefault: boolean } | undefined = { path: '/docs/teahouse', useDefault: true }
+    const { session, event, commands } = await start(undefined, () => directory)
+    expect(commands[0]).toMatchObject({ directReceiveDir: directory.path, createDirectDir: true })
+    directory = { path: '/custom', useDefault: false }
+    session.configure()
+    expect(commands.at(-1)).toMatchObject({ directReceiveDir: '/custom', createDirectDir: false })
+    const request = { event: 'directFileRequest', key: 'native-file/in/' + uid + '/12', uid, token: 'c'.repeat(32) }
+    event(request)
+    expect(commands.at(-1)).toMatchObject({ op: 'answerDirectFile', directory: '/custom' })
+    directory = undefined
+    event(request)
+    expect(commands.at(-1)).toMatchObject({ op: 'answerDirectFile', directory: '' })
+    session.configure()
+    expect(commands.at(-1)).toMatchObject({ directReceiveDir: '', createDirectDir: false })
   })
 })
 

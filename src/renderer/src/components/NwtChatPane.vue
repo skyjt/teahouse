@@ -7,6 +7,7 @@ import NwtMark from './NwtMark.vue'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   NWT_MAX_INLINE_IMAGE_BYTES,
+  canRequestNwtDirectFile,
   isNwtGroup,
   isKnownNwtPeer,
   nwtAvatarUrl,
@@ -71,7 +72,7 @@ const log = ref<HTMLElement | null>(null)
 const msgsContent = ref<HTMLElement | null>(null)
 const inputEl = ref<HTMLTextAreaElement | null>(null)
 const findButton = ref<HTMLButtonElement | null>(null)
-defineExpose({ focusInput: () => inputEl.value?.focus(), focusFind: () => findButton.value?.focus(), locate })
+defineExpose({ focusInput: () => inputEl.value?.focus(), focusFind: () => findButton.value?.focus(), locate, jumpToLatest })
 const loadedImageReads = new Set<string>()
 const attachments = usePendingAttachments()
 const { items: pendingAttachments, busy: attachmentsSending, failed: attachmentsFailed } = attachments
@@ -580,7 +581,7 @@ function onKey(event: KeyboardEvent): void {
           :class="[m.state === 'received' ? 'peer' : 'mine', { highlight: m.id === highlighted, continues: continues[index] }]">
           <AvatarMark v-if="group && m.sender && m.state === 'received'" class="msg-avatar" :avatar="-1" :name="m.sender"
             :compat-photo="m.senderUid ? memberPhotos.get(m.senderUid) : undefined" />
-          <div class="message-stack" :class="{ 'file-stack': m.file }">
+          <div class="message-stack" :class="{ 'file-stack': m.file, 'image-stack': m.imageKey }">
             <template v-if="group && m.sender && m.state === 'received'">
               <button v-if="m.senderUid && m.senderUid !== selfUid" type="button" class="sender" :disabled="attachmentsSending"
                 :title="tr('与{0}私聊', { 0: m.sender })" @click="emit('chat', m.senderUid, { id: m.sourceId ?? m.id, name: m.sender })">{{ m.sender }}</button>
@@ -602,6 +603,7 @@ function onKey(event: KeyboardEvent): void {
               </template>
             </p>
             <NwtFileCard v-if="m.file" :id="m.id" :file="m.file" :received="m.state === 'received'" :mode="mode ?? 'ipmsg'"
+              :can-direct="mode === 'native' && running && canRequestNwtDirectFile(direct, m)"
               :available="available" :can-cancel="direct?.client === 'nwt'" :running="running" @action="action" />
           </div>
           <template v-if="m.state !== 'received' && !m.file">
@@ -705,6 +707,8 @@ function onKey(event: KeyboardEvent): void {
 .nwt-chat .title-text { flex: 1; }
 .history-earlier { display: block; margin: 8px auto; color: var(--primary); background: transparent; border: none; font: inherit; cursor: pointer; }
 .msgs { background: var(--bg-chat); }
+/* 缩略图可能比回执的最小高度还矮，例如裁下的一行截图。 */
+.row.mine > .image-stack { align-self: center; }
 .row.highlight .message-stack,
 .peer.continues + .peer.highlight .msg-avatar + .message-stack .bubble {
   outline: 2px solid var(--primary);

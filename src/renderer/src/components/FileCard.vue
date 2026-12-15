@@ -232,7 +232,7 @@ function requestDirect(): void {
 </script>
 
 <template>
-  <FileCardLayout v-if="ref_" :name="ref_.name" :directory="ref_.dir" :meta="metaText"
+  <FileCardLayout v-if="ref_" :name="ref_.name" :directory="ref_.dir" :meta="metaText" :progress="progress"
     :action-title="!multiOut && transfer?.direction === 'out' ? sentTransferTitle(transfer) : undefined">
     <template #badges>
       <span v-if="directFile" class="direct-chip">{{ tr('直接') }}</span>
@@ -242,10 +242,6 @@ function requestDirect(): void {
         {{ failureText }}
       </div>
       <div v-if="actionError" class="failure-reason" role="status">{{ tr('文件操作失败，请重试。') }}</div>
-      <div v-if="progress" class="bar" role="progressbar" :aria-label="ref_.name"
-        :aria-valuenow="progress.percent" :aria-valuetext="progress.text">
-        <div class="fill" :style="{ width: `${progress.percent ?? 0}%` }"></div>
-      </div>
       <div v-if="multiOut" class="recv">
         <span class="recv-count" tabindex="0" :aria-describedby="`recipients-${msg.id}`">
           <PantryIcon v-if="doneCount === totalCount" name="check" :size="13" />
@@ -333,18 +329,6 @@ function requestDirect(): void {
   font-weight: 600;
   line-height: 18px;
 }
-.bar {
-  height: 4px;
-  background: var(--line);
-  border-radius: 2px;
-  margin-top: 6px;
-  overflow: hidden;
-}
-.fill {
-  height: 100%;
-  background: var(--primary);
-  transition: width 0.2s;
-}
 .recv {
   position: relative;
   display: inline-block;
@@ -383,8 +367,5 @@ function requestDirect(): void {
 .recv:focus-within .recv-pop,
 .recv:hover .recv-pop {
   display: block;
-}
-@media (prefers-reduced-motion: reduce) {
-  .fill { transition: none; }
 }
 </style>

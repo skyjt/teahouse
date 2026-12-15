@@ -6,13 +6,13 @@
 
 <p>在同一局域网里聊天、贴截图、传文件。<br />Windows、macOS 和 Linux（含统信 UOS）可以一起用，无需账号或服务器。</p>
 
-<p><strong><a href="#下载茶话间">下载 0.82.2</a></strong> &nbsp;·&nbsp; <a href="#和内网通同事聊天">内网通互通</a> &nbsp;·&nbsp; <a href="README.en.md" lang="en">English</a></p>
+<p><strong><a href="#下载茶话间">下载 0.83.0</a></strong> &nbsp;·&nbsp; <a href="#和内网通同事聊天">内网通互通</a> &nbsp;·&nbsp; <a href="README.en.md" lang="en">English</a></p>
 
 </div>
 
 ## 下载茶话间
 
-下表可直接下载 **0.82.2**。如果要把软件带进隔离网，可以提前下载对应的安装包，拷进内网后安装。
+下表可直接下载 **0.83.0**。如果要把软件带进隔离网，可以提前下载对应的安装包，拷进内网后安装。
 
 | 你的电脑 | 选择安装包 |
 | --- | --- |
@@ -58,10 +58,14 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 
 | 在哪里聊 | 双方可以做什么 |
 | --- | --- |
-| **和一个人私聊** | 收发中英文文字、表情和图片，发送文件或窗口震动。接收方保存或拒收文件后，发送方能看到结果。 |
+| **和一个人私聊** | 收发中英文文字、表情和图片，发送文件或窗口震动。文件卡片显示传输状态。 |
 | **在内网通原生群里** | 双方都可以建群、邀请和入群，在同一个群里收发文字、表情和图片。在茶话间点「＋ → 新建内网通群」，按昵称或 IP 选人。发出邀请后直接进入群聊，点右上角成员图标可查看入群情况，点成员头像或姓名可单独联系对方。 |
 
-给内网通同事发文件时，可以在本机复制一个或多个文件，在私聊输入框按 `Ctrl+V`（Mac 用 `⌘V`）。确认「待发送附件」里的文件名，再按发送。也可以从文件管理器拖入文件直接发送。收到文件时，点「接收」会保存到接收目录中以对方命名的子文件夹，同名文件会分别保留。卡片上的「打开文件」和「打开所在文件夹」在重启后仍可使用。
+给内网通同事发文件时，可以复制一个或多个文件，在私聊输入框按 `Ctrl+V`（Mac 用 `⌘V`）。确认附件名后按发送，也可以从文件管理器拖入聊天。对方点「接收」后开始传输。你手动接收的文件保存在以对方命名的子文件夹中，也可「另存为」。重启后仍能从卡片打开文件或所在文件夹。
+
+**内网通私聊直发**　先按上面的方式发文件。对方在线、允许免确认接收且文件不超过 2 GiB 时，可在等待接收的文件卡上点「直接发送」。卡片显示传输进度，文件是否保存以接收方为准。群聊和飞鸽 / 飞秋互通模式不提供直发。
+
+要接收内网通同事的「主动发送」，在 **设置 → 聊天与文件** 开启「允许同事直接发送文件」。文件直接存入上方的「保存位置」，未自选时使用「文档」下的 `teahouse` 文件夹。同名文件自动更名，接收后请手动打开。
 
 同事在内网通里粘贴 Windows 截图，再补一句“请看右上角”，茶话间会按发送顺序显示图片和文字。点击图片即可在独立窗口缩放、旋转、翻页、识别文字或另存。好友名字右侧的橙色「通」图标标明内网通身份。两种聊天的笑脸按钮都可以搜索表情，内网通私聊和群聊可选原版 84 个「原创」及 15 个「班车小子」，也能发送收藏的表情包。
 
@@ -121,9 +125,9 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 
 茶话间自 0.37.0 起采用 GPL-3.0-only，0.36.8 及更早版本已授予的 MIT 权利继续有效。界面、表情和离线 OCR 使用的第三方资源各自保留原许可。[项目许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-[win64]: https://github.com/skyjt/teahouse/releases/download/v0.82.2/Teahouse-0.82.2-win-x64-setup.exe
-[win32]: https://github.com/skyjt/teahouse/releases/download/v0.82.2/Teahouse-0.82.2-win-ia32-setup.exe
-[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.82.2/Teahouse-0.82.2-linux-amd64.deb
-[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.82.2/Teahouse-0.82.2-linux-arm64.deb
-[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.82.2/Teahouse-0.82.2-mac-arm64.dmg
-[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.82.2/Teahouse-0.82.2-mac-x64.dmg
+[win64]: https://github.com/skyjt/teahouse/releases/download/v0.83.0/Teahouse-0.83.0-win-x64-setup.exe
+[win32]: https://github.com/skyjt/teahouse/releases/download/v0.83.0/Teahouse-0.83.0-win-ia32-setup.exe
+[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.83.0/Teahouse-0.83.0-linux-amd64.deb
+[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.83.0/Teahouse-0.83.0-linux-arm64.deb
+[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.83.0/Teahouse-0.83.0-mac-arm64.dmg
+[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.83.0/Teahouse-0.83.0-mac-x64.dmg

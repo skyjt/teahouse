@@ -23,8 +23,10 @@ export function verifyNwtHistory(dir: string): void {
   old.close()
   let db = openDatabase(path)
   assert.ok(db.prepare("SELECT 1 FROM conversations WHERE id='single:existing'").get())
-  let native = new NwtHistory(db, 'native')
-  const legacy = new NwtHistory(db, 'ipmsg')
+  const arrivals: string[] = []
+  const incoming = (mode: string, m: NwtMessage) => { arrivals.push(mode + '/' + m.id) }
+  let native = new NwtHistory(db, 'native', incoming)
+  const legacy = new NwtHistory(db, 'ipmsg', incoming)
   const peer: NwtPeer = {
     uid: 'ab'.repeat(16),
     ip: '192.0.2.10',
@@ -65,11 +67,15 @@ export function verifyNwtHistory(dir: string): void {
     state: 'received',
     text: '你好 Hello 🙂 ' + id
   })
+  assert.equal(native.unreadCount(), 0)
   db.transaction(() => {
     for (let i = 1; i <= 330; i++) native.add(message('m' + i, key))
   })()
   native.add(message('m1', key))
+  assert.equal(arrivals.length, 330)
+  assert.equal(native.unreadCount(), 330)
   native.markRead(key, 'm310')
+  assert.equal(native.unreadCount(), 20)
   const v1 = 'nwt-img-' + randomUUID(),
     v2 = 'nwt-img-' + randomUUID(),
     v3 = 'nwt-img-' + randomUUID(),
@@ -109,6 +115,13 @@ export function verifyNwtHistory(dir: string): void {
     ]
   })
   legacy.add({ ...message('m1', peer.ip), conversation: undefined, notice: 'nudge' })
+  assert.equal(native.unreadCount(), 25)
+  assert.deepEqual(arrivals.slice(330), ['native/g', 'native/photo', 'native/offered', 'native/saved', 'native/partial-image', 'ipmsg/m1'])
+  legacy.add(message('imported', peer.ip), false)
+  assert.equal(legacy.unreadCount(), 2)
+  assert.equal(arrivals.at(-1), 'ipmsg/m1')
+  legacy.remove('imported')
+  assert.equal(legacy.unreadCount(), 1)
   db.close()
   db = openDatabase(path)
   native = new NwtHistory(db, 'native')
@@ -154,7 +167,9 @@ export function verifyNwtHistory(dir: string): void {
   const previousPage = native.page(key, null)
   assert.ok(native.setChatSetting(key, 'pinned', true))
   assert.ok(native.setChatSetting(key, 'muted', true))
+  assert.equal(native.unreadCount(), 25)
   assert.ok(native.setChatSetting(key, 'hidden', true))
+  assert.equal(native.unreadCount(), 1)
   native.contact({ ...peer, name: '新名字', seen: Date.now() })
   native.add(previousPage.messages[0])
   native.update(previousPage.messages[0])

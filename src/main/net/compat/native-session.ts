@@ -9,7 +9,7 @@ import type { NwtHistory } from '../../store/nwt-history'
 import type { NudgeResult } from '../../../shared/ipc'
 import { NwtAvatars } from './avatars'
 import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
-import { NWT_MAX_INLINE_IMAGE_BYTES, canRetryNwtImage, isKnownNwtPeer, isNwtViewerId, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView, type NwtEnableIssue } from '../../../shared/nwt'
+import { NWT_MAX_INLINE_IMAGE_BYTES, canRequestNwtDirectFile, canRetryNwtImage, isKnownNwtPeer, isNwtViewerId, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView, type NwtEnableIssue } from '../../../shared/nwt'
 import { consumeNudgeLimit } from '../../services/nudge-limit'
 import { activeLanInterfaces, type LanInterface } from './lan'
 import { validNwtTarget } from './nwt'
@@ -20,7 +20,7 @@ interface Options {
   python?: string
   groupFile: string
   identity: () => { nick: string; uid: string }
-  directReceiveDir?: () => string | undefined
+  directReceiveDir?: () => { path: string; useDefault: boolean } | undefined
   changed: () => void
   onNudge: () => void
   scanScope?: () => { scanRanges: string[]; manualPeers: string[] }
@@ -54,6 +54,7 @@ export class NativeSession {
   private messages: NwtMessage[] = []
   // Classic can reuse a task number. Only live tasks are indexed by their wire key.
   private activeFiles = new Map<string, NwtMessage>()
+  private directRequests = new Map<NwtMessage, Promise<NwtResult>>()
   private images = new Map<string, { bytes: Buffer; mime: string }>()
   private loadingImages = new Set<string>()
   private incomingImage?: { key: string; bytes: Buffer; received: number }
@@ -116,7 +117,9 @@ export class NativeSession {
   }
 
   private config() {
-    return { ...this.opts.identity(), ...this.opts.scanScope?.(), directReceiveDir: this.opts.directReceiveDir?.() || '',
+    const destination = this.opts.directReceiveDir?.()
+    return { ...this.opts.identity(), ...this.opts.scanScope?.(),
+      directReceiveDir: destination?.path ?? '', createDirectDir: destination?.useDefault === true,
       targets: [...this.targets], interfaces: (this.opts.interfaces ?? activeLanInterfaces)() }
   }
 
@@ -199,7 +202,11 @@ export class NativeSession {
         for (const m of new Set([...this.messages, ...this.activeFiles.values()])) {
           const interrupted = m.state === 'pending' || !!m.file && ['offered', 'waiting', 'saving', 'failed'].includes(m.file.state)
           if (m.state === 'pending') m.state = 'unconfirmed'
-          if (m.file && ['offered', 'waiting', 'saving', 'failed'].includes(m.file.state)) m.file.state = 'expired'
+          if (m.file && ['offered', 'waiting', 'saving', 'failed'].includes(m.file.state)) {
+            m.file.state = 'expired'
+            delete m.file.directRequested
+            delete m.file.transferred
+          }
           if (interrupted) this.opts.history?.()?.update(m)
         }
         this.activeFiles.clear()
@@ -415,7 +422,7 @@ export class NativeSession {
   private event(e: Record<string, unknown>): void {
     if (e.event === 'directFileRequest') {
       if (id(e.uid) && id(e.token) && typeof e.key === 'string' && e.key.startsWith('native-file/in/' + e.uid + '/')) {
-        this.write('answerDirectFile', { key: e.key, token: e.token, directory: this.opts.directReceiveDir?.() || '' })
+        this.write('answerDirectFile', { key: e.key, token: e.token, directory: this.opts.directReceiveDir?.()?.path ?? '' })
       }
       return
     }
@@ -433,11 +440,23 @@ export class NativeSession {
       this.opts.history?.()?.contact(group)
       return
     }
+    if (e.event === 'fileProgress') {
+      // Only the live snapshot needs progress. Avoid rewriting history on every chunk.
+      const file = typeof e.key === 'string' ? this.activeFiles.get(e.key)?.file : undefined
+      const bytes = e.transferred
+      if (file && (file.state === 'waiting' || file.state === 'saving') &&
+          typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= (file.transferred ?? 0) && bytes <= file.size) {
+        file.transferred = bytes
+      }
+      return
+    }
     if (e.event === 'fileState' && fileStates.has(e.state as FileState)) {
       const history = this.opts.history?.()
       const m = typeof e.key === 'string' ? this.activeFiles.get(e.key) : undefined
       if (m && m.file) {
         m.file.state = e.state as FileState
+        delete m.file.directRequested
+        delete m.file.transferred
         if (e.state === 'saved' && typeof e.savedName === 'string') m.file.name = e.savedName
         const path = e.state === 'saved' && m.state === 'received' && typeof e.savedPath === 'string' && isAbsolute(e.savedPath) ? e.savedPath : undefined
         history?.update(m, path)
@@ -484,6 +503,7 @@ export class NativeSession {
           p.supportsFile !== (e.file === true) || p.supportsNudge !== (e.nudge === true) || p.supportsGroup !== (e.groupChat === true)
         if (p.avatarDigest !== avatarDigest) this.avatars.forget(uid)
         Object.assign(p, { ip: e.ip, name: e.name, avatarDigest, online: true, seen: at, profilePending: false, presencePending: false, chatConnected: true, supportsFile: e.file === true,
+          supportsDirectFile: e.directFile === true && e.file === true,
           supportsNudge: e.nudge === true, supportsGroup: e.groupChat === true })
         if (changed) this.opts.history?.()?.contact(p)
       } else if (e.event === 'discovered' && !p.online) {
@@ -607,6 +627,29 @@ export class NativeSession {
   }
   private activeFile(id: unknown) {
     for (const entry of this.activeFiles) if (entry[1].id === id) return entry
+  }
+
+  directFile(id: unknown): Promise<NwtResult> {
+    const entry = this.activeFile(id)
+    if (!this.running || !entry) return Promise.resolve('file-unavailable')
+    const [key, message] = entry
+    const file = message.file
+    if (message.state !== 'sent' || file?.state !== 'waiting') return Promise.resolve('file-unavailable')
+    const pending = this.directRequests.get(message)
+    if (pending) return pending
+    if (file.directRequested) return Promise.resolve('ok')
+    if (!canRequestNwtDirectFile(this.contact(message.conversation), message)) return Promise.resolve('direct-unavailable')
+
+    // Reuse the live offer. A late reply must not modify a new task with a reused wire ID.
+    const request = this.request('direct', { key }).then(result => {
+      if (result === 'ok' && this.activeFiles.get(key) === message && file.transferred === undefined) {
+        file.directRequested = true
+        this.opts.changed()
+      }
+      return result
+    }).finally(() => this.directRequests.delete(message))
+    this.directRequests.set(message, request)
+    return request
   }
 
   async saveFile(id: unknown, choose: (name: string) => Promise<string | null>, keepBoth = false): Promise<NwtResult> {
