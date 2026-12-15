@@ -1436,42 +1436,50 @@ def send_desktop_fixtures(folder):
     # address consistent on both macOS and Linux.
     sender = ClipboardPeer(dict(uid="bc" * 16, nick="Clipboard QA", bind="127.0.0.1",
                            discoveryPort=39011, enetPort=39012, interfaces=[], targets=["127.0.0.1"]))
-    # Release an ephemeral port without listening. A bound BSD socket may silently drop SYNs.
-    with socket.socket() as reservation:
-        reservation.bind(("127.0.0.1", 0))
-        unavailable_port = reservation.getsockname()[1]
+    # Do the slow PNG compression and file I/O before serving ENet or TCP.
+    fixtures = []
+    for num, data in enumerate((CLIPBOARD_PNG, fixture_png(1920, 1500)), 1):
+        path = folder / ("clipboard-%d.png" % num)
+        path.write_bytes(data)
+        digest = hashlib.md5(data).hexdigest()
+        fixtures.append((sender.files.picture(str(path), digest, MAX_IMAGE), digest))
     until = time.monotonic() + 125
-    sent = False
+    sent = 0
     try:
         sender.beacon("127.0.0.1", port=9011)
         while time.monotonic() < until:
             sender.tick()
             peer = next((s for s in sender.slots.values() if s.get("uid")), None)
-            if peer and not sent:
+            if peer and (sent == 0 or (sent == 1 and (folder / "first-image-ready").is_file())):
                 uid = peer["uid"]
-                print("Desktop peer completed the native handshake", file=sys.stderr, flush=True)
-                for num, data in enumerate((CLIPBOARD_PNG, fixture_png(1920, 1500)), 1):
-                    if num == 2:
-                        sender.send_to(uid, 1000, profile(sender.nick, sender.corp, unavailable_port))
-                    path = folder / ("clipboard-%d.png" % num)
-                    path.write_bytes(data)
-                    digest = hashlib.md5(data).hexdigest()
-                    fid = sender.files.picture(str(path), digest, MAX_IMAGE)
-                    sender.files.pictures[fid]["peers"] = {uid: peer["ip"]}
-                    parts = [{"img": {"t": "feihu", "v": "%d|%s" % (fid, digest)}}]
-                    if num == 1:
-                        parts = [{"txt": {"t": "normal", "v": "截图前 before"}},
-                                 {"img": {"t": "feihu", "v": "1252"}},
-                                 {"img": {"t": "feihu", "v": "2001.gif"}}] + parts + [
-                            {"txt": {"t": "normal", "v": "截图后 after"}}]
-                    rich = dict(app="shiyeline", type="0", ver="6.0", dt=parts)
-                    message = doc("X_SEND_MSG", fields(MSG_ID=num, MSG=json.dumps(rich, ensure_ascii=False)))
-                    if not sender.send_to(uid, 1004, message):
-                        raise RuntimeError("Could not send clipboard fixture")
-                if not sender.send_to(uid, 3011, text_doc("群记录 group history 🙂", "118", gid="de" * 16)):
-                    raise RuntimeError("Could not send group history fixture")
-                sent = True
-                print("Desktop peer sent both clipboard fixtures", file=sys.stderr, flush=True)
+                num = sent + 1
+                fid, digest = fixtures[sent]
+                if num == 1:
+                    print("Desktop peer completed the native handshake", file=sys.stderr, flush=True)
+                else:
+                    # Change the advertised TCP port only after the real first transfer has completed.
+                    # Release the port without listening. A bound BSD socket may silently drop SYNs.
+                    with socket.socket() as reservation:
+                        reservation.bind(("127.0.0.1", 0))
+                        unavailable_port = reservation.getsockname()[1]
+                    if not sender.send_to(uid, 1000, profile(sender.nick, sender.corp, unavailable_port)):
+                        raise RuntimeError("Could not advertise the refused image port")
+                sender.files.pictures[fid]["peers"] = {uid: peer["ip"]}
+                parts = [{"img": {"t": "feihu", "v": "%d|%s" % (fid, digest)}}]
+                if num == 1:
+                    parts = [{"txt": {"t": "normal", "v": "截图前 before"}},
+                             {"img": {"t": "feihu", "v": "1252"}},
+                             {"img": {"t": "feihu", "v": "2001.gif"}}] + parts + [
+                        {"txt": {"t": "normal", "v": "截图后 after"}}]
+                rich = dict(app="shiyeline", type="0", ver="6.0", dt=parts)
+                message = doc("X_SEND_MSG", fields(MSG_ID=num, MSG=json.dumps(rich, ensure_ascii=False)))
+                if not sender.send_to(uid, 1004, message):
+                    raise RuntimeError("Could not send clipboard fixture")
+                sent = num
+                if sent == 2:
+                    if not sender.send_to(uid, 3011, text_doc("群记录 group history 🙂", "118", gid="de" * 16)):
+                        raise RuntimeError("Could not send group history fixture")
+                    print("Desktop peer sent both clipboard fixtures", file=sys.stderr, flush=True)
             if sent and peer and (folder / "while-reading-history").is_file():
                 (folder / "while-reading-history").unlink()
                 if not sender.send_to(peer["uid"], 1004, text_doc("阅读历史时的新消息", "7715")):

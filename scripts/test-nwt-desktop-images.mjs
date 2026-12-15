@@ -273,6 +273,10 @@ try {
   peer = spawn(join(runtime, process.platform === 'win32' ? 'python/python.exe' : 'python/bin/python3.11'), ['-I', '-B', 'scripts/test-nwt-native.py', '--desktop-peer', profile], {
     env: { ...process.env, NWT_TEST_RUNTIME: runtime }, stdio: ['ignore', 'ignore', 'inherit']
   })
+  // Keep the peer's working port until the packaged receiver confirms the first transfer.
+  await until(() => evaluate(`window.pantry.getNwt().then(v => v.messages.some(m =>
+    m.parts?.some(p => p.kind === 'image' && p.state === 'ready')))`), 'The first direct image transfer did not finish')
+  await writeFile(join(profile, 'first-image-ready'), '')
   await until(() => evaluate(`(async () => {
     const received = (await window.pantry.getNwt()).messages.filter(m => m.parts?.some(p => p.kind === 'image'))
     const images = received.flatMap(m => m.parts.filter(p => p.kind === 'image'))
@@ -626,7 +630,8 @@ try {
     console.error('Clipboard test window', await evaluate(`(async () => {
       const v = await window.pantry?.getNwt()
       return { pasteEvents: window.qaPasteEvents, mode: v?.mode, running: v?.running, error: v?.error, targets: v?.targets,
-        peers: v?.peers.map(p => [p.name, p.online]), parts: v?.messages.map(m => m.parts),
+        peers: v?.peers.map(p => [p.name, p.online]), images: JSON.stringify(v?.messages.flatMap(m =>
+          (m.parts ?? []).filter(p => p.kind === 'image').map(p => [p.state, p.reason]))),
         contacts: [...document.querySelectorAll('button.nwt-row')].map(b => b.innerText), drafts: [...document.querySelectorAll('.nwt-chat .attachment-name')].map(b=>b.textContent), notice:document.querySelector('.nwt-chat .notice')?.textContent }
     })()`))
   }
