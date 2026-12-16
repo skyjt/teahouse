@@ -35,6 +35,12 @@ describe('搜索结果的身份摘要', () => {
     expect(searchContactDetail(local, '192.0.', local.ip).detail).toBe(local.ip)
     expect(searchContactDetail(compat, '设计', compat.group).detail).toBe('设计部')
   })
+
+  it('折叠双协议后仍展示命中的另一端地址或部门，平时沿用当前入口的组织信息', () => {
+    expect(searchContactDetail(local, compat.ip, undefined, compat).detail).toBe(compat.ip)
+    expect(searchContactDetail(compat, '财务', undefined, local).detail).toBe(local.dept)
+    expect(searchContactDetail(local, '小雨', undefined, compat).detail).toBe(local.dept)
+  })
 })
 
 describe('私聊副标题', () => {

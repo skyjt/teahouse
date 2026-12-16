@@ -6,13 +6,13 @@
 
 <p>在同一局域网里聊天、贴截图、传文件。<br />Windows、macOS 和 Linux（含统信 UOS）可以一起用，无需账号或服务器。</p>
 
-<p><strong><a href="#下载茶话间">下载 0.87.0</a></strong> &nbsp;·&nbsp; <a href="#和内网通同事聊天">内网通互通</a> &nbsp;·&nbsp; <a href="README.en.md" lang="en">English</a></p>
+<p><strong><a href="#下载茶话间">下载 1.0.0</a></strong> &nbsp;·&nbsp; <a href="#和内网通同事聊天">内网通互通</a> &nbsp;·&nbsp; <a href="README.en.md" lang="en">English</a></p>
 
 </div>
 
 ## 下载茶话间
 
-下表可直接下载 **0.87.0**。如果要把软件带进隔离网，可以提前下载对应的安装包，拷进内网后安装。
+下表可直接下载 **1.0.0**。如果要把软件带进隔离网，可以提前下载对应的安装包，拷进内网后安装。
 
 | 你的电脑 | 选择安装包 |
 | --- | --- |
@@ -60,6 +60,8 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 
 在首次向导选择「内网通兼容」，或在 **设置 → 网络 → 客户端互通** 打开「内网通兼容」。打开「通讯录」，展开「内网通联系人」就能看到在线同事和他们设置的头像。也可以直接搜索姓名或 IP，点名字开始聊天。
 
+如果同事也用茶话间并开启了内网通原生兼容，搜索和通讯录里只会出现一个联系人。点击搜索结果或按 Enter 优先打开茶话间会话，只有内网通在线时才打开内网通会话。两边已有的聊天记录和未读消息分别保留。
+
 | 在哪里聊 | 双方可以做什么 |
 | --- | --- |
 | **和一个人私聊** | 收发中英文文字、表情和图片，发送文件或窗口震动。文件卡片显示传输状态。 |
@@ -77,7 +79,7 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 
 要摘取消息或草稿中的一段文字，拖选后点「复制」即可。
 
-在「最近会话」里右键内网通私聊或群聊，可以置顶、设为免打扰，或选「从最近会话移除」。移除后保留联系人和聊天记录，收到新消息或从通讯录再次打开时，会话会重新出现。
+在「最近会话」里右键内网通私聊或群聊，可以置顶、设为免打扰，或选「从最近会话移除」。移除后保留联系人和聊天记录，收到新消息或从通讯录再次打开时，会话会重新出现。如果通讯录里只显示这位同事的茶话间身份，单击名字，在资料页的「详细信息」右侧点「打开内网通会话」。
 
 内网通联系人、私聊和群聊记录保存在本机。打开茶话间即可看到上次的姓名和头像，点击已知联系人就能发消息。在线状态在后台分批复查。可以在对方离线时翻阅旧消息、查看已收发的图片和文件记录。0.72.0 及更早版本仅在运行期间保留兼容消息，升级前请先另存仍打开的重要内容。互通以 Windows 经典版 **3.4.3055** 做过验证。[兼容范围与测试记录](docs/nwt-compat-design.md)
 
@@ -131,9 +133,9 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 
 茶话间自 0.37.0 起采用 GPL-3.0-only，0.36.8 及更早版本已授予的 MIT 权利继续有效。界面、表情和离线 OCR 使用的第三方资源各自保留原许可。[项目许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-[win64]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-win-x64-setup.exe
-[win32]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-win-ia32-setup.exe
-[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-linux-amd64.deb
-[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-linux-arm64.deb
-[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-mac-arm64.dmg
-[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-mac-x64.dmg
+[win64]: https://github.com/skyjt/teahouse/releases/download/v1.0.0/Teahouse-1.0.0-win-x64-setup.exe
+[win32]: https://github.com/skyjt/teahouse/releases/download/v1.0.0/Teahouse-1.0.0-win-ia32-setup.exe
+[deb64]: https://github.com/skyjt/teahouse/releases/download/v1.0.0/Teahouse-1.0.0-linux-amd64.deb
+[debarm]: https://github.com/skyjt/teahouse/releases/download/v1.0.0/Teahouse-1.0.0-linux-arm64.deb
+[macarm]: https://github.com/skyjt/teahouse/releases/download/v1.0.0/Teahouse-1.0.0-mac-arm64.dmg
+[macintel]: https://github.com/skyjt/teahouse/releases/download/v1.0.0/Teahouse-1.0.0-mac-x64.dmg

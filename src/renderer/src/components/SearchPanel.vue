@@ -4,7 +4,6 @@ import { tr } from '../utils/i18n'
 import { messageText } from '../utils/message-text'
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import type { ConversationSearchKind, PeerView } from '../../../shared/ipc'
-import { matchesPerson } from '../../../shared/person-search'
 import { useNwtStore } from '../stores/nwt'
 import { usePeersStore } from '../stores/peers'
 import { useChatStore } from '../stores/chat'
@@ -12,7 +11,7 @@ import { useGroupsStore } from '../stores/groups'
 import { listTime } from '../utils/time'
 import { useGlobalSearch } from '../utils/global-search'
 import { useContactBatch } from '../utils/use-contact-batch'
-import { contactHits, mergeContactHits } from '../utils/person-filter'
+import { contactHits, matchedContactName, mergeContactHits } from '../utils/person-filter'
 import { searchContactDetail } from '../utils/contact-identity'
 import { useDirectoryStore } from '../stores/directory'
 import { snapshotList } from '../utils/nwt-snapshot'
@@ -60,9 +59,10 @@ onBeforeUnmount(() => { locateRun++ })
 
 const peersStore = usePeersStore()
 const chatStore = useChatStore()
+const directory = useDirectoryStore()
 // 联系人可直接从已有通讯录查找，聊天记录的防抖、慢查询或失败均不阻塞选人。
-const ordinary = computed(() => contactHits(peersStore.peers, props.query))
-const compat = computed(() => contactHits(nwt.contacts, props.query))
+const ordinary = computed(() => contactHits(directory.ordinary, props.query, directory.aliases))
+const compat = computed(() => contactHits(directory.compat, props.query, directory.aliases))
 // 未读、回执、预览变化时复用原顺序。兼容联系人被发现、上线或仅打开窗口不算聊过天。
 const recent = snapshotList(() => {
   const times: [string, number][] = []
@@ -73,16 +73,13 @@ const recent = snapshotList(() => {
 const times = computed(() => new Map(recent.value))
 const { rows: peers, remaining, showMore, list: peerList } =
   useContactBatch(() => mergeContactHits(ordinary.value, compat.value, times.value), keyword, 5)
-const directory = useDirectoryStore()
 const rows = computed(() => peers.value.map(p => {
-  if ('nodeId' in p) {
-    // 用原昵称搜到有备注的同事时，仅原昵称能按首字母标记，部门等仍按原文。
-    const alias = p.remark && !matchesPerson(props.query, [p.remark]) && matchesPerson(props.query, [p.nick]) ? p.nick : ''
-    return { p, key: 'single:' + p.nodeId, alias, ...searchContactDetail(p, props.query, directory.identities.get(p)) }
-  }
-  const info = isNwtGroup(p) || p.profilePending ? { detail: '', full: '' }
-    : searchContactDetail(p, props.query, directory.identities.get(p))
-  return { p, key: 'compat:' + nwtKey(p), alias: '', ...info }
+  const alternate = directory.aliases.get(p)
+  const alias = matchedContactName(p, props.query, alternate)
+  const key = 'nodeId' in p ? 'single:' + p.nodeId : 'compat:' + nwtKey(p)
+  const info = 'kind' in p || ('profilePending' in p && p.profilePending) ? { detail: '', full: '' }
+    : searchContactDetail(p, props.query, directory.identities.get(p), alternate)
+  return { p, key, alias, ...info }
 }))
 const { result, searching, failed, retry } = useGlobalSearch(keyword, () => props.visible && filter.value !== '联系人')
 
@@ -228,13 +225,16 @@ async function openHit(convId: string, seq: number, msgId: string): Promise<void
                 <SearchMatch :text="detail" :highlight="highlight" />
               </template>
             </ConversationRow>
-            <NwtPeerRow v-else :peer="p" :summary="detail" :detail-title="full" :active="key === previewKey" @open="ip => emit('compat', ip)">
+            <NwtPeerRow v-else :peer="p" :summary="detail" :detail-title="[alias, full].filter(Boolean).join(' · ')" :active="key === previewKey" @open="ip => emit('compat', ip)">
               <template #name>
                 <SearchMatch :text="p.name" :highlight="highlight" :field="isNwtGroup(p) ? 'literal' : 'name'" />
               </template>
               <template #default="{ detail: subtitle }">
                 <template v-if="isNwtGroup(p) || p.profilePending">{{ subtitle }}</template>
-                <SearchMatch v-else :text="subtitle" :highlight="highlight" />
+                <template v-else>
+                  <template v-if="alias"><SearchMatch :text="alias" :highlight="highlight" field="name" />{{ subtitle ? ' · ' : '' }}</template>
+                  <SearchMatch :text="subtitle" :highlight="highlight" />
+                </template>
               </template>
             </NwtPeerRow>
           </template>

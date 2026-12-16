@@ -6,9 +6,10 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, 
 import type { ConversationView } from '../../../shared/ipc'
 import { useNwtStore } from '../stores/nwt'
 import { usePeersStore } from '../stores/peers'
+import { useDirectoryStore } from '../stores/directory'
 import { useChatStore } from '../stores/chat'
 import { useGroupsStore } from '../stores/groups'
-import { contactIdentities, organization } from '../utils/contact-identity'
+import { organization } from '../utils/contact-identity'
 import { conversationLists, orderConversations, type ConversationFilter } from '../utils/conversation-list'
 import { isImeCompositionKey } from '../utils/ime'
 import { splitEmojiText } from '../utils/compat-emoji'
@@ -94,13 +95,13 @@ function onListKey(event: KeyboardEvent): void {
 const nickOf = computed(() => peersStore.nameOf) // 备注优先（F-DISC-9）
 
 // 会话排序和未读数变化时复用同一份判断，未开聊的同名联系人也参与区分。
-const identities = computed(() => contactIdentities([...peersStore.peers, ...nwt.byKey.values()]))
+const directory = useDirectoryStore()
 
 function identityOf(conv: RecentConversation): string | undefined {
   if (conv.type === 'group') return
   const peer = conv.type === 'compat' ? conv.peer : peersStore.byId(conv.peerId)
   if (!peer || 'kind' in peer) return
-  return identities.value.get(peer) || organization(peer)
+  return directory.identities.get(peer) || organization(peer)
 }
 
 function convName(conv: ConversationView): string {
@@ -209,6 +210,7 @@ function confirmRemove(): void {
         @vue:before-unmount="retainListFocus($event, index)">
         <NwtPeerRow
           v-if="conv.type === 'compat'"
+          compact-source
           :peer="conv.peer"
           :identity="identityOf(conv)"
           :active="nwt.activeKey === nwtKey(conv.peer)"
@@ -323,6 +325,7 @@ function confirmRemove(): void {
 }
 .placeholder button { padding: 0 10px; }
 .conv-list {
+  --chat-list-name-size: var(--font-md);
   list-style: none;
   overflow-y: auto;
   overscroll-behavior: contain;

@@ -10,8 +10,8 @@ import { separatorTime } from '../utils/time'
 
 // 联系人资料页（ui-design §4 / 决议 #40）：单击联系人展示，双击联系人由 PeerList 直达单聊。
 
-const props = defineProps<{ peer: PeerView }>()
-const emit = defineEmits<{ chat: [nodeId: string] }>()
+const props = defineProps<{ peer: PeerView; previousNwtChat?: string; fallbackNwtChat?: string }>()
+const emit = defineEmits<{ chat: [nodeId: string]; compat: [key: string] }>()
 
 const remark = ref(props.peer.remark)
 const lastSavedRemark = ref(props.peer.remark)
@@ -144,6 +144,9 @@ function platformLabel(platform: PeerView['platform']): string {
       <section class="profile-section">
         <div class="section-head">
           <span>{{ tr('详细信息') }}</span>
+          <NButton v-if="previousNwtChat" text type="primary" size="small" @click="emit('compat', previousNwtChat)">
+            {{ tr('打开内网通会话') }}
+          </NButton>
         </div>
         <div class="info-list">
           <div class="info-row">
@@ -176,8 +179,10 @@ function platformLabel(platform: PeerView['platform']): string {
           <template #icon><PantryIcon name="check" :size="14" /></template>
           {{ saving ? tr('保存中') : tr('保存备注') }}
         </NButton>
-        <NButton type="primary" @click="emit('chat', peer.nodeId)">
-          <template #icon><PantryIcon name="chat" :size="15" /></template>{{ tr('发消息') }}</NButton>
+        <NButton type="primary" @click="fallbackNwtChat ? emit('compat', fallbackNwtChat) : emit('chat', peer.nodeId)">
+          <template #icon><PantryIcon name="chat" :size="15" /></template>
+          {{ fallbackNwtChat ? tr('用内网通发消息') : tr('发消息') }}
+        </NButton>
       </footer>
     </article>
   </div>

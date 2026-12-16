@@ -71,7 +71,9 @@ describe('主窗口 Naive UI 标准控件复用', () => {
   it('联系人备注与资料页操作复用现有 Input 和 Button', () => {
     expect(profileCardSource).toMatch(/import \{ NButton, NInput \} from 'naive-ui'/)
     expect(profileCardSource.match(/<NInput\b/g)).toHaveLength(1)
-    expect(profileCardSource.match(/<NButton\b/g)).toHaveLength(2)
+    expect(profileCardSource.match(/<NButton\b/g)).toHaveLength(3)
+    expect(profileCardSource).toContain('v-if="previousNwtChat"')
+    expect(profileCardSource).toContain("emit('compat', previousNwtChat)")
     expect(profileCardSource).toContain('v-model:value="remark"')
     expect(profileCardSource).toContain("id: 'peer-remark'")
     expect(profileCardSource).toContain('@keydown.enter.prevent="saveRemark"')

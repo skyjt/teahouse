@@ -26,10 +26,15 @@ export function organization(peer: Person): string {
   return peer.dept.trim() || peer.team.trim() || peer.company.trim()
 }
 
+function contactFields(peer: Person): string[] {
+  return 'group' in peer ? [peer.group, peer.ip] : [peer.company, peer.dept, peer.team, peer.ip]
+}
+
 /** 列表只保留有区分度或命中关键词的字段，悬停时仍能核对完整组织和地址。 */
-export function searchContactDetail(peer: Person, query: string, identity?: string) {
-  const fields = 'group' in peer ? [peer.group] : [peer.company, peer.dept, peer.team]
-  const values = [...new Set([...fields, peer.ip].map(value => value.trim()).filter(Boolean))]
+export function searchContactDetail(peer: Person, query: string, identity?: string, alternate?: Person) {
+  const fields = contactFields(peer)
+  if (alternate) fields.push(...contactFields(alternate))
+  const values = [...new Set(fields.map(value => value.trim()).filter(Boolean))]
   const needle = query.trim().toLowerCase()
   const match = needle && values.find(value => value.toLowerCase().includes(needle))
   const detail = [identity, match && match !== identity ? match : ''].filter(Boolean).join(' · ')
@@ -49,7 +54,9 @@ function organizationKey(label: string): string {
 }
 
 /** 仅标注同名联系人。不同来源的同名同事也要比较，部门或分组难以区分时改用 IP。 */
-export function contactIdentities(peers: readonly (PeerView | NwtContact)[]): Map<PeerView | NwtContact, string> {
+export function contactIdentities(
+  peers: readonly (PeerView | NwtContact)[], aliases?: ReadonlyMap<PeerView | NwtContact, Person>
+): Map<PeerView | NwtContact, string> {
   const names = new Map<string, Person[]>()
   for (const peer of peers) {
     if ('kind' in peer) continue
@@ -62,9 +69,13 @@ export function contactIdentities(peers: readonly (PeerView | NwtContact)[]): Ma
   const identities = new Map<PeerView | NwtContact, string>()
   for (const group of names.values()) {
     if (group.length < 2) continue
+    // 群成员选择和旧会话依然能显示另一协议的姓名。同一个人的两个名字不应彼此触发同名提示。
+    if (group.length === 2 && (aliases?.get(group[0]) === group[1] || aliases?.get(group[1]) === group[0])) continue
     const counts = new Map<string, number>()
     for (const peer of group) {
       const key = organizationKey(organization(peer))
+      const other = aliases?.get(peer)
+      if (other && contactNameKey(other) === contactNameKey(peer) && organizationKey(organization(other)) === key) continue
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
     for (const peer of group) {

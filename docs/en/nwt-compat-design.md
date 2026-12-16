@@ -4,6 +4,8 @@
 
 Native private and group chats use the standard emoji picker and desktop image viewer. Search 84 Originals and 15 Bus Kid faces, sent by their Classic IDs or filenames. Saved still and animated stickers travel as inline PNG and GIF respectively. The orange Neiwangtong mark identifies contacts in the directory and in conversations.
 
+Teahouse uses its node UUID without hyphens as its native Neiwangtong `uid`. Contacts and global search show one person only when a valid `nodeId` without hyphens matches the native contact’s 32-digit hexadecimal `uid`. Names and IP addresses play no part in matching. Other Neiwangtong contacts, Neiwangtong groups and IP Messenger / FeiQ mode are unaffected.
+
 ## Direct file delivery in native private chats in 0.83.0
 
 The sender first offers a file as usual. **Deliver directly** appears on the sender's waiting card only when the recipient is online, the current native session advertises file support and `ACTIVE_SEND=1`, and the file is at most 2 GiB. Recheck after profile or connection changes. Groups, IP Messenger and offline records have no direct delivery action.

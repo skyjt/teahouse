@@ -2,19 +2,18 @@
 import mark from '../assets/brand/nwt-mark.svg'
 import { computed, ref } from 'vue'
 import { NButton, NInput } from 'naive-ui'
-import type { NwtResult, NwtView } from '../../../shared/nwt'
+import type { NwtPeer, NwtResult, NwtView } from '../../../shared/nwt'
 import { nwtErrors } from '../utils/nwt-feedback'
 import { tr } from '../utils/i18n'
 import PantryIcon from './PantryIcon.vue'
 
 const api = window.pantry
-const props = defineProps<{ view: NwtView; canScanRanges: boolean }>()
+const props = defineProps<{ view: NwtView; peers: NwtPeer[]; online: number; canScanRanges: boolean }>()
 const emit = defineEmits<{ changed: []; findNew: []; create: [] }>()
 const address = ref('')
 const busy = ref(false)
 const notice = ref('')
-const online = computed(() => props.view.peers.filter(peer => peer.online).length)
-const pending = computed(() => props.view.peers.filter(peer => peer.profilePending).length)
+const pending = computed(() => props.peers.filter(peer => peer.profilePending).length)
 async function update(run: () => Promise<NwtResult | void>): Promise<boolean> {
   if (busy.value) return false
   busy.value = true

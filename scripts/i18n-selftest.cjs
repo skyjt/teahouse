@@ -59,7 +59,7 @@ async function run() {
     fixture.saveProfile(state, { nick: 'Test User', company: '', dept: '', team: '', avatar: -1, fileDir: '' })
     const db = fixture.openDatabase(path.join(dataDir, 'data/db/chat.db'))
     new fixture.PeersRepo(db).upsertMany([{ profile: {
-      nodeId: 'locale-peer', nick: '陈同事', company: '工程组', dept: '', team: '', avatar: -1,
+      nodeId: 'locale-peer', nick: '陈同事办公电脑', company: '工程组', dept: '', team: '', avatar: -1,
       host: 'test-peer', platform: 'linux', tcpPort: 47899, profileRev: 1, caps: [], ver: '0.57.0'
     }, ip: '127.0.0.1', udpPort: 47898, lastSeen: Date.now(), online: false }])
     const convs = new fixture.ConvRepo(db), messages = new fixture.MsgRepo(db)
@@ -157,6 +157,13 @@ async function run() {
     assert.equal(await main.webContents.executeJavaScript("document.querySelectorAll('.system-action').length"), 0)
     await waitFor(main, "document.querySelector('.composer-plus')?.getAttribute('aria-label') === 'Message tools'")
     assert.equal(await nameWeight(), '700', '选中会话后加粗姓名')
+    const headline = await main.webContents.executeJavaScript(`(() => {
+      const row = document.querySelector('.conv .headline')
+      const name = row.querySelector('.conv-name')
+      return [getComputedStyle(name).fontSize, name.scrollWidth <= name.clientWidth,
+        !row.innerText.includes('工程组'), name.title, name.getBoundingClientRect().right <= row.querySelector('.conv-time').getBoundingClientRect().left]
+    })()`)
+    assert.deepEqual(headline, ['14px', true, true, '陈同事办公电脑 · 工程组', true], '会话列表给长姓名留出空间，组织仅在悬停时显示')
     const textStyles = await main.webContents.executeJavaScript(`['.msgs .bubble', '.input-area .input'].map(selector => {
       const style = getComputedStyle(document.querySelector(selector))
       return [style.fontSize, style.lineHeight, style.letterSpacing]

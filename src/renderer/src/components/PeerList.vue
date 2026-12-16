@@ -5,7 +5,6 @@ import type { PeerView } from '../../../shared/ipc'
 import { buildContactDirectory } from '../utils/contact-directory'
 import { useDirectoryStore } from '../stores/directory'
 import { useNwtStore } from '../stores/nwt'
-import { usePeersStore } from '../stores/peers'
 import PeerDirectoryBranch from './PeerDirectoryBranch.vue'
 
 // 通讯录三级折叠树（F-DISC-4 / ui-design §4）：公司 ▸ 部门 ▸ 团队 ▸ 成员。
@@ -13,12 +12,11 @@ import PeerDirectoryBranch from './PeerDirectoryBranch.vue'
 
 const NwtDirectoryGroup = defineAsyncComponent(() => import('./NwtDirectoryGroup.vue'))
 const nwt = useNwtStore()
-const peersStore = usePeersStore()
+const directory = useDirectoryStore()
 defineProps<{ selectedId?: string | null; showCompat: boolean; managingCompat: boolean }>()
 const emit = defineEmits<{ select: [peer: PeerView]; chat: [nodeId: string]; compat: [key: string]; manageCompat: []; createCompat: [] }>()
 const collapsed = reactive(new Set<string>())
-const branches = computed(() => buildContactDirectory(peersStore.peers, language.value, tr('未分组')))
-const directory = useDirectoryStore()
+const branches = computed(() => buildContactDirectory(directory.ordinary, language.value, tr('未分组')))
 function toggle(key: string): void {
   if (collapsed.has(key)) collapsed.delete(key)
   else collapsed.add(key)
@@ -27,10 +25,10 @@ function toggle(key: string): void {
 
 <template>
   <div class="pane">
-    <ul v-if="peersStore.peers.length || showCompat" class="tree" :aria-label="tr('通讯录')">
+    <ul v-if="directory.ordinary.length || showCompat" class="tree" :aria-label="tr('通讯录')">
       <NwtDirectoryGroup v-if="showCompat" :managing="managingCompat" :expanded="nwt.directoryExpanded"
         :identities="directory.identities"
-        :peers="nwt.directoryPeers" :groups="nwt.directoryGroups" :online="nwt.onlinePeers" :mode="nwt.view.mode" :can-create="nwt.view.running && nwt.view.mode === 'native'"
+        :peers="directory.compatPeers" :groups="nwt.directoryGroups" :online="directory.compatOnline" :mode="nwt.view.mode" :can-create="nwt.view.running && nwt.view.mode === 'native'"
         @create="emit('createCompat')" @toggle="nwt.directoryExpanded = !nwt.directoryExpanded" @open="key => emit('compat', key)" @manage="emit('manageCompat')" />
       <PeerDirectoryBranch
         v-for="branch in branches"

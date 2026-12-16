@@ -207,6 +207,8 @@ const english: Record<string, string> = {
   "同网段自动发现，当前在线 {0} 人。点「刷新」可查找已保存网段的联系人。": "Discovering this subnet automatically. {0} online. Select Refresh to search saved subnets.",
   "内网通兼容": "Neiwangtong compatibility",
   "内网通联系人": "NeiWangTong contacts",
+  "打开内网通会话": "Open Neiwangtong chat",
+  "用内网通发消息": "Message via Neiwangtong",
   "内网通与飞鸽联系人": "Compatible contacts",
   "内网通与飞鸽": "NWT / IPM",
   "{0} / {1} 在线": "{0} / {1} online",

@@ -10,6 +10,7 @@ import NwtMark from './NwtMark.vue'
 const props = defineProps<{
   peer: NwtContact
   identity?: string
+  compactSource?: boolean
   active?: boolean
   pinned?: boolean
   muted?: boolean
@@ -64,8 +65,8 @@ const detail = computed(() => {
     <template #source>
       <NwtMark v-if="isNwtGroup(peer) || peer.client === 'nwt'" :group="isNwtGroup(peer)" />
       <small v-else-if="peer.client === 'unknown'" class="source" :title="tr('手动地址')">{{ tr('手动地址') }}</small>
-      <small v-else class="source" :class="{ compact: identity }" title="IP Messenger" aria-label="IP Messenger">
-        {{ identity ? 'IPM' : 'IP Messenger' }}
+      <small v-else class="source" :class="{ compact: compactSource }" title="IP Messenger" aria-label="IP Messenger">
+        {{ compactSource ? 'IPM' : 'IP Messenger' }}
       </small>
     </template>
     <template #default><slot :detail="detail">{{ detail }}</slot></template>

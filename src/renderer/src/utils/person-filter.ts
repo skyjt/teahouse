@@ -1,6 +1,6 @@
 import type { SelectOption } from 'naive-ui'
 import type { PeerView } from '../../../shared/ipc'
-import { isNwtGroup, nwtKey, type NwtContact } from '../../../shared/nwt'
+import { isNwtGroup, nwtKey, type NwtContact, type NwtPeer } from '../../../shared/nwt'
 import { matchesPerson, peerMatchRank, personMatchRank } from '../../../shared/person-search'
 import { contactNameKey } from './contact-identity'
 
@@ -44,22 +44,42 @@ export function nwtMatchRank(query: string, peer: NwtContact): number {
 }
 
 type Contact = PeerView | NwtContact
-type ContactHit = { peer: Contact; rank: number; id: string }
+type ContactHit = { peer: Contact; rank: number; id: string; alternateId?: string }
 
-/** 各来源按自己的通讯录快照计算匹配分，聊天时间变化不重复拆分姓名。 */
-export function contactHits(peers: readonly Contact[], query: string): ContactHit[] {
+/** 搜索两个身份的姓名、备注和地址，协议标签和打开目标以当前显示的联系人为准。 */
+export function contactHits(
+  peers: readonly Contact[], query: string, aliases?: ReadonlyMap<Contact, PeerView | NwtPeer>
+): ContactHit[] {
   const hits: ContactHit[] = []
   for (const peer of peers) {
-    if ('nodeId' in peer) {
-      const rank = peerMatchRank(query, peer, peer.remark, peer.ip)
-      if (rank) hits.push({ peer, rank, id: 'single:' + peer.nodeId })
-    } else {
-      const rank = nwtMatchRank(query, peer)
-      // 群成员的姓名命中可找到所在群，但不能把群当成该联系人。
-      if (rank) hits.push({ peer, rank: isNwtGroup(peer) ? 1 : rank, id: 'compat:' + nwtKey(peer) })
+    let rank = 'nodeId' in peer ? peerMatchRank(query, peer, peer.remark, peer.ip) : nwtMatchRank(query, peer)
+    const alias = aliases?.get(peer)
+    if (alias) {
+      const other = 'nodeId' in alias ? peerMatchRank(query, alias, alias.remark, alias.ip)
+        : personMatchRank(query, [alias.name], [alias.ip, alias.group])
+      rank = Math.max(rank, other)
     }
+    if (!rank) continue
+    // 群成员的姓名命中可找到所在群，但不能把群当成该联系人。
+    if ('kind' in peer) rank = 1
+    hits.push({ peer, rank, id: conversationId(peer), alternateId: alias && conversationId(alias) })
   }
   return hits
+}
+
+function conversationId(peer: Contact): string {
+  return 'nodeId' in peer ? 'single:' + peer.nodeId : 'compat:' + nwtKey(peer)
+}
+
+/** 只在姓名本身没有命中时补充原昵称或另一个身份的名字。 */
+export function matchedContactName(peer: Contact, query: string, alternate?: PeerView | NwtPeer): string {
+  if ('kind' in peer) return ''
+  const name = 'nodeId' in peer ? peer.remark || peer.nick : peer.name
+  if (matchesPerson(query, [name])) return ''
+  if ('nodeId' in peer && peer.remark && matchesPerson(query, [peer.nick])) return peer.nick
+  if (!alternate) return ''
+  const names = 'nodeId' in alternate ? [alternate.remark, alternate.nick] : [alternate.name]
+  return names.find(value => value && matchesPerson(query, [value])) ?? ''
 }
 
 /** 仅排序聊过的匹配项，再按姓名得分稳定分桶。同名和同地址的不同身份各自保留。 */
@@ -68,7 +88,9 @@ export function mergeContactHits(ordinary: ContactHit[], compat: ContactHit[], t
   const rest: ContactHit[] = []
   for (const source of [ordinary, compat]) {
     for (const hit of source) {
-      const time = times.get(hit.id)
+      const time = hit.alternateId
+        ? Math.max(times.get(hit.id) ?? 0, times.get(hit.alternateId) ?? 0)
+        : times.get(hit.id)
       if (time) recent.push({ hit, time })
       else rest.push(hit)
     }

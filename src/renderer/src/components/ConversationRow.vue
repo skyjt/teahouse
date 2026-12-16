@@ -24,14 +24,13 @@ defineProps<{
     class="conversation-row"
     :class="{ active, pinned, unread: unread && !muted }"
     :aria-current="active ? 'true' : undefined"
+    :aria-description="identity || undefined"
   >
     <slot name="avatar" />
     <span class="conv-main">
       <span class="headline">
-        <strong class="conv-name truncate" :class="{ duplicate: identity }" :title="name"><slot name="name">{{ name }}</slot></strong>
+        <strong class="conv-name truncate" :title="identity ? name + ' · ' + identity : name"><slot name="name">{{ name }}</slot></strong>
         <slot name="source" />
-        <!-- 窄栏截断 IPv4 时保留最能区分同网段同事的末段。 -->
-        <span v-if="identity" class="identity truncate" :title="identity" :dir="/^[\d.]+$/.test(identity) ? 'rtl' : undefined">{{ identity }}</span>
         <span v-if="lastAt" class="conv-time">{{ listTime(lastAt) }}</span>
       </span>
       <span class="summary">
@@ -109,15 +108,11 @@ defineProps<{
   line-height: 20px;
 }
 /* 只有常规、粗体两档中文字体时，600 会和 700 渲染成同一字重。 */
-.conv-name { font-size: 15px; font-weight: 400; }
+.conv-name { min-width: 0; font-size: var(--chat-list-name-size, 15px); font-weight: 400; }
 .unread .conv-name, .active .conv-name { font-weight: 700; }
 .active .conv-name { color: var(--primary-hover); }
-.duplicate { max-width: 44%; }
-.identity, .conv-time { font-size: 12px; color: var(--text-3); }
-.conversation-row:is(:hover, .active) :is(.identity, .conv-time) { color: var(--text-2); }
-.identity { flex: 1 0 30px; text-align: left; }
-.identity[dir] { flex-basis: 36px; }
-.conv-time { margin-inline-start: auto; flex: none; }
+.conv-time { margin-inline-start: auto; flex: none; font-size: var(--font-xs); color: var(--text-3); }
+.conversation-row:is(:hover, .active) .conv-time { color: var(--text-2); }
 .summary { font-size: 13px; line-height: 18px; color: var(--text-2); gap: 4px; }
 .conv-preview { flex: 1; min-height: 18px; }
 /* 16px 图形的两侧自带留白，沿用原来的占位，给摘要留出空间。 */

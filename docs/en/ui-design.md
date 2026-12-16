@@ -4,7 +4,7 @@
 
 | Field | Value |
 |---|---|
-| Current design | v2.13 · v0.87.0 Attachment previews and file cabinet sorting |
+| Current design | v2.14 · v1.0.0 Unified contacts and longer chat names |
 | Date | 2026-12-16 |
 | Main-window model | Three columns with Chat, Contacts, and File Cabinet tabs |
 | Authority | [ui-design.md](../ui-design.md) is the canonical UI and interaction record |
@@ -77,9 +77,9 @@ Filtering preserves the order of pinned and recent chats without opening any cha
 
 **Draft indicator.** Show Draft next to the latest message preview. Use the pencil icon when an unread badge and other flags compete for space. Keep draft contents private. Hovering over the indicator explains that quitting clears drafts.
 
-Regular and compatible chats use two lines, a minimum height of 64px and a 38px rounded square avatar. The first line shows the 15px display name, source mark, identity details and right-aligned time. Bold names indicate the active chat and unmuted unread chats. The 16px Neiwangtong badge shows a 12px “N” in English or “通” in Chinese. Its tooltip and accessible name distinguish people from groups. The second line keeps a 13px preview. A red @ signals a mention. Draft, pin, mute and unread indicators stay on the right. Muted counts use a neutral badge. Counts above 99 display as 99+.
+Regular and compatible chats use two lines, a minimum height of 64px and a 38px rounded square avatar. The first line gives the 14px name all available space beside the source mark and right-aligned time. Bold names indicate the active chat and unmuted unread chats. The 16px Neiwangtong badge shows a 12px “N” in English or “通” in Chinese. Its tooltip and accessible name distinguish people from groups. The second line keeps a 13px preview. A red @ signals a mention. Draft, pin, mute and unread indicators stay on the right. Muted counts use a neutral badge. Counts above 99 display as 99+.
 
-Local notes take precedence over nicknames. Show the department beside the name, falling back to team or company. For compatible contacts, show the group. If these details cannot distinguish people with the same name across sources, show the IP address. Narrow rows keep the end of an IPv4 address visible and expose its full value on hover. Contacts from different sources stay separate even with the same name or IP.
+Local notes take precedence over nicknames. Hover over the name to see the full name and department, team, company or compatible group. If these details cannot distinguish people with the same name, show the IP address in the tooltip. Screen readers can also access this information. Existing Teahouse and Neiwangtong chats with the same contact keep separate rows, unread counts and drafts.
 
 Pinned chats come first, with a pin icon on each row and one divider before the other chats. Each group sorts by descending recency. The current row uses the selected surface and `aria-current`. Keyboard focus retains its outline.
 
@@ -108,6 +108,7 @@ Ungrouped
 ```
 
 - The heading and each branch show online and total counts. The company, department and team levels are collapsible. Find colleagues focuses the search field.
+- When both protocols discover the same Teahouse node, show one entry in Contacts and global search and count it once in the online and total figures. Prefer the Teahouse entry unless only Neiwangtong is online. Keep distinct contacts who share a name or IP address.
 - Avatars are rounded squares. Built-in animal icons use 70% of the width and height to keep ears and horns visible. Custom and Neiwangtong photos fill the frame from the center. Presence dots sit near the outer edge.
 - Online peers sort first. Presence dots sit on avatars. Offline peers use gray names and avatars. Duplicate names keep their IPs visible. Hover to verify details or use Tab to reveal a regular contact’s address.
 - A persistent search filters notes, nickname, organization, IP, and other contexts defined by requirements.
@@ -192,7 +193,7 @@ It uses the same keyboard and context-menu semantics as the full cabinet tab. Op
 Chats and Contacts share global search. It covers all chats regardless of the conversation filter. Clearing the query restores the previous filter. Hover over the search field or focus it to reveal the clock. When searching by name, note or pinyin initials, the first matching person is highlighted while focus stays in the field. Enter opens their regular or Neiwangtong chat and focuses the message composer. Click the clock to search all chats. Enter also searches all chats if no person matches or the Chat history or File filter is selected. An empty field opens the latest records. On a filter, Left and Right cycle through categories, Up returns to the query and Down enters results. Filters are **All**, **Contacts**, **Chat history** and **File**. Contacts includes discussion groups.
 
 - **Contacts.** Search the complete local directory immediately, including offline users. Regular and compatible results share one ranked list and retain source marks. Nicknames and local notes match independently. Pinyin initials ignore case and spaces and accept full-width letters. Rank exact names, exact initials, name substrings, initial prefixes, contiguous initial fragments and other fields in that order. For `zs`, 张三 and a colleague with the note 赵珊 precede 张三丰.
-- **Ties.** Among equal scores, recent chats come first. If a second contact has the first result’s display name and score, place one such contact next to it to compare departments and sources. Keep each identity selectable and preserve the relative order of the other results.
+- **Ties.** Among equal scores, recent chats come first. If a second contact has the first result’s display name and score, place one such contact next to it to compare departments and sources. Keep each distinct contact selectable and preserve the relative order of the other results.
 - **Identity.** A local note takes precedence. When only the original nickname matches, include it on the second line. Organizations, groups and IPs match literal text. Hidden hostnames are excluded. Keep the matching field visible, with full organization and IP on hover. Duplicate names prioritize distinguishing organization labels, then IPs if still ambiguous. Joined regular groups match by group name. Compatible groups also match member names and rank after individual name matches.
 - **Match highlighting.** Pinyin initials such as `xy` highlight the corresponding characters 晓雨 in 林晓雨. For English initials, highlight only matching first letters. Highlight literal matches in nicknames, local notes, group names and organization details. Highlight each keyword in chat previews and filenames, keeping emoji intact. Long single-line names and filenames prioritize the first match.
 - **Paging and keyboard.** Show five merged contacts initially and 40 more per expansion. Changing the query resets the batch. Down from the field moves from the preselected first person to the next result. Without a preselection, Down focuses the first available result. Up and Down move focus, and Up from the first result returns to the field. Enter or Space activates the focused button. Keyboard expansion focuses the first available new contact. IME composition takes priority.
@@ -365,7 +366,7 @@ In both chat types, messages and the composer use 16px text with a 24px line hei
 | Standard (default) | 17 | 6 | 8 |
 | Relaxed | 20 | 7 | 11 |
 
-Names in Chats, Contacts and File cabinet use 15px text at weight 400. Selected names and unmuted unread chats use weight 700. Selected names use `--primary-hover`. Chat previews use `--text-2`. Timestamps and identity details use `--text-3`, switching to `--text-2` on hover or selection. The following table uses light Mist blue.
+Recent chats use 14px names. Contact search, Contacts and File cabinet use 15px names. Regular names use weight 400. Selected names and unmuted unread chats use weight 700. Selected names use `--primary-hover`. Chat previews use `--text-2`. Timestamps use `--text-3`, switching to `--text-2` on hover or selection. The following table uses light Mist blue.
 
 | Token | Light value or role |
 |---|---|
@@ -394,6 +395,7 @@ The 26px navigation rail icons and the File cabinet view share the same drawer a
 
 ## 10. Change record
 
+- 2026-12-16 v2.14, application **1.0.0**. Search and Contacts show one entry per matching node across protocols. Existing chats keep separate histories and drafts. Recent chats use 14px names and show department or group details on hover.
 - 2026-12-16 v2.13, application **0.87.0**. The message box shows pending attachments and uses thumbnails for images. Its height adjusts automatically and the resize handle is gone. File cabinet lists support column sorting. Windows 7 gets a gray border on the main and settings windows.
 - 2026-12-16 v2.12, application **0.86.0**. The input box and side buttons float independently and default to 36px tall on one line. Double-click the top edge to restore automatic sizing. The last message and search results stay in the unobstructed area.
 - 2026-12-16 v2.11, application **0.85.0**. Compatible chats now offer screenshots in the plus menu. The smiley sits outside the message box. The send arrow appears for drafts with content and lights up on hover or keyboard focus.

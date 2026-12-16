@@ -17,6 +17,7 @@ import type {
 import { nwtDraftKey, useNwtStore } from './stores/nwt'
 import { nwtErrors } from './utils/nwt-feedback'
 import { usePeersStore } from './stores/peers'
+import { useDirectoryStore } from './stores/directory'
 import { useChatStore } from './stores/chat'
 import { useUpdateStore } from './stores/update'
 import GroupCreator from './components/GroupCreator.vue'
@@ -141,9 +142,8 @@ function showLocatedChat(): void {
   chatPane.value?.revealMessages()
 }
 
-const directoryOnline = computed(() => peersStore.onlineCount + nwt.onlinePeers)
-const directoryTotal = computed(() => peersStore.peers.length + nwt.directoryPeers.length)
-const directoryCount = computed(() => tr('{0} / {1} 在线', { 0: directoryOnline.value, 1: directoryTotal.value }))
+const directory = useDirectoryStore()
+const directoryCount = computed(() => tr('{0} / {1} 在线', { 0: directory.online, 1: directory.total }))
 async function findColleague(): Promise<void> {
   selectedPeerId.value = null
   nwtSelected.value = false
@@ -169,6 +169,17 @@ function showCabinet(peerId: string): void {
 const selectedPeer = computed<PeerView | null>(() =>
   selectedPeerId.value ? (peersStore.byId(selectedPeerId.value) ?? null) : null
 )
+// 查看资料、编辑备注期间可能切换在线协议。保留编辑中的内容，只更新发消息的入口。
+const fallbackNwtChat = computed(() => {
+  const target = selectedPeer.value && directory.preferred(selectedPeer.value)
+  return target && !('nodeId' in target) ? nwtKey(target) : undefined
+})
+const previousNwtChat = computed(() => {
+  const alias = selectedPeer.value && directory.aliases.get(selectedPeer.value)
+  if (!alias || 'nodeId' in alias) return
+  const key = nwtKey(alias)
+  return nwt.hasConversation(key) ? key : undefined
+})
 
 function onSelectPeer(peer: PeerView): void {
   nwtSelected.value = false
@@ -837,7 +848,7 @@ onUnmounted(() => {
         :title="tab === 'contacts' ? tr('通讯录') : tr('聊天')">
         <template #summary>
           <span v-if="!searchQuery.trim()" class="online-count" :title="directoryCount" data-window-drag>
-            {{ directoryOnline }}/{{ directoryTotal }} <span data-window-drag>{{ tr('在线') }}</span>
+            {{ directory.online }}/{{ directory.total }} <span data-window-drag>{{ tr('在线') }}</span>
           </span>
         </template>
         <template #default>
@@ -915,11 +926,15 @@ onUnmounted(() => {
           <HistoryPosition :position="historyPosition?.msgId === messageId ? historyPosition : null" />
         </template>
       </NwtChatPane>
-      <NwtCompatPanel v-else-if="showNwt" :view="nwt.view" @create="showNwtCreator = true" @changed="nwt.reload" :can-scan-ranges="hasScanRanges" @find-new="askRefreshAllUsers()" />
+      <NwtCompatPanel v-else-if="showNwt" :view="nwt.view" :peers="directory.compatPeers" :online="directory.compatOnline"
+        @create="showNwtCreator = true" @changed="nwt.reload" :can-scan-ranges="hasScanRanges" @find-new="askRefreshAllUsers()" />
       <ContactDiscovery v-else-if="showContactDiscovery" :local-ip="info?.localIp" />
       <ProfileCard
         v-else-if="tab === 'contacts' && selectedPeer"
         :peer="selectedPeer"
+        :previous-nwt-chat="previousNwtChat"
+        :fallback-nwt-chat="fallbackNwtChat"
+        @compat="openNwtChat"
         @chat="chatWith"
       />
       <ChatPane

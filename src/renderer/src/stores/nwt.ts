@@ -104,6 +104,12 @@ export const useNwtStore = defineStore('nwt', () => {
     return rows
   })
   const totalUnread = computed(() => recent.value.reduce((n, conversation) => n + conversation.unread, 0))
+  // 从最近会话移除后，仍可从同一人的茶话间资料页找回旧会话。
+  function hasConversation(key: string): boolean {
+    const entry = archives.value.get(key)
+    return !!(entry?.opened || entry?.last || entry?.hidden || opened.value[key] || hasDraft.value(key)
+      || live.value.some(message => nwtMessageKey(message) === key))
+  }
   let generation = 0
   let unsubscribe: (() => void) | undefined
   let unsubscribeOpen: (() => void) | undefined
@@ -226,5 +232,5 @@ export const useNwtStore = defineStore('nwt', () => {
     return rankedPeople(contacts.value, p => nwtMatchRank(query, p))
   }
   return { view, activeKey, contacts, byKey, directoryExpanded, directoryPeers, directoryGroups, onlinePeers,
-    recent, totalUnread, drafts, hasDraft, markRead, setChatSetting, match, start, stop, open, openMember, openCreatedGroup, reload }
+    recent, totalUnread, drafts, hasDraft, hasConversation, markRead, setChatSetting, match, start, stop, open, openMember, openCreatedGroup, reload }
 })
