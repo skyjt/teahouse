@@ -1,8 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import * as os from 'node:os'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MSG_TYPES, type Envelope, type ProfilePayload } from '../../shared/protocol'
+import { validateProfile } from '../net/codec'
 import { Discovery } from '../net/discovery'
 import { PeerRegistry } from '../net/peer-registry'
 import { UdpChannel } from '../net/udp'
@@ -54,7 +56,21 @@ it('手动模式短暂断开可恢复，但旧地址转给他卡、DHCP 换址�
   expect(state.profile.mac).toBeUndefined()
 })
 
-it('自动模式默认不轮询系统，公开后接收端可见网卡变化，撤销及重启后不再携带 MAC', async () => {
+it.each([
+  ['', '', 'Teahouse', '未命名'],
+  ['a'.repeat(64), 'b'.repeat(32), 'a'.repeat(64), 'b'.repeat(32)],
+  ['a'.repeat(63) + '😀.local', 'b'.repeat(31) + '😀', 'a'.repeat(63), 'b'.repeat(31)]
+])('系统主机名或账号异常时仍能生成兼容的发现资料 %s', (host, username, expectedHost, expectedNick) => {
+  vi.spyOn(os, 'hostname').mockReturnValue(host)
+  const account = os.userInfo()
+  vi.spyOn(os, 'userInfo').mockReturnValue({ ...account, username })
+  const state = setup()
+  expect(state.profile).toMatchObject({ host: expectedHost, nick: expectedNick })
+  expect(validateProfile(state.profile)).toBe(true)
+})
+
+it.each([false, true])('自动模式默认不轮询系统，公开后接收端可见网卡变化，撤销及重启后不再携带 MAC，超长主机名 %s', async longHost => {
+  if (longHost) vi.spyOn(os, 'hostname').mockReturnValue('office-' + 'a'.repeat(58))
   const state = setup()
   const binding = selectAdapter(state.config)
   const sender = new UdpChannel({ port: 0, bindAddress: nic.address, broadcastTargets: [] })
@@ -75,8 +91,10 @@ it('自动模式默认不轮询系统，公开后接收端可见网卡变化，�
     expect(checkAdapter(state, binding, sender)).toBeUndefined()
     expect(networkInterfaces).not.toHaveBeenCalled()
     discovery.start()
+    expect(validateProfile(state.profile)).toBe(true)
     discovery.probe(nic.address, receiver.port)
     await expect.poll(() => profiles.at(-1)?.nodeId).toBe(state.nodeId)
+    if (longHost) expect(profiles.at(-1)?.host).toBe('office-' + 'a'.repeat(57))
     expect(profiles.at(-1)).not.toHaveProperty('mac')
     saveAppSettings(state, { shareMac: true })
     await expect.poll(() => profiles.at(-1)?.mac).toBe(nic.mac)

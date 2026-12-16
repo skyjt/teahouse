@@ -19,6 +19,7 @@ import { atomicWriteJson } from '../util/atomic-write'
 import {
   DEFAULT_TCP_PORT,
   DEFAULT_UDP_PORT,
+  LIMITS,
   isAvatarHash,
   isAvatarPresetValue,
   isMacAddress,
@@ -127,6 +128,13 @@ function detectPlatform(): Platform {
   if (process.platform === 'win32') return 'win'
   if (process.platform === 'darwin') return 'mac'
   return 'linux'
+}
+
+// 系统用户名或完整主机名超出协议限制时，接收端会拒绝整条发现报文。
+// 与入站校验一样按 UTF-16 长度计数，截断时保留完整的 Unicode 码点。
+function profileName(value: string, limit: number, fallback: string): string {
+  const name = value.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '')
+  return name.trim() ? name : fallback
 }
 
 function normalizeConfigCidr(input: string): string | null {
@@ -427,7 +435,7 @@ export function loadAppState(
   if (!config || typeof config.nick !== 'string') {
     let nick = '未命名'
     try {
-      nick = userInfo().username || nick
+      nick = profileName(userInfo().username, LIMITS.nick, nick)
     } catch {
       // 某些受限环境拿不到用户名，保持默认
     }
@@ -575,14 +583,14 @@ export function loadAppState(
 
   const profile: Profile = {
     nodeId: identity.nodeId,
-    nick: config.nick,
+    nick: profileName(config.nick, LIMITS.nick, '未命名'),
     company: config.company,
     dept: config.dept,
     team: config.team,
     avatar: config.avatar,
     avatarHash: config.avatarHash || undefined,
     profileRev: config.profileRev,
-    host: hostname(),
+    host: profileName(hostname(), LIMITS.host, 'Teahouse'),
     platform: detectPlatform(),
     tcpPort,
     ver: appVersion,
