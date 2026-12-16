@@ -193,7 +193,14 @@ export interface NwtView {
   messages: NwtMessage[]
 }
 
-export interface NwtClipboardFile { path: string; name: string; size: number; directory: boolean }
+export interface NwtClipboardFile {
+  path: string
+  name: string
+  size: number
+  directory: boolean
+  /** Local composer preview only. Sending still uses the original file selection. */
+  previewBytes?: ArrayBuffer
+}
 
 export type NwtResult = NwtEnableIssue | 'ok' | 'invalid-target' | 'too-many' | 'disabled' | 'native-only' | 'invalid-text' | 'encoding' | 'network' | 'file-port-busy' | 'image-unavailable' | 'file-unavailable' | 'direct-unavailable' | 'directory-unsupported' | 'offer-limit' | 'members-offline' | 'peer-unreachable' | 'partial-group' | 'group-unavailable' | 'group-limit' | 'rate-limited'
 

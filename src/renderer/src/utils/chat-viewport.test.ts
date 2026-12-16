@@ -97,7 +97,7 @@ it('窗体缩小或输入框加高后仍显示末条，密度变化也继续贴�
   expect(h.disconnect).toHaveBeenCalledTimes(1)
 })
 
-it('连续拖高时，前一帧贴底的 scroll 事件晚于新高度生效、早于下一次 ResizeObserver', () => {
+it('连续换行时，前一帧贴底的 scroll 事件晚于新高度生效、早于下一次 ResizeObserver', () => {
   const h = view()
   h.setViewport(464)
   for (const height of [428, 392, 356]) {
@@ -110,7 +110,7 @@ it('连续拖高时，前一帧贴底的 scroll 事件晚于新高度生效、�
   expect(h.el.scrollTop).toBe(844)
 })
 
-it('浏览器已自动向下移动一小段，仍须跟上拖高后的新底部', () => {
+it('浏览器已自动向下移动一小段，仍须跟上换行后的新底部', () => {
   const h = view()
   h.setViewport(456)
   Object.assign(h.el, { clientHeight: 412 })
@@ -118,6 +118,20 @@ it('浏览器已自动向下移动一小段，仍须跟上拖高后的新底部'
   h.el.dispatchEvent(new Event('scroll'))
   h.resize()
   expect(h.el.scrollTop).toBe(588)
+})
+
+it('移除后立即粘贴多张图片，上一帧回调不能将输入栏占用的高度误判为上翻', () => {
+  let flush!: FrameRequestCallback
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { flush = fn; return 1 })
+  const h = view(el => { if (chatScrollState(el) !== 'bottom') h.enterHistory() })
+  h.resize()
+  Object.assign(h.el, { clientHeight: 380 })
+  flush(16)
+  h.setViewport(300)
+  expect(h.el.scrollTop).toBe(700)
+  h.scrollUp(400)
+  flush(32)
+  expect(h.el.scrollTop).toBe(400)
 })
 
 it('切换到 125% 缩放时，亚像素舍入不算用户上翻', () => {
@@ -130,7 +144,7 @@ it('切换到 125% 缩放时，亚像素舍入不算用户上翻', () => {
   expect(h.el.scrollTop).toBe(750)
 })
 
-it('前一次贴底后主动上翻或进入历史，后续拖动不抢回尾部', () => {
+it('前一次贴底后主动上翻或进入历史，输入框增高不抢回尾部', () => {
   const h = view()
   h.setViewport(464)
   h.scrollUp(480)

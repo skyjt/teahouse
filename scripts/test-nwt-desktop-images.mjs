@@ -80,24 +80,48 @@ async function recentAction(name, label) {
 
 const sendVisible = () => evaluate("getComputedStyle(document.querySelector('.nwt-chat .input-well .send')).visibility === 'visible'")
 
-async function checkCompatibleComposer() {
+async function checkCompatibleComposer(attachments = 0) {
   // Verify the tool is available without capturing the runner's desktop.
   const layout = await evaluate(`(() => {
     const bar = document.querySelector('.nwt-chat .input-bar')
     const screenshot = [...bar.querySelectorAll('#composer-tools button')].find(b => b.textContent.trim() === '截图')
-    const heights = ['.composer-plus', '.input-well', '.input-well .send', '.input-well + .emoji-scope > button'].map(s => bar.querySelector(s)?.offsetHeight)
-    return { screenshot: !!screenshot && !screenshot.disabled, heights }
+    const rect = s => bar.querySelector(s).getBoundingClientRect()
+    const well = rect(':scope > .input-well'), shell = rect('.input-well .input-shell')
+    const tray = bar.querySelector('.input-well .attachments')?.getBoundingClientRect()
+    const controls = ['.composer-plus', '.input-well .send', '.input-well + .emoji-scope > button'].map(rect)
+    const aligned = controls.every(r => r.top + r.height / 2 === shell.top + shell.height / 2)
+    const enclosed = bar.getBoundingClientRect().height === well.height && shell.bottom === well.bottom &&
+      (tray ? tray.height > 0 && tray.top >= well.top && tray.bottom <= shell.top &&
+        tray.left >= well.left && tray.right <= well.right : well.height === shell.height)
+    return { screenshot: !!screenshot && !screenshot.disabled, aligned, enclosed,
+      heights: [shell.height, ...controls.map(r => r.height)],
+      cards: bar.querySelectorAll('.input-well .attachments .attachment-card').length }
   })()`)
-  assert.deepEqual(layout, { screenshot: true, heights: [36, 36, 28, 36] })
+  assert.deepEqual(layout, { screenshot: true, heights: [36, 36, 28, 36], aligned: true, enclosed: true, cards: attachments })
   await until(() => evaluate(`(() => {
     const chat = document.querySelector('.nwt-chat'), log = chat.querySelector('.msgs')
     const bottom = chat.getBoundingClientRect().bottom
     const well = chat.querySelector('.input-well').getBoundingClientRect()
     return Math.abs(log.getBoundingClientRect().bottom - bottom) < 1 &&
       log.contains(document.elementFromPoint(well.left - 5, well.top + well.height / 2)) &&
+      log.contains(document.elementFromPoint(well.left + well.width / 2, chat.querySelector('.input-area').getBoundingClientRect().top - 8)) &&
       getComputedStyle(chat.querySelector('.input-area')).backgroundColor === 'rgba(0, 0, 0, 0)'
   })()`), 'The compatible chat should scroll behind the floating composer')
-  assert.equal(await sendVisible(), false, 'Empty compatible chats hide the send button')
+  assert.equal(await sendVisible(), attachments > 0, 'Attachment-only drafts show the send button, empty chats hide it')
+}
+
+async function checkPendingImage(name) {
+  await until(() => evaluate(`(() => {
+    const img = document.querySelector('.nwt-chat .input-well .attachment-preview img')
+    return img?.naturalWidth > 0 && img.offsetWidth > 0 && img.offsetHeight > 0
+  })()`), 'The compatible chat did not show a decoded thumbnail for ' + name)
+  const draft = await evaluate(`(() => {
+    const preview = document.querySelector('.nwt-chat .input-well .attachment-preview')
+    const card = preview.closest('.attachment-card')
+    return { label: preview.getAttribute('aria-label'), remove: card.querySelector('.remove-attachment').getAttribute('aria-label'),
+      metadata: !!card.querySelector('.attachment-name, .attachment-size'), text: card.innerText.trim() }
+  })()`)
+  assert.deepEqual(draft, { label: `预览图片 · ${name}`, remove: `移除附件：${name}`, metadata: false, text: '' })
 }
 
 async function checkSelectedTextCopy() {
@@ -213,7 +237,7 @@ async function pasteLocalSelection(paths) {
       offered: window.pantry.hasNwtClipboardFiles(), names: (await window.pantry.readNwtClipboardFiles()).map(f => f.name) }))()`)
     console.log('Finder clipboard', status)
     assert.equal(status.offered, true, 'Finder clipboard selection was not detected: ' + JSON.stringify(status))
-    assert.deepEqual(status.names, paths.map(p => basename(p)), 'Finder pasteboard must expose both test files')
+    assert.deepEqual(status.names, paths.map(p => basename(p)), 'Finder pasteboard must expose all test files')
     await evaluate(`(() => {
       window.qaPasteEvents = []
       for (const type of ['keydown','paste']) document.querySelector('.nwt-chat textarea.input').addEventListener(type,
@@ -413,11 +437,12 @@ try {
   assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
   await pastePng('')
   assert.equal(await until(() => evaluate(`document.querySelectorAll('.nwt-chat .attachments .attachment-card').length`), 'Pasted image did not become a draft'), 1)
-  assert.equal(await sendVisible(), true, 'An image alone reveals the send button')
+  await checkPendingImage('clipboard.png')
+  await checkCompatibleComposer(1)
   assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
   await evaluate(`document.querySelector('.nwt-chat .remove-attachment').click()`)
   assert.equal(await until(() => evaluate(`document.querySelectorAll('.nwt-chat .attachments .attachment-card').length === 0`), 'Draft remove did not clear'), true)
-  assert.equal(await sendVisible(), false, 'Removing the last image hides the send button')
+  await checkCompatibleComposer()
   assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
   await pastePng(`input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229, bubbles: true, cancelable: true }))`)
   assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
@@ -428,6 +453,7 @@ try {
     return drafts === 0 && messages.length === initialOutgoing + 1 ? messages : false
   }, 'Confirmed paste draft did not send exactly once')
   assert.equal(outgoing.at(-1).parts.filter(p => p.kind === 'image' && p.key.endsWith('/' + pasteDigest)).length, 1)
+  await checkCompatibleComposer()
   await evaluate(`(() => {
     const input = document.querySelector('.nwt-chat textarea.input')
     input.value = 'ab'
@@ -486,10 +512,18 @@ try {
   const outgoingFiles = "(async () => (await window.pantry.getNwt()).messages.filter(m => m.file && m.state !== 'received'))()"
   const target = 'nwt:' + 'bc'.repeat(16)
   assert.equal(await evaluate('window.pantry.offerNwtFile('+JSON.stringify(target)+',undefined,'+JSON.stringify(paths[0])+')'), 'file-unavailable')
-  await pasteLocalSelection(paths)
+  const imagePath = join(profile, '本地图片.png')
+  await writeFile(imagePath, Buffer.from(pasteFixture, 'base64'))
+  await pasteLocalSelection([...paths, imagePath])
+  await checkPendingImage(basename(imagePath))
+  await checkCompatibleComposer(3)
+  await evaluate("document.querySelector('.nwt-chat .attachment-preview').closest('.attachment-card').querySelector('.remove-attachment').click()")
   const cards = "Array.from(document.querySelectorAll('.nwt-chat .attachment-name'), x => x.getAttribute('aria-label'))"
   await until(async () => (await evaluate(cards)).length === 2, 'Files copied together did not produce two pending attachments')
   assert.deepEqual(await evaluate(cards), names)
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.nwt-chat .input-well .attachment-size'), x => x.innerText.trim())"),
+    contents.map(bytes => `${bytes.length} B`))
+  await checkCompatibleComposer(2)
   assert.equal(await evaluate("document.querySelector('.nwt-chat textarea.input').value"), '')
   assert.equal((await evaluate(outgoingFiles)).length, 0)
   await evaluate("document.querySelector('.nwt-chat .select-attachments').click()")
@@ -507,6 +541,7 @@ try {
   const sentFiles = await evaluate(outgoingFiles)
   assert.deepEqual(sentFiles.map(m=>m.file.name), names)
   assert.deepEqual(await evaluate(cards), [])
+  await checkCompatibleComposer()
   for (const [i,name] of names.entries()) assert.deepEqual(await readFile(join(profile, 'received-'+name)), contents[i])
   await until(() => evaluate(`(() => {
     const group = [...document.querySelectorAll('.conv-list .nwt-row')].find(b => b.querySelector('strong')?.textContent === '私聊入口验收')

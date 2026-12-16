@@ -6,13 +6,13 @@
 
 <p>Message a colleague, paste a screenshot or send a folder across your LAN.<br />Windows, Linux and Mac users can work together without an account or a server.</p>
 
-<p><strong><a href="#download-teahouse">Download 0.86.0</a></strong> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
+<p><strong><a href="#download-teahouse">Download 0.87.0</a></strong> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
 
 </div>
 
 ## Download Teahouse
 
-Choose a **0.86.0** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
+Choose a **0.87.0** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
 
 | Your computer | Installer |
 | --- | --- |
@@ -52,7 +52,7 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 
 Search by name, note or pinyin initials. Press Enter to chat with the first match or Down to select another contact. Use **+** next to search to create a group, or the funnel to show **Unread** or **Draft** chats. In the chat header, click the magnifier to search messages or **⋯** to view a contact’s profile or group members. Hover over a contact’s name in a private chat to check their IP address.
 
-Click **+** to the left of the message box to send a picture, file, folder or screenshot. Click the smiley to the right of the message box to choose an emoji. Type a message or add an attachment, then click the gray up arrow that appears inside the box to send. The box grows as you type. Drag its top edge to adjust the height or double-click the edge to reset it. Neiwangtong chats show the tools both clients support.
+Click **+** to the left of the message box to send a picture, file, folder or screenshot. Click the smiley to the right of the message box to choose an emoji. Pasted images and files stay in the message box until you send them. Click a thumbnail to preview it or **×** to remove an attachment. Click the gray up arrow to send. The box grows as text wraps and returns to one line when you send or clear the message. Neiwangtong chats show the tools both clients support.
 
 ## Chat with Neiwangtong users
 
@@ -86,7 +86,7 @@ Saved Neiwangtong names, photos and chats appear at startup. Open a contact to s
 | When you need to… | Try this |
 | --- | --- |
 | **Copy a reference number from a screenshot** | Double-click a chat picture, choose **Recognize text**, then select and copy the words on the image. Recognition runs on your own computer, even offline. |
-| **Give teammates the latest version of a file** | Choose a folder in **My file cabinet**. Under **Who has access**, grant individual colleagues download or upload access. Files they send to the cabinet appear under **Recently received**. |
+| **Give teammates the latest version of a file** | Choose a folder in **My file cabinet**. Under **Who has access**, grant individual colleagues download or upload access. Files they send to the cabinet appear under **Recently received**. Click the name, size or modification time column to sort files. Click it again to reverse the order. |
 | **Find last week’s decision** | Press `Ctrl+F` in the conversation (`⌘F` on Mac). Search by keyword, filename, sender or date, then select a result to read the original message. |
 | **Show a colleague what’s on your screen** | Ask them to request a screen view in a private chat. You approve it, pick the screen and can stop at any time. The viewer has read-only access. |
 
@@ -131,9 +131,9 @@ To build from source, read the [contributing guide](CONTRIBUTING.en.md). For net
 
 Teahouse has used GPL-3.0-only since 0.37.0. MIT rights already granted for 0.36.8 and earlier remain valid. Third-party UI components, artwork and OCR resources retain their respective licenses. [Project license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.en.md)
 
-[win64]: https://github.com/skyjt/teahouse/releases/download/v0.86.0/Teahouse-0.86.0-win-x64-setup.exe
-[win32]: https://github.com/skyjt/teahouse/releases/download/v0.86.0/Teahouse-0.86.0-win-ia32-setup.exe
-[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.86.0/Teahouse-0.86.0-linux-amd64.deb
-[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.86.0/Teahouse-0.86.0-linux-arm64.deb
-[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.86.0/Teahouse-0.86.0-mac-arm64.dmg
-[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.86.0/Teahouse-0.86.0-mac-x64.dmg
+[win64]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-win-x64-setup.exe
+[win32]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-win-ia32-setup.exe
+[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-linux-amd64.deb
+[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-linux-arm64.deb
+[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-mac-arm64.dmg
+[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-mac-x64.dmg

@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, shallowReactive, shallowRef } from 'vue'
 import { tr } from './i18n'
 import {
   SHARE_FAIL_TEXT,
@@ -7,11 +7,15 @@ import {
   type TransferView
 } from '../../../shared/ipc'
 import type { ShareEntry } from '../../../shared/protocol'
+import { sortShareEntries, type ShareSort } from '../../../shared/share-sort'
 
 // 每次调用都有独立的目录、选中与传输状态，供聊天侧栏和文件柜页签复用。
 // 调用方切换联系人时须 resetBrowse；传输事件的订阅与释放也由调用方负责。
 export function useShareBrowser(getPeerId: () => string | null) {
-  const entries = ref<ShareEntry[]>([])
+  const entries = shallowRef<ShareEntry[]>([])
+  const sortOrder = shallowRef<ShareSort>()
+  const canSort = ref(false)
+  const reordering = ref(false)
   const path = ref('')
   const perm = ref<'read' | 'write'>('read')
   const snapshotId = ref('')
@@ -22,7 +26,13 @@ export function useShareBrowser(getPeerId: () => string | null) {
   const failReason = ref<ShareBrowseFailReason | null>(null)
   const moreFailReason = ref<ShareBrowseFailReason | null>(null)
   const picked = ref(new Set<string>())
-  const cursor = ref(-1)
+  // 换序后原来的行号可能指向另一个文件，选中项还可能移到后续页。
+  const knownEntries = shallowReactive(new Map<string, ShareEntry>())
+  const cursorName = ref('')
+  const cursor = computed({
+    get: () => cursorName.value ? entries.value.findIndex(e => e.name === cursorName.value) : -1,
+    set: (index: number) => { cursorName.value = entries.value[index]?.name ?? '' }
+  })
   const downloading = ref(false)
   const uploading = ref(false)
   const note = ref('')
@@ -33,12 +43,18 @@ export function useShareBrowser(getPeerId: () => string | null) {
 
   const canUpload = computed(() => perm.value === 'write' && !loading.value && !failReason.value)
   const hasMore = computed(() => entries.value.length < total.value)
+  const partialSort = computed(() => !!sortOrder.value && hasMore.value && !canSort.value)
   const failText = computed(() => (failReason.value ? tr(SHARE_FAIL_TEXT[failReason.value]) : ''))
   const moreFailText = computed(() => (moreFailReason.value ? tr(SHARE_FAIL_TEXT[moreFailReason.value]) : ''))
   const pickedCount = computed(() => picked.value.size)
-  const pickedSize = computed(() => entries.value
-    .filter((e) => picked.value.has(e.name) && !e.isDir)
-    .reduce((sum, e) => sum + e.size, 0))
+  const pickedSize = computed(() => {
+    let bytes = 0
+    for (const name of picked.value) {
+      const entry = knownEntries.get(name)
+      if (entry && !entry.isDir) bytes += entry.size
+    }
+    return bytes
+  })
   const allLoadedPicked = computed(() => entries.value.length > 0 && entries.value.every((e) => picked.value.has(e.name)))
   // 全选只覆盖已加载条目，不能让用户误认为选中了尚未取回的页。
   const pickAllLabel = computed(() => hasMore.value ? tr('选择已加载') : tr('全选'))
@@ -62,6 +78,17 @@ export function useShareBrowser(getPeerId: () => string | null) {
     return path.value ? `${path.value}/${name}` : name
   }
 
+  function clearListing(): void {
+    entries.value = []
+    knownEntries.clear()
+    canSort.value = false
+    reordering.value = false
+    total.value = 0
+    truncated.value = false
+    picked.value = new Set()
+    cursor.value = -1
+  }
+
   function resetBrowse(): void {
     peerRevision += 1
     browseRevision += 1
@@ -73,12 +100,8 @@ export function useShareBrowser(getPeerId: () => string | null) {
     snapshotId.value = ''
     transfer.value = null
     note.value = ''
-    entries.value = []
-    total.value = 0
-    truncated.value = false
+    clearListing()
     path.value = ''
-    picked.value = new Set()
-    cursor.value = -1
     failReason.value = null
     moreFailReason.value = null
   }
@@ -87,11 +110,34 @@ export function useShareBrowser(getPeerId: () => string | null) {
     failReason.value = reason
     perm.value = 'read'
     snapshotId.value = ''
-    entries.value = []
-    picked.value = new Set()
-    cursor.value = -1
-    total.value = 0
-    truncated.value = false
+    clearListing()
+  }
+
+  function showEntries(page: ShareEntry[], append: boolean): void {
+    for (const entry of page) knownEntries.set(entry.name, entry)
+    const rows = append ? [...entries.value, ...page] : page
+    if (sortOrder.value && rows.length < total.value && knownEntries.size === total.value) {
+      // 不同排序的首页可能已覆盖整份快照，此后无需再向对方请求分页。
+      entries.value = sortShareEntries([...knownEntries.values()], sortOrder.value)
+    } else {
+      // 旧版共享端只能按原序翻页，收到新页后将所有已加载项一起重排。
+      entries.value = sortOrder.value && !canSort.value ? sortShareEntries(rows, sortOrder.value) : rows
+    }
+  }
+
+  async function sortBy(key: ShareSort['key']): Promise<void> {
+    if (loading.value) return
+    const previous = sortOrder.value
+    const ascending = previous?.key === key ? previous.direction === 'desc' : key === 'name'
+    sortOrder.value = { key, direction: ascending ? 'asc' : 'desc' }
+    if (!entries.value.length) return
+    entries.value = sortShareEntries(entries.value, sortOrder.value)
+    if (!hasMore.value || !canSort.value) return
+    // 复用同一份快照，从新顺序的首页继续，旧顺序下仍在途的分页不再生效。
+    browseRevision++
+    reordering.value = true
+    loadingMore.value = false
+    await loadMore()
   }
 
   async function load(next: string, keepPick = false): Promise<void> {
@@ -101,13 +147,16 @@ export function useShareBrowser(getPeerId: () => string | null) {
     path.value = next
     loading.value = true
     loadingMore.value = false
+    reordering.value = false
     failReason.value = null
     moreFailReason.value = null
     if (!keepPick) {
       picked.value = new Set()
       cursor.value = -1
     }
-    const result = await window.pantry.browseShare(peerId, next, 0)
+    const result = sortOrder.value
+      ? await window.pantry.browseShare(peerId, next, 0, undefined, sortOrder.value)
+      : await window.pantry.browseShare(peerId, next, 0)
     // 导航、刷新或切换联系人后，旧请求不能覆盖条目、错误提示或加载状态。
     if (revision !== browseRevision || getPeerId() !== peerId) return
     loading.value = false
@@ -118,12 +167,14 @@ export function useShareBrowser(getPeerId: () => string | null) {
     path.value = result.path
     perm.value = result.perm
     snapshotId.value = result.snapshotId
-    entries.value = result.entries
+    canSort.value = !!result.canSort
+    total.value = result.total
+    knownEntries.clear()
+    showEntries(result.entries, false)
     if (keepPick) {
       picked.value = new Set(result.entries.filter((entry) => picked.value.has(entry.name)).map((entry) => entry.name))
       cursor.value = -1
     }
-    total.value = result.total
     truncated.value = result.truncated
   }
 
@@ -134,12 +185,10 @@ export function useShareBrowser(getPeerId: () => string | null) {
     const revision = browseRevision
     loadingMore.value = true
     moreFailReason.value = null
-    const result = await window.pantry.browseShare(
-      peerId,
-      path.value,
-      entries.value.length,
-      snapshotId.value
-    )
+    const offset = reordering.value ? 0 : entries.value.length
+    const result = canSort.value && sortOrder.value
+      ? await window.pantry.browseShare(peerId, path.value, offset, snapshotId.value, sortOrder.value)
+      : await window.pantry.browseShare(peerId, path.value, offset, snapshotId.value)
     if (revision !== browseRevision || getPeerId() !== peerId) return
     loadingMore.value = false
     if (!result.ok) {
@@ -151,13 +200,14 @@ export function useShareBrowser(getPeerId: () => string | null) {
         showFailure(result.reason)
         return
       }
-      // 暂时的翻页失败只落在列表末尾，保留已取到的条目。
+      // 临时失败保留已取到的条目，换序失败重试时仍从首页开始。
       moreFailReason.value = result.reason
       return
     }
     perm.value = result.perm
-    entries.value = [...entries.value, ...result.entries]
     total.value = result.total
+    showEntries(result.entries, !reordering.value)
+    reordering.value = false
     snapshotId.value = result.snapshotId
   }
 
@@ -300,7 +350,7 @@ export function useShareBrowser(getPeerId: () => string | null) {
   }
 
   return {
-    entries, path, perm, snapshotId, total, truncated,
+    entries, path, perm, snapshotId, total, truncated, sortOrder, sortBy, partialSort, reordering,
     loading, loadingMore, failReason, moreFailReason, picked, cursor,
     downloading, uploading, note, transfer, canUpload, hasMore,
     failText, moreFailText, pickedCount, pickedSize, allLoadedPicked, pickAllLabel,

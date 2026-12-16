@@ -844,6 +844,18 @@ describe('codec · 共享文件柜报文（§8.2，决议 #275）', () => {
     expect(roundTrip({ op: 'deny', reqId: 'r1', reason: 'busy' } satisfies SharePayload).ok).toBe(true)
   })
 
+  it('list 接受排序键与方向，拒绝非法值、不完整或多余的排序字段', () => {
+    const base = { op: 'list', reqId: 'r', path: '', offset: 200, snapshotId: 's' }
+    const valid = { key: 'mtime', direction: 'desc' }
+    expect(roundTrip({ ...base, sort: valid }).ok).toBe(true)
+    for (const sort of [
+      null, 'name', [], { key: 'size' }, { direction: 'asc' },
+      { ...valid, key: 'path' }, { ...valid, direction: 1 }, { ...valid, extra: true }
+    ]) {
+      expect(roundTrip({ ...base, sort }).ok).toBe(false)
+    }
+  })
+
   it('路径穿越、绝对路径与盘符一律拒收', () => {
     for (const path of ['../etc', 'a/../b', '/etc/passwd', 'C:/Windows', 'a\\b', 'a//b', 'a/']) {
       expect(roundTrip({ op: 'list', reqId: 'r', path, offset: 0 })).toEqual({

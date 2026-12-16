@@ -8,12 +8,14 @@ import { onMounted, onUnmounted, ref } from 'vue'
 const props = withDefaults(defineProps<{ buttons?: 'all' | 'close' }>(), { buttons: 'all' })
 
 const platform = ref('')
+const solidEdge = ref(false)
 const maximized = ref<boolean>()
 let stopMaximize: (() => void) | null = null
 
 onMounted(async () => {
   const info = await window.pantry.getAppInfo()
   platform.value = info.platform
+  solidEdge.value = info.platform === 'linux' || info.windows7
   if (info.platform === 'darwin' || props.buttons !== 'all') return
   stopMaximize = window.pantry.onWinMaximizeChanged((next) => {
     maximized.value = next
@@ -44,9 +46,9 @@ function close(): void {
 
 <template>
   <div
-    v-if="buttons === 'close' || (platform === 'linux' && !maximized)"
+    v-if="buttons === 'close' || (solidEdge && !maximized)"
     class="window-edge"
-    :class="{ linux: platform === 'linux' }"
+    :class="{ solid: solidEdge }"
     aria-hidden="true"
   ></div>
   <div v-if="platform && platform !== 'darwin'" class="win-controls">
@@ -101,9 +103,9 @@ function close(): void {
   border: 1px solid rgba(45, 63, 88, 0.26);
 }
 html[data-theme='dark'] .window-edge { border-color: rgba(255, 255, 255, 0.18); }
-/* UOS 等桌面可能没有合成器阴影，使用不透明灰线分隔同色窗口。 */
-.window-edge.linux { border-color: #9da4ad; }
-html[data-theme='dark'] .window-edge.linux { border-color: #68717d; }
+/* Linux 和 Windows 7 可能没有窗口阴影，用不透明灰线分隔同色窗口。 */
+.window-edge.solid { border-color: #9da4ad; }
+html[data-theme='dark'] .window-edge.solid { border-color: #68717d; }
 .win-controls {
   position: fixed;
   top: 0;

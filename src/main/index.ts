@@ -171,6 +171,7 @@ import { ShareGrantsRepo } from './store/share-grants-repo'
 import {
   evaluateShareRoot,
   listShareDirectory,
+  makeShareListRequest,
   resolveWithinRoot,
   sanitizeSharePath,
   ShareDownloadGate,
@@ -2805,23 +2806,17 @@ if (!gotLock) {
       peerId: unknown,
       path: unknown,
       offset: unknown,
-      snapshotId: unknown
+      snapshotId: unknown,
+      sort: unknown
     ): Promise<ShareBrowseResult> => {
       const issue = shareTargetIssue(peerId)
       if (issue) return { ok: false, reason: issue }
       if (typeof path !== 'string' || Buffer.byteLength(path, 'utf8') > SHARE_PATH_MAX) {
         return { ok: false, reason: 'not-found' }
       }
-      const start = typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 ? offset : 0
-      const reply = await requestShare(peerId as string, {
-        op: 'list',
-        reqId: randomUUID(),
-        path,
-        offset: start,
-        ...(typeof snapshotId === 'string' && snapshotId.length > 0 && snapshotId.length <= LIMITS.id
-          ? { snapshotId }
-          : {})
-      })
+      const caps = registry?.get(peerId as string)?.profile.caps ?? []
+      const { request, canSort } = makeShareListRequest(caps, path, offset, snapshotId, sort)
+      const reply = await requestShare(peerId as string, request)
       if (!reply) return { ok: false, reason: 'timeout' }
       if (reply.op === 'deny') return { ok: false, reason: reply.reason }
       if (reply.op !== 'list-ok') return { ok: false, reason: 'timeout' }
@@ -2829,6 +2824,7 @@ if (!gotLock) {
         ok: true,
         path: reply.path,
         perm: reply.perm,
+        canSort,
         snapshotId: reply.snapshotId,
         offset: reply.offset,
         total: reply.total,
@@ -3899,7 +3895,8 @@ if (!gotLock) {
       CAPS.transferAck,
       CAPS.groupRoles,
       CAPS.avatarImages,
-      CAPS.fileCabinet
+      CAPS.fileCabinet,
+      CAPS.fileCabinetSort
     ], app.getPreferredSystemLanguages()[0] || app.getLocale())
     nwt = nativeAvailable && appState.config.nwtMode !== 'ipmsg' ? nativeNwt : legacyNwt
     nwt.replaceTargets(Array.isArray(appState.config.nwtTargets) ? appState.config.nwtTargets : [])

@@ -4,7 +4,7 @@
 
 | Field | Value |
 |---|---|
-| Current design | v2.12 · v0.86.0 Floating composer and aligned buttons |
+| Current design | v2.13 · v0.87.0 Attachment previews and file cabinet sorting |
 | Date | 2026-12-16 |
 | Main-window model | Three columns with Chat, Contacts, and File Cabinet tabs |
 | Authority | [ui-design.md](../ui-design.md) is the canonical UI and interaction record |
@@ -65,7 +65,7 @@ On Windows and Linux, the main window aligns the navigation avatar, search box, 
 
 In both regular and Neiwangtong chats, 38px list and header avatars have 9px corners. The 32px sender avatars in group messages have 8px corners. The presence dot stays outside the clipping mask.
 
-On Linux, including UOS 20, the main and Settings windows have a 1px gray inset border. It uses `#9da4ad` in light mode and `#68717d` in dark mode. Maximizing the main window hides the border. Restoring the window brings it back. The border leaves content size, dragging, resizing and clicks unchanged. On Windows and macOS, only Settings uses a translucent inset border.
+On Windows 7 and Linux (including UOS 20), the main and Settings windows have a 1px gray inset border. It uses `#9da4ad` in light mode and `#68717d` in dark mode. Maximizing the main window hides the border. Restoring the window brings it back. The border leaves content size, dragging, resizing and clicks unchanged. On other Windows versions and macOS, only Settings uses a translucent inset border.
 
 Settings is modal relative to the main window on Windows/Linux, with a static dim scrim. macOS uses its native shadow without the main-window scrim. Esc closes history first. In global search it clears the query, then leaves the empty field.
 
@@ -149,19 +149,19 @@ Compatible chats keep their source mark and show a group or other distinguishing
 
 ### 5.3 Composer
 
-Use **+** to the left of the message box to open message tools. Regular chats offer pictures, files, folders, screenshots, games and private-chat nudges. Compatible chats offer tools according to the protocol, chat type and peer capabilities. The smiley sits outside the message box on the right. A gray send arrow appears inside the box when the draft contains text, an emoji or an attachment. Whitespace alone keeps it hidden. An enabled arrow lights up on hover or keyboard focus. A progress indicator replaces the arrow while sending attachments. Multiple attachments show a count in the preview area. Hover over the send button or focus it to check the current shortcut.
+Use **+** to the left of the message box to open message tools. Regular chats offer pictures, files, folders, screenshots, games and private-chat nudges. Compatible chats offer tools according to the protocol, chat type and peer capabilities. The smiley sits outside the message box on the right. A gray send arrow appears inside the box when the draft contains text, an emoji or an attachment. Whitespace alone keeps it hidden. An enabled arrow lights up on hover or keyboard focus. A progress indicator replaces the arrow while sending attachments. Hover over the send button or focus it to check the current shortcut.
 
-The single-line box and the plus and smiley buttons are all 36px tall, with a 10px gap on each side. Text uses a 16px font, a 24px line height and 6px of vertical padding on each side. The 28px send button sits 4px inside the right edge. All three buttons have 44px hit areas. The box has fully rounded ends for one line and a 16px corner radius for multiple lines. In multiline mode the buttons align with the last line.
+The single-line box has fully rounded ends when there are no attachments. It matches the 36px height of the plus and smiley buttons, with a 10px gap on each side. Text uses a 16px font, a 24px line height and 6px of vertical padding on each side. The 28px send button sits 4px inside the right edge. All three buttons have 44px hit areas. With multiple lines or pending attachments, it has a 16px corner radius and the buttons align with the last line.
 
 In regular and compatible chats, the input box, plus button and smiley float above the message list. Messages remain visible in the gaps between and below the controls while scrolling. At the end of the conversation, the last message stays above the composer as it grows to fit more lines, attachments or a quoted reply. Search results are centered in the unobstructed area.
 
 Regular and compatible chats share **+ → Screenshot**. A capture started from a chat shows only that recipient when available. Enter sends to that chat. When sending is unavailable, Enter copies and Save remains available. A global capture defaults to copying and allows sending to a selected online recipient. Native Neiwangtong chats send inline pictures. IP Messenger / FeiQ chats send PNG attachments.
 
-The message box grows as text wraps and shrinks when you delete or send it. Drag its top edge or focus the divider and press Up or Down to set a minimum height. Double-click the top edge or press Home with the divider focused to restore the default height. The box still grows to fit multiline drafts. Only manual adjustments are saved on this computer. Until a second line fits, extra space sits above and below the entire row so the box and buttons stay aligned.
+In regular and compatible chats, the text area grows with the draft. Attachments add their own height. An empty text area or a single line is 36px tall. Each additional line adds 24px up to six visible lines. Longer drafts scroll inside the text area. It shrinks as you delete text and returns to one line when you send or clear the message. The box has no manual resize control. Teahouse no longer reads or saves height preferences.
 
 **Drafts.** Regular and compatible chats keep drafts in memory per conversation. Switching or hiding a chat preserves its draft. Quitting the app clears drafts. Whitespace alone does not count. A pending attachment in either chat type counts even without text, as does a quoted reply in a regular chat. If a text submission fails after the user switches chats, restore the text only in the original chat.
 
-**Pending attachments.** Pasted files appear in order in both chat types. Multiple files show a total size, Select and Clear all. Click a thumbnail to preview a local image and use the arrow keys to move between images. Escape exits preview or selection while preserving the draft. Selection disables sending. Removing selected items only affects the local draft. Retrying skips files already submitted. The file picker and drag and drop keep their existing send behavior.
+**Pending attachments.** In both chat types, attachments pasted or restored from a draft appear in order inside the message box, above the text. They stay out of chat history until you send them. Images show only a thumbnail. Click to preview and use the left and right arrow keys to move between images. Other files and images without a preview show their name and size. Remove individual items or use Select and Clear all when there are multiple attachments. Escape exits preview or selection while preserving the draft. Selection disables sending. Removing selected items only affects the local draft. Retrying skips files already submitted. The file picker, drag and drop, and screenshots keep their existing send behavior.
 
 **Transfers and previews.** Regular file cards show progress, queue status and recovery actions as applicable. A recoverable write error offers a different save location. Canceling a group transfer preserves completed and declined results. In Image Viewer, zoom at the pointer and use PageUp and PageDown to navigate. Copy and save feedback appears briefly.
 
@@ -338,12 +338,14 @@ The usual list width applies. On Windows and Linux, the File cabinet heading ali
 **Browser content:**
 
 - Peer header with permissions, list and grid controls, and refresh. The header is 64px high on Windows and Linux and 52px on macOS.
-- 40px breadcrumb row;
-- 28px details header;
-- 40px list rows or an adaptive five-column grid;
-- bottom selection summary, Save as, Download and in-place progress. Upload availability follows permissions. Destination details appear on hover or keyboard focus.
+- 40px breadcrumb row.
+- 30px details header with sortable columns.
+- 40px list rows or an adaptive five-column grid.
+- Bottom selection summary, Save as, Download and in-place progress. Upload availability follows permissions. Destination details appear on hover or keyboard focus.
 
-Desktop file-manager semantics apply: single-click select, double-click enter, Ctrl/Cmd toggle, Shift range, arrows, Space, Enter, Backspace/Cmd+Up, F5/Cmd+R, Ctrl/Cmd+A for loaded entries, and Escape clear. The context menu contains Download, Save as, and Copy filename. Delete, rename, remote overwrite, thumbnails, and client-side sorting are intentionally absent.
+In **My File Cabinet → Files** and a colleague’s **Details** view, click **Name** for ascending order by pinyin and number (Plan 2 before Plan 10), **Size** for largest first, or **Modified** for newest first. Click again to reverse the order. An arrow marks the active column and direction. Folders stay above files. Grid view keeps the same order. When a colleague uses an older version, sorting covers only loaded entries. The compact chat panel keeps its original layout.
+
+Desktop file-manager semantics apply: single-click select, double-click enter, Ctrl/Cmd toggle, Shift range, arrows, Space, Enter, Backspace/Cmd+Up, F5/Cmd+R, Ctrl/Cmd+A for loaded entries, and Escape clear. The context menu contains Download, Save as, and Copy filename. Delete, rename, remote overwrite and thumbnails remain unavailable.
 
 **My File Cabinet:** configure/open/change/stop the shared root, choose default Off/Read/Read+Upload, manage per-peer exceptions, and review the ten most recent completed incoming uploads. All changes save immediately. Invalid roots show a local inline reason.
 
@@ -392,6 +394,7 @@ The 26px navigation rail icons and the File cabinet view share the same drawer a
 
 ## 10. Change record
 
+- 2026-12-16 v2.13, application **0.87.0**. The message box shows pending attachments and uses thumbnails for images. Its height adjusts automatically and the resize handle is gone. File cabinet lists support column sorting. Windows 7 gets a gray border on the main and settings windows.
 - 2026-12-16 v2.12, application **0.86.0**. The input box and side buttons float independently and default to 36px tall on one line. Double-click the top edge to restore automatic sizing. The last message and search results stay in the unobstructed area.
 - 2026-12-16 v2.11, application **0.85.0**. Compatible chats now offer screenshots in the plus menu. The smiley sits outside the message box. The send arrow appears for drafts with content and lights up on hover or keyboard focus.
 - 2026-12-15 v2.10, application **0.84.0**. Windows and Linux share one header row. Updated the composer, avatar shapes and receipt placement. Enter opens the highlighted contact in search results.

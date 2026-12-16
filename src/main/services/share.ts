@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { readdirSync, realpathSync, statSync, type Dirent } from 'node:fs'
 import { isAbsolute, join, parse, resolve, sep } from 'node:path'
 import {
+  CAPS,
   effectiveShareMode,
+  LIMITS,
   SHARE_DIR_MAX_ENTRIES,
   SHARE_GET_MAX_PATHS,
   SHARE_LIST_FRAME_MAX,
@@ -20,6 +22,7 @@ import {
   type ShareMode,
   type SharePayload
 } from '../../shared/protocol'
+import { isShareSort, sortShareEntries, type ShareSort } from '../../shared/share-sort'
 import type { ShareGrantRecord } from '../store/share-grants-repo'
 import { sanitizeWindowsName } from '../util/sanitize'
 
@@ -229,13 +232,50 @@ export function fitSharePage(entries: ShareEntry[], offset: number): ShareEntry[
   return page
 }
 
+type ShareListRequest = Extract<SharePayload, { op: 'list' }>
+
+/** 旧版逐个校验 list 字段，只有对方声明 shrs1 才能附加排序参数。 */
+export function makeShareListRequest(
+  caps: readonly string[],
+  path: string,
+  offset: unknown,
+  snapshotId?: unknown,
+  sort?: unknown
+): { request: ShareListRequest; canSort: boolean } {
+  const canSort = caps.includes(CAPS.fileCabinetSort)
+  const request: ShareListRequest = {
+    op: 'list',
+    reqId: randomUUID(),
+    path,
+    offset: typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 ? offset : 0
+  }
+  if (typeof snapshotId === 'string' && snapshotId.length > 0 && snapshotId.length <= LIMITS.id) {
+    request.snapshotId = snapshotId
+  }
+  if (canSort && isShareSort(sort)) request.sort = sort
+  return { request, canSort }
+}
+
 interface ListSnapshot {
   root: string
   peerId: string
   path: string
   entries: ShareEntry[]
+  sorted?: ShareSort & { entries: ShareEntry[] }
   truncated: boolean
   createdAt: number
+}
+
+// 每份快照仅缓存最近一次排序的引用数组。同序翻页不必重排，换序不改变原始条目。
+function snapshotEntries(snapshot: ListSnapshot, sort?: ShareSort): ShareEntry[] {
+  if (!sort) return snapshot.entries
+  const cached = snapshot.sorted
+  if (cached && cached.key === sort.key && cached.direction === sort.direction) {
+    return cached.entries
+  }
+  const entries = sortShareEntries(snapshot.entries, sort)
+  snapshot.sorted = { ...sort, entries }
+  return entries
 }
 
 export interface ShareGrantsStore {
@@ -307,7 +347,7 @@ export class ShareService {
    */
   handleList(
     peerId: string,
-    req: { reqId: string; path: string; offset: number; snapshotId?: string },
+    req: Omit<ShareListRequest, 'op'>,
     now = Date.now()
   ): SharePayload {
     const deny = (reason: ShareDenyReason): SharePayload => ({
@@ -352,7 +392,7 @@ export class ShareService {
       offset,
       total: snapshot.entries.length,
       truncated: snapshot.truncated,
-      entries: fitSharePage(snapshot.entries, offset)
+      entries: fitSharePage(snapshotEntries(snapshot, req.sort), offset)
     }
   }
 

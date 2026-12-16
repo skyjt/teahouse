@@ -48,6 +48,7 @@ import {
   type UpdateAvailability
 } from '../shared/ipc'
 import type { ShareMode } from '../shared/protocol'
+import type { ShareSort } from '../shared/share-sort'
 import { createCaptureInitReplay } from './capture-init-replay'
 
 function subscribe<T>(channel: string, listener: (data: T) => void): () => void {
@@ -258,9 +259,10 @@ const api: PantryApi = {
     peerId: string,
     path: string,
     offset: number,
-    snapshotId?: string
+    snapshotId?: string,
+    sort?: ShareSort
   ): Promise<ShareBrowseResult> =>
-    ipcRenderer.invoke(IpcChannels.shareBrowse, peerId, path, offset, snapshotId),
+    ipcRenderer.invoke(IpcChannels.shareBrowse, peerId, path, offset, snapshotId, sort),
   downloadShare: (
     peerId: string,
     paths: string[],

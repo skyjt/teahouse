@@ -22,7 +22,6 @@ import {
   type NwtView,
   type NwtResult
 } from '../../../shared/nwt'
-import { IMAGE_FILE_EXTENSIONS } from '../../../shared/media'
 import { centerNwtHit, nwtHitBubbleId } from '../utils/nwt-search-position'
 import { nwtDraftKey, useNwtStore } from '../stores/nwt'
 import { tr } from '../utils/i18n'
@@ -34,7 +33,7 @@ import { separatorTime } from '../utils/time'
 import { chatSubtitle } from '../utils/contact-identity'
 import { useDirectoryStore } from '../stores/directory'
 import ChatHeaderMenu from './ChatHeaderMenu.vue'
-import { usePendingAttachments, type PendingAttachment } from '../utils/pending-attachments'
+import { isAttachmentImage, usePendingAttachments, type PendingAttachment } from '../utils/pending-attachments'
 import { useChatFileDrop } from '../utils/chat-file-drop'
 import ChatComposer from './ChatComposer.vue'
 import { chatEnterAction, chatEnterHint } from '../utils/chat-enter'
@@ -52,7 +51,6 @@ import ChatNavigation from './ChatNavigation.vue'
 import NwtFileCard from './NwtFileCard.vue'
 import MessageReceipt from './MessageReceipt.vue'
 
-const PendingAttachments = defineAsyncComponent(() => import('./PendingAttachments.vue'))
 const NwtGroupMembers = defineAsyncComponent(() => import('./NwtGroupMembers.vue'))
 const showRoster = ref(false)
 const textActions = ref<InstanceType<typeof ChatTextActions> | null>(null)
@@ -80,7 +78,7 @@ const findButton = ref<HTMLButtonElement | null>(null)
 defineExpose({ focusInput: () => inputEl.value?.focus(), focusFind: () => findButton.value?.focus(), locate, jumpToLatest })
 const loadedImageReads = new Set<string>()
 const attachments = usePendingAttachments()
-const { items: pendingAttachments, busy: attachmentsSending, failed: attachmentsFailed } = attachments
+const { items: pendingAttachments, busy: attachmentsSending } = attachments
 // 编辑器按协议和联系人重建，先保存草稿，再释放预览并使待处理的异步操作失效。
 const saveDraft = store.drafts.bind(draftKey, { draft, attachments })
 onBeforeUnmount(() => {
@@ -305,9 +303,8 @@ async function action(run: () => Promise<NwtResult>): Promise<boolean> {
 
 async function sendDropped(paths: string[]): Promise<void> {
   const target = key.value
-  const isImage = (path: string): boolean => IMAGE_FILE_EXTENSIONS.some(ext => path.toLowerCase().endsWith(ext))
   const imagesOnly = !fileCap.value
-  if (imagesOnly && paths.some(path => !isImage(path))) {
+  if (imagesOnly && paths.some(path => !isAttachmentImage(path))) {
     notice.value = '内网通群聊支持拖入图片。'
     return
   }
@@ -315,7 +312,7 @@ async function sendDropped(paths: string[]): Promise<void> {
     const granted = await api.grantFilePaths(paths)
     if (granted.length !== paths.length) return 'file-unavailable'
     for (const path of granted) {
-      const kind = (granted.length === 1 || imagesOnly) && isImage(path) ? 'image' : undefined
+      const kind = (granted.length === 1 || imagesOnly) && isAttachmentImage(path) ? 'image' : undefined
       const result = await api.offerNwtFile(target, kind, path)
       if (result !== 'ok') return result
     }
@@ -366,18 +363,13 @@ function imageExtFromMime(type: string): string {
   if (type === 'image/bmp' || type === 'image/x-ms-bmp') return '.bmp'
   return '.png'
 }
-const clipboardImageMimes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/x-ms-bmp'])
-function supportedImageName(name: string, type: string): boolean {
-  const lower = name.toLowerCase()
-  return clipboardImageMimes.has(type) || IMAGE_FILE_EXTENSIONS.some(ext => lower.endsWith(ext))
-}
 function supportedImageFile(file: File): boolean {
-  return supportedImageName(file.name, file.type)
+  return isAttachmentImage(file.name, file.type)
 }
 function queueImageFiles(files: File[]): void {
   let invalid = false
   for (const file of files) {
-    const hasImageExtension = IMAGE_FILE_EXTENSIONS.some(ext => file.name.toLowerCase().endsWith(ext))
+    const hasImageExtension = isAttachmentImage(file.name)
     const name = file.name && (hasImageExtension || file.name.includes('.'))
       ? file.name
       : tr('粘贴图片{0}', { 0: imageExtFromMime(file.type) })
@@ -400,8 +392,8 @@ async function readClipboardImageFallback(token: number, epoch: number): Promise
     if (attachments.isCurrent(token) && epoch === pasteEpoch) notice.value = tr('无法读取剪贴板图片，请重新复制后粘贴。')
   }
 }
-function queueLocalFile(file: Pick<NwtClipboardFile, 'path' | 'name' | 'size'>, blob: File | null): void {
-  const image = IMAGE_FILE_EXTENSIONS.some(ext => file.name.toLowerCase().endsWith(ext))
+function queueLocalFile(file: Pick<NwtClipboardFile, 'path' | 'name' | 'size'>, blob: Blob | null): void {
+  const image = isAttachmentImage(file.name)
   if (!fileCap.value && !(clipboardImageCap.value && image && file.size > 0 && file.size <= NWT_MAX_INLINE_IMAGE_BYTES)) {
     notice.value = image ? nwtErrors['image-unavailable'] : tr('这个会话不支持接收普通文件。')
     return
@@ -416,7 +408,7 @@ async function queueNativeSelection(token: number, epoch: number): Promise<boole
   notice.value = ''
   for (const file of selected) {
     if (file.directory) notice.value = nwtErrors['directory-unsupported']
-    else queueLocalFile(file, null)
+    else queueLocalFile(file, file.previewBytes ? new Blob([file.previewBytes]) : null)
   }
   return true
 }
@@ -652,19 +644,9 @@ function onKey(event: KeyboardEvent): void {
       </div>
       <template v-else>
         <p v-if="composerStatus" id="nwt-composer-status" class="tool-hint" role="status">{{ composerStatus }}</p>
-        <PendingAttachments
-          v-if="pendingAttachments.length"
-          v-model:selecting="attachments.selecting.value"
-          :items="pendingAttachments"
-          :busy="attachmentsSending"
-          :failed="attachmentsFailed"
-          @remove-many="attachments.removeMany"
-          @remove="attachments.remove"
-          @cancel="cancelAttachments"
-        />
         <small v-if="notice" class="notice" role="status">{{ tr(notice) }}</small>
         <ChatComposer :draft="draft" :composing="composing" :disabled="sendDisabled"
-          :sending="attachmentsSending" :count="pendingAttachments.length"
+          :attachments="attachments" @cancel-attachments="cancelAttachments"
           :hint="available && !attachments.selecting.value ? sendHint : undefined"
           @send="send" @tools="showFaces = false">
           <template #tools>

@@ -51,7 +51,7 @@ export function useChatViewport(
       if (el.scrollHeight - el.clientHeight - el.scrollTop > 1) el.scrollTop = el.scrollHeight
       lastBottom = el.scrollTop
     }
-    // 连续拖高时，scroll 可能先于 ResizeObserver 读到新高度，浏览器也可能已向下锚定一段。
+    // 连续换行时，scroll 可能先于 ResizeObserver 读到新高度，浏览器也可能已向下锚定一段。
     // 在会话判断是否离底前补足差值。上翻或定位历史时不再跟随。
     const finishPendingScroll = () => {
       if (lastBottom === undefined) return
@@ -80,6 +80,8 @@ export function useChatViewport(
       if (onResize && resizeFrame === undefined) {
         resizeFrame = requestAnimationFrame(() => {
           resizeFrame = undefined
+          // 连续移除、粘贴附件时，新布局可能已生效，下一次尺寸通知尚未到达。
+          finishPendingScroll()
           onResize(el)
         })
       }

@@ -6,6 +6,7 @@ import type { ScanRangeImportOutcome } from './cidr'
 // 通道名、请求/响应类型、preload 暴露的 API 形状都只在这里定义。
 
 import type { Platform, ShareDenyReason, ShareEntry, ShareMode, TransferFailureReason } from './protocol'
+import type { ShareSort } from './share-sort'
 import type { PkGame, PkRefView } from './pk'
 import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenImage, ScreenSample, ScreenRequestResult } from './remote-view'
 
@@ -707,6 +708,8 @@ export type ShareBrowseResult =
       path: string
       /** 对方判定的权限，仅用于本机 UI 决定是否显示上传入口 */
       perm: 'read' | 'write'
+      /** 对方支持在整个目录快照上排序后再分页。 */
+      canSort?: boolean
       snapshotId: string
       offset: number
       total: number
@@ -1011,12 +1014,13 @@ export interface PantryApi {
   listShareGrants(): Promise<ShareGrantView[]>
   /** 写入例外；mode 传 null 表示恢复"跟随默认档" */
   setShareGrant(nodeId: string, mode: ShareMode | null): Promise<ShareGrantView[]>
-  /** 浏览对方文件柜的一页；翻页须原样带回上次的 snapshotId */
+  /** 浏览对方文件柜的一页，翻页须沿用 snapshotId 与 sort。 */
   browseShare(
     peerId: string,
     path: string,
     offset: number,
-    snapshotId?: string
+    snapshotId?: string,
+    sort?: ShareSort
   ): Promise<ShareBrowseResult>
   /** 下载对方文件柜里的若干条目；saveAs=true 时先弹目录选择器 */
   downloadShare(peerId: string, paths: string[], saveAs?: boolean): Promise<ShareDownloadResult>

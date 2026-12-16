@@ -74,7 +74,6 @@ import {
   TEXT_UDP_LIMIT
 } from '../../../shared/protocol'
 
-const PendingAttachments = defineAsyncComponent(() => import('./PendingAttachments.vue'))
 const ScreenRequestDialog = defineAsyncComponent(() => import('./ScreenRequestDialog.vue'))
 
 const props = withDefaults(defineProps<{ win7ImeCompat?: boolean; historyOpen?: boolean }>(), {
@@ -99,7 +98,7 @@ transfersStore.init()
 
 const draft = ref('')
 const attachments = usePendingAttachments()
-const { items: pendingAttachments, busy: attachmentsSending, failed: attachmentsFailed } = attachments
+const { items: pendingAttachments, busy: attachmentsSending } = attachments
 const sendDisabled = computed(() => attachments.selecting.value || attachmentsSending.value || overLimit.value || !canSend.value ||
   (!draft.value.trim() && !pendingAttachments.value.length) ||
   (pendingAttachments.value.length > 0 && !canSendMedia.value))
@@ -1476,22 +1475,11 @@ async function sendDropped(paths: string[]): Promise<void> {
           <PantryIcon name="x" :size="12" />
         </button>
       </div>
-      <PendingAttachments
-        v-if="pendingAttachments.length"
-        :key="chatStore.activeConvId ?? ''"
-        v-model:selecting="attachments.selecting.value"
-        :items="pendingAttachments"
-        :busy="attachmentsSending"
-        :failed="attachmentsFailed"
-        @remove-many="attachments.removeMany"
-        @remove="attachments.remove"
-        @cancel="cancelAttachments"
-      />
       <span v-if="draftBytes > 600" class="counter" :class="{ over: overLimit }">
         {{ tr('{0} / {1} 字节{2}', { 0: draftBytes, 1: TEXT_TCP_LIMIT, 2: overLimit ? tr('（文本过长）') : overUdpLimit ? tr('（将通过 TCP 发送）') : '' }) }}
       </span>
       <ChatComposer :key="chatStore.activeConvId ?? ''" :draft="draft" :composing="inputComposing"
-        :disabled="sendDisabled" :sending="attachmentsSending" :count="pendingAttachments.length"
+        :disabled="sendDisabled" :attachments="attachments" @cancel-attachments="cancelAttachments"
         :hint="canSend && !attachments.selecting.value ? sendKeyHint : undefined"
         @send="send" @tools="toggleEmoji(false); closeMentionPicker()">
         <template #tools>

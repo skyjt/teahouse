@@ -43,6 +43,7 @@ import { isShareDenyReason } from '../../shared/protocol'
 import { isAvatarHash } from '../../shared/protocol'
 import { PEERS_PER_PACKET } from '../../shared/protocol'
 import { isPkGame, isPkRef } from '../../shared/pk'
+import { isShareSort } from '../../shared/share-sort'
 import { normalizeCidr } from './cidr'
 
 // 信封编解码 + 入站校验（protocol §1/§4）：
@@ -417,8 +418,9 @@ function validatePayload(type: string, payload: unknown, textLimit = TEXT_UDP_LI
         if (!isSharePath(sh.path)) return false
         if (!isInt(sh.offset) || (sh.offset as number) < 0) return false
         if (sh.snapshotId !== undefined && !isStr(sh.snapshotId, LIMITS.id)) return false
+        if (sh.sort !== undefined && !isShareSort(sh.sort)) return false
         return Object.keys(payload).every(
-          (key) => key === 'op' || key === 'reqId' || key === 'path' || key === 'offset' || key === 'snapshotId'
+          (key) => key === 'op' || key === 'reqId' || key === 'path' || key === 'offset' || key === 'snapshotId' || key === 'sort'
         )
       }
       if (sh.op === 'list-ok') {

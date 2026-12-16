@@ -1,31 +1,37 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, toRef } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, toRef } from 'vue'
+import type { usePendingAttachments } from '../utils/pending-attachments'
 import { INPUT_LINE_HEIGHT, INPUT_MIN_H, useChatInputResize } from '../utils/chat-input-resize'
 import { isPlainEscape } from '../utils/escape'
 import { useMenuDismiss } from '../utils/use-menu-dismiss'
 import { tr } from '../utils/i18n'
 import PantryIcon from './PantryIcon.vue'
 
+const PendingAttachments = defineAsyncComponent(() => import('./PendingAttachments.vue'))
 const props = defineProps<{
   draft: string
   composing: boolean
   disabled: boolean
-  sending: boolean
-  count: number
+  attachments: ReturnType<typeof usePendingAttachments>
   hint?: string
 }>()
-const emit = defineEmits<{ send: []; tools: [] }>()
-const { inputShell, inputShellHeight, inputResizer, multiline, focusEditor } = useChatInputResize(toRef(props, 'draft'))
-const showSend = computed(() => props.sending || props.count > 0 || !!props.draft.trim())
+const emit = defineEmits<{ send: []; tools: []; cancelAttachments: [] }>()
+const { inputShell, inputShellHeight, multiline, focusEditor } = useChatInputResize(toRef(props, 'draft'))
+const { items, busy: sending, failed, selecting } = props.attachments
+const showSend = computed(() => sending.value || items.value.length > 0 || !!props.draft.trim())
 const sendLabel = computed(() => {
-  if (props.sending) return tr('正在发送…')
-  return props.count ? tr('发送（{0}）', { 0: props.count }) : tr('发送')
+  if (sending.value) return tr('正在发送…')
+  return items.value.length ? tr('发送（{0}）', { 0: items.value.length }) : tr('发送')
 })
 const open = ref(false)
 const scope = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)
 const toolbar = ref<HTMLElement | null>(null)
 useMenuDismiss(scope, open)
+
+function focusFromBackground(event: MouseEvent): void {
+  if (!(event.target as Element).closest('button, input, label, dialog, .input-shell')) focusEditor()
+}
 
 function close(): void {
   if (toolbar.value?.contains(document.activeElement)) trigger.value?.focus({ preventScroll: true })
@@ -60,9 +66,8 @@ function navigate(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <div class="input-resizer" v-bind="inputResizer"></div>
-  <div class="input-bar" :class="{ multiline }"
-    :style="{ '--composer-row': INPUT_MIN_H + 'px', '--composer-line': INPUT_LINE_HEIGHT + 'px', height: inputShellHeight + 'px' }">
+  <div class="input-bar" :class="{ multiline: multiline || items.length }"
+    :style="{ '--composer-row': INPUT_MIN_H + 'px', '--composer-line': INPUT_LINE_HEIGHT + 'px' }">
     <div v-if="$slots.tools" ref="scope" class="tool-scope" @keydown="navigate">
       <button ref="trigger" type="button" class="icon-control composer-action composer-plus"
         :title="tr('消息工具')" :aria-label="tr('消息工具')" :aria-expanded="open"
@@ -76,8 +81,13 @@ function navigate(event: KeyboardEvent): void {
         <slot name="tools" />
       </div>
     </div>
-    <div class="input-well" @click.self="focusEditor">
-      <div ref="inputShell" class="input-shell"><slot /></div>
+    <div class="input-well" @click="focusFromBackground">
+      <PendingAttachments v-if="items.length" v-model:selecting="selecting"
+        :items="items" :busy="sending" :failed="failed"
+        @remove-many="attachments.removeMany"
+        @remove="attachments.remove($event); focusEditor()"
+        @cancel="emit('cancelAttachments')" />
+      <div ref="inputShell" class="input-shell" :style="{ height: inputShellHeight + 'px' }"><slot /></div>
       <span v-if="hint" id="composer-send-hint" hidden>{{ hint }}</span>
       <span class="send-wrap" :class="{ 'tool-wrap': hint, 'is-empty': !showSend }" :data-tip="sending ? sendLabel : hint">
         <button type="button" class="icon-control send" :aria-label="sendLabel" :aria-busy="sending"
@@ -94,55 +104,45 @@ function navigate(event: KeyboardEvent): void {
 <style src="../styles/chat-tool-tip.css"></style>
 <style>
 /* 普通和兼容会话共用输入栏，工具和表情插槽也在 .input-bar 内。 */
-.input-resizer {
-  position: absolute;
-  inset: -12px 0 auto;
-  height: 8px;
-  cursor: ns-resize;
-  touch-action: none;
-  user-select: none;
-}
-.input-resizer:focus-visible { outline: 2px solid var(--primary); outline-offset: -1px; }
 .input-bar {
   --composer-pad: calc((var(--composer-row) - var(--composer-line)) / 2);
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 10px;
   min-height: var(--composer-row);
 }
-/* 拖高后仍只够一行时整行居中，能放下两行后让按钮跟随末行。 */
-.input-bar.multiline { align-items: flex-end; }
 /* 间隙可以直接滚动和选取下面的消息，只有控件和弹层接收指针事件。 */
 .input-bar > * { pointer-events: auto; }
 .input-bar .composer-action, .input-bar .input-well {
-  height: var(--composer-row);
   background: var(--bubble-peer);
   box-shadow: 0 0 0 1px var(--bg-chat), var(--shadow-soft);
 }
-/* 小窗口里手动拉高至上限时，临时腾出两排表情的位置。收起后恢复用户高度。 */
+/* 小窗口里展开面板时，给表情列表预留两排空间。 */
 .input-bar:has(button[aria-expanded="true"]) { max-height: calc(100vh - 304px); }
 .input-bar .input-well {
+  position: relative;
   display: flex;
-  align-items: inherit;
+  flex-direction: column;
+  align-self: stretch;
   flex: 1;
   min-width: 0;
   border-radius: var(--radius-pill);
   cursor: text;
 }
-.input-bar.multiline .input-well { height: 100%; border-radius: var(--radius-overlay); }
+.input-bar.multiline .input-well { border-radius: var(--radius-overlay); }
 .input-bar .input-well:focus-within { background: var(--primary-weak); }
-.input-bar .input-shell { position: relative; flex: 1; min-width: 0; height: 100%; margin: 0 6px 0 14px; }
+.input-bar .input-shell { position: relative; min-height: var(--composer-row); margin: 0 calc(6px + var(--composer-row)) 0 14px; }
 .input-bar :is(.tool-scope, .send-wrap, .emoji-scope) {
   display: grid;
   place-items: center;
   flex: none;
   height: var(--composer-row);
 }
-.input-bar .send-wrap { width: var(--composer-row); }
+.input-bar .send-wrap { position: absolute; bottom: 0; right: 0; width: var(--composer-row); }
 /* 保留编辑器宽度，避免中文上屏或清空草稿时重新折行。 */
 .input-bar .send-wrap.is-empty { visibility: hidden; }
-.input-bar .composer-action { width: var(--composer-row); }
+.input-bar .composer-action { width: var(--composer-row); height: var(--composer-row); }
 .input-bar :is(.composer-action, .send) { position: relative; border-radius: 50%; }
 /* 两侧按钮和内嵌发送箭头均保留 44px 点击范围。 */
 .input-bar :is(.composer-action, .send)::before { content: ''; position: absolute; inset: -4px; }
@@ -151,7 +151,7 @@ function navigate(event: KeyboardEvent): void {
   background: var(--surface-selected);
   color: var(--primary-hover);
 }
-/* 面板以整行输入区为锚点，避开顶部拖动热区。预留标题栏、底部外距和面板间距。 */
+/* 面板锚定在整行输入区上方，预留标题栏、底部外距和面板间距。 */
 .input-bar .toolbar, .input-bar .emoji-scope .panel {
   position: absolute;
   bottom: calc(100% + 12px);

@@ -27,12 +27,13 @@ describe('窗口边线与设置窗口视觉层级', () => {
     expect(controlsSource).toContain("html[data-theme='dark'] .window-edge { border-color: rgba(255, 255, 255, 0.18)")
   })
 
-  it('Linux 主窗仅在非最大化时显示边线，两种主题均使用不透明灰色', () => {
+  it('Linux 和 Win7 共用单层灰边，主窗最大化隐藏，设置窗保留', () => {
     expect(appSource).toContain('<WindowControls />')
-    expect(controlsSource).toContain("buttons === 'close' || (platform === 'linux' && !maximized)")
-    expect(controlsSource).toContain("linux: platform === 'linux'")
-    expect(controlsSource).toMatch(/\.window-edge\.linux \{ border-color: #[a-f0-9]{6};/)
-    expect(controlsSource).toMatch(/html\[data-theme='dark'\] \.window-edge\.linux \{ border-color: #[a-f0-9]{6};/)
+    expect(controlsSource).toContain("solidEdge.value = info.platform === 'linux' || info.windows7")
+    expect(controlsSource).toContain("buttons === 'close' || (solidEdge && !maximized)")
+    expect(controlsSource).toContain('solid: solidEdge')
+    expect(controlsSource).toContain('.window-edge.solid { border-color: #9da4ad; }')
+    expect(controlsSource).toContain("html[data-theme='dark'] .window-edge.solid { border-color: #68717d; }")
   })
 
   it('窗口还原后不再用延迟返回的切换结果覆盖系统事件', () => {

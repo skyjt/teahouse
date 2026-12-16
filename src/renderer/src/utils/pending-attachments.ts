@@ -1,6 +1,12 @@
 import { ref, shallowRef } from 'vue'
 import { IMAGE_FILE_EXTENSIONS } from '../../../shared/media'
 
+const clipboardImageMimes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/x-ms-bmp'])
+export function isAttachmentImage(name: string, type = ''): boolean {
+  const lower = name.toLowerCase()
+  return clipboardImageMimes.has(type) || IMAGE_FILE_EXTENSIONS.some(ext => lower.endsWith(ext))
+}
+
 export interface DraftAttachment {
   name: string
   size: number
@@ -33,7 +39,8 @@ export function usePendingAttachments(urls = URL) {
     const { file, name, path, size, pending } = source
     if (!file && !path) return
     if (path && items.value.some(item => item.path === path)) return
-    const image = IMAGE_FILE_EXTENSIONS.some(ext => name.toLowerCase().endsWith(ext))
+    // 无路径的剪贴板图片可能没有扩展名。仍按扩展名判断有路径的文件，保持原发送方式。
+    const image = isAttachmentImage(name, path ? '' : file?.type)
     const item: PendingAttachment = {
       id: ++nextId, name, size, path, file, image, pending,
       preview: image && file ? urls.createObjectURL(file) : ''

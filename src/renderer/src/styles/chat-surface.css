@@ -109,7 +109,6 @@
   z-index: 3;
 }
 .chat-navigation.active ~ .input-area { max-height: calc(100% - 188px); }
-.input-area :deep(.attachment-list) { max-height: clamp(60px, 100vh - 512px, 176px); }
 .input-area > :not(.input-bar) { flex-shrink: 0; pointer-events: auto; }
 .input-area > :is(.tool-hint, .counter, .notice, .contextual, .invite-state) {
   align-self: flex-start;

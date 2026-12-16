@@ -3,11 +3,13 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { NButton, NSelect } from 'naive-ui'
 import type { OwnShareListing } from '../../../shared/ipc'
 import { isShareMode, SHARE_DIR_MAX_ENTRIES, SHARE_LIST_PAGE, type ShareEntry, type ShareMode } from '../../../shared/protocol'
+import { sortShareEntries } from '../../../shared/share-sort'
 import { SHARE_MODE_OPTIONS, useCabinetStore } from '../stores/cabinet'
 import { formatBytes, formatCabinetTime } from '../utils/format'
 import { filterPersonOption } from '../utils/person-filter'
 import { tr } from '../utils/i18n'
 import AvatarMark from './AvatarMark.vue'
+import CabinetSortHeader from './CabinetSortHeader.vue'
 import FileTypeIcon from './FileTypeIcon.vue'
 import PantryIcon from './PantryIcon.vue'
 
@@ -29,8 +31,14 @@ const crumbs = computed(() => {
     name, path: segments.slice(0, index + 1).join('/')
   }))]
 })
-const visibleEntries = computed(() => listing.value?.entries.slice(0, limit.value) ?? [])
+const files = ref<HTMLElement | null>(null)
+const orderedEntries = computed(() => {
+  const rows = listing.value?.entries ?? []
+  return cabinet.sortOrder ? sortShareEntries(rows, cabinet.sortOrder) : rows
+})
+const visibleEntries = computed(() => orderedEntries.value.slice(0, limit.value))
 
+watch(() => cabinet.sortOrder, () => { if (files.value) files.value.scrollTop = 0 })
 watch(() => cabinet.shareRoot, () => { path.value = '' })
 watch([path, () => cabinet.shareRoot], () => { limit.value = SHARE_LIST_PAGE })
 watch([() => cabinet.shareRoot, page, path, revision, () => cabinet.recentUploads[0]?.transferId],
@@ -147,8 +155,8 @@ function setMode(event: Event, nodeId?: string): void {
       <PantryIcon name="folder" :size="30" /><strong>{{ tr('这个文件夹是空的') }}</strong>
       <p>{{ tr('打开本机文件夹，把要分享的文件放进去。') }}</p>
     </div>
-    <div v-else class="scroll files">
-      <div class="entry columns"><span class="filename">{{ tr('名称') }}</span><small class="size">{{ tr('大小') }}</small><small class="time">{{ tr('修改时间') }}</small></div>
+    <div v-else ref="files" class="scroll files">
+      <CabinetSortHeader class="columns" />
       <button
         v-for="entry in visibleEntries" :key="entry.name" type="button" class="entry"
         :title="entry.isDir ? entry.name : tr('在本机定位 {0}', { 0: entry.name })" @click="openEntry(entry)"
@@ -250,13 +258,20 @@ function setMode(event: Event, nodeId?: string): void {
 }
 button.entry:active { background: var(--surface-pressed); }
 .entry:focus-visible, .sections button:focus-visible, .trail button:focus-visible { outline-offset: -2px; }
-.entry > :first-child:not(.filename) { grid-area: icon; justify-self: center; }
+.entry > :first-child { grid-area: icon; justify-self: center; }
 .entry > .filename, .received-file { grid-area: name; }
 .entry > .size { grid-area: size; }
 .entry > .time { grid-area: time; }
 .entry > svg:last-child { grid-area: action; color: var(--text-2); }
 
-.columns { min-height: 30px; font-weight: 600; color: var(--text-2); font-size: 12px; cursor: default; }
+.columns {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  gap: 8px;
+  padding: 0 30px 0 42px; /* 对齐文件名，给两侧的文件图标和操作图标留位 */
+  background: var(--bg-window);
+}
 .filename { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .received-file { flex: 1; min-width: 0; display: grid; }
 .entry > small { text-align: right; font-variant-numeric: tabular-nums; }
@@ -270,7 +285,7 @@ button.entry:active { background: var(--surface-pressed); }
     padding-block: 8px;
   }
   .entry > small { text-align: left; }
-  .columns { display: none; }
+  .columns { padding-inline: 6px; }
 }
 small, .caption, .access p { color: var(--text-2); font-size: 12px; line-height: 1.6; }
 .access { padding-inline: var(--pane-inset); }

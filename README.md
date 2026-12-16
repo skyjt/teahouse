@@ -6,13 +6,13 @@
 
 <p>在同一局域网里聊天、贴截图、传文件。<br />Windows、macOS 和 Linux（含统信 UOS）可以一起用，无需账号或服务器。</p>
 
-<p><strong><a href="#下载茶话间">下载 0.86.0</a></strong> &nbsp;·&nbsp; <a href="#和内网通同事聊天">内网通互通</a> &nbsp;·&nbsp; <a href="README.en.md" lang="en">English</a></p>
+<p><strong><a href="#下载茶话间">下载 0.87.0</a></strong> &nbsp;·&nbsp; <a href="#和内网通同事聊天">内网通互通</a> &nbsp;·&nbsp; <a href="README.en.md" lang="en">English</a></p>
 
 </div>
 
 ## 下载茶话间
 
-下表可直接下载 **0.86.0**。如果要把软件带进隔离网，可以提前下载对应的安装包，拷进内网后安装。
+下表可直接下载 **0.87.0**。如果要把软件带进隔离网，可以提前下载对应的安装包，拷进内网后安装。
 
 | 你的电脑 | 选择安装包 |
 | --- | --- |
@@ -52,7 +52,7 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 
 在左侧搜索框输入姓名、备注或拼音首字母，按 Enter 打开排在第一位的联系人，按 ↓ 可改选。搜索框旁的「＋」用来建群，漏斗可以筛选「未读」或「草稿」。聊天顶栏的放大镜用来查记录，「⋯」里可以查看对方资料或群成员。要核对 IP，可悬停在私聊对象的姓名上。
 
-输入框左侧的「＋」用来发图片、文件、文件夹或截图。点输入框右边的笑脸选表情。输入消息或添加附件后，框内右端会出现灰色上箭头，点它即可发送。输入多行时，输入框会自动增高，也可以拖动上边缘调整。双击上边缘可恢复默认高度。内网通会话按双方支持的功能显示工具。
+输入框左侧的「＋」用来发图片、文件、文件夹或截图。点输入框右边的笑脸选表情。粘贴的图片和文件会先留在输入框里。点缩略图可以预览图片，点「×」可以移除附件。输入消息或添加附件后，点框内右端的灰色上箭头发送。输入框随文字换行自动增高，发送或清空后恢复单行高度。内网通会话按双方支持的功能显示工具。
 
 ## 和内网通同事聊天
 
@@ -86,7 +86,7 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 | 想做的事 | 在茶话间里怎么做 |
 | --- | --- |
 | **把截图里的编号复制出来** | 双击聊天图片，点「识别文字」，在原图上划选并复制。文字识别在本机运行，断开外网也能用。 |
-| **让同事自己取最新版文件** | 在「我的文件柜」选一个本机文件夹，用「谁能访问」给指定同事下载或上传权限。有人传来新文件，可以在「最近收到」找到它。 |
+| **让同事自己取最新版文件** | 在「我的文件柜」选一个本机文件夹，用「谁能访问」给指定同事下载或上传权限。有人传来新文件，可以在「最近收到」找到它。查看柜内文件时，点「名称」「大小」或「修改时间」排序，再点一次可反向排列。 |
 | **找回上次讨论的结论** | 在当前会话按 `Ctrl+F`（Mac 用 `⌘F`），按关键词、文件名、发送人或日期查找。点结果可回到消息原文。 |
 | **请同事看一眼自己的屏幕** | 请对方从私聊发起屏幕查看，你同意后选择要分享的屏幕。对方只能观看，你可以随时结束。 |
 
@@ -131,9 +131,9 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 
 茶话间自 0.37.0 起采用 GPL-3.0-only，0.36.8 及更早版本已授予的 MIT 权利继续有效。界面、表情和离线 OCR 使用的第三方资源各自保留原许可。[项目许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-[win64]: https://github.com/skyjt/teahouse/releases/download/v0.86.0/Teahouse-0.86.0-win-x64-setup.exe
-[win32]: https://github.com/skyjt/teahouse/releases/download/v0.86.0/Teahouse-0.86.0-win-ia32-setup.exe
-[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.86.0/Teahouse-0.86.0-linux-amd64.deb
-[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.86.0/Teahouse-0.86.0-linux-arm64.deb
-[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.86.0/Teahouse-0.86.0-mac-arm64.dmg
-[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.86.0/Teahouse-0.86.0-mac-x64.dmg
+[win64]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-win-x64-setup.exe
+[win32]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-win-ia32-setup.exe
+[deb64]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-linux-amd64.deb
+[debarm]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-linux-arm64.deb
+[macarm]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-mac-arm64.dmg
+[macintel]: https://github.com/skyjt/teahouse/releases/download/v0.87.0/Teahouse-0.87.0-mac-x64.dmg

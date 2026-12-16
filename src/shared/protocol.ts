@@ -1,4 +1,5 @@
 // 协议常量与报文类型 —— docs/protocol.md 的 TS 化（唯一来源，main / renderer / 测试共用）
+import type { ShareSort } from './share-sort'
 
 export const PROTOCOL_VERSION = 1
 
@@ -174,6 +175,8 @@ export const CAPS = {
    * 只表示"支持这套协议"，不代表已开共享——是否可见、可下载、可上传一律由共享方本机当场判定。
    */
   fileCabinet: 'shr1',
+  /** 支持 share.list 携带 sort，按整份目录快照排序后分页。 */
+  fileCabinetSort: 'shrs1',
   remoteView: 'rv1',
   remoteShare: 'rvs1'
 } as const
@@ -436,6 +439,8 @@ export type SharePayload =
       offset: number
       /** 翻页时原样带回 list-ok 给的快照 ID */
       snapshotId?: string
+      /** 仅对声明 shrs1 的节点发送，每页沿用同一排序。 */
+      sort?: ShareSort
     }
   | {
       op: 'list-ok'

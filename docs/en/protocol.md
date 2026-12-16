@@ -67,6 +67,7 @@ Known capability tokens:
 | `tw1` | Transfer `wait` frames and recoverable receiver cancellation |
 | `ta1` | Receiver delivery/failure results via reliable `file-ctl` (`CAPS.transferAck`, issue #48) |
 | `shr1` | Shared file-cabinet control and transfer purposes |
+| `shrs1` | Sort a file cabinet snapshot before pagination |
 | `upd1` | This installed instance can provide a matching local update package |
 
 Unknown tokens are ignored. `shr1` describes protocol support and does not grant access; the sharing peer evaluates its local permissions for every operation.
@@ -295,6 +296,8 @@ Permissions are evaluated only by the owner on every list, get, and put operatio
 ```
 
 The owner sorts directories first and names second, creates a 60-second paginated snapshot, and returns up to 200 entries/32 KiB per page. A directory is capped at 5,000 visible entries and may set `truncated:true`. Paths allow at most 16 segments and 1,024 bytes; selected names allow 255 bytes. Real paths are rechecked inside the resolved shared root and escaping symlinks are skipped or rejected.
+
+Only send the optional `list` field `"sort":{"key":"mtime","direction":"desc"}` to owners advertising `shrs1`. Valid keys are `name`, `size` and `mtime`. Valid directions are `asc` and `desc`. The owner sorts the snapshot before slicing each page, keeping folders first. Omit `snapshotId` on the first request. Reuse it and the same `sort` on each subsequent page. To change order, reuse the snapshot and restart at `offset:0`. Omitting `sort` preserves the original snapshot order. For peers advertising only `shr1`, the browser sorts loaded entries locally.
 
 A get request registers a 60-second, source-bound, one-time authorization before accepting a corresponding `share-get` offer. Up to 64 selected paths may be requested. Upload requires current `write` permission, at most 2 GiB total measured from entries, a valid shared root, and placement under a sanitized uploader-name directory. Neither purpose creates chat media records, FTS entries, recall actions, or 24-hour offer expiry. Completed uploads create one idempotent local system message.
 

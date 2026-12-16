@@ -125,6 +125,7 @@ The v0.51.1 localization applies to repository and release documentation. Applic
 - The cabinet browser paginates and snapshots directory listings, enforces rate and size limits, rechecks `realpath` containment, and presents permission-specific download/upload actions.
 - Uploads land under a sanitized uploader-specific directory inside the shared root and generate an idempotent local system message.
 - The main window exposes File Cabinet as its third tab with a peer list, My Cabinet management, list/grid browsing, selection, keyboard navigation, and transfer progress.
+- Click Name, Size or Modified in your own or a colleague’s file list to sort, then click again to reverse the order. Folders stay first. The grid follows the list order. Peers that advertise `shrs1` sort before pagination. For older peers, sorting covers only loaded entries.
 
 ### 6.4 Capture, desktop, and settings
 

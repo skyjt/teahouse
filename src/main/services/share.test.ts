@@ -13,6 +13,7 @@ import {
   evaluateShareRoot,
   fitSharePage,
   listShareDirectory,
+  makeShareListRequest,
   resolveWithinRoot,
   sanitizeSharePath,
   ShareDownloadGate,
@@ -22,6 +23,7 @@ import {
   type ShareGrantsStore
 } from './share'
 import {
+  CAPS,
   SHARE_DIR_MAX_ENTRIES,
   SHARE_GET_MAX_PATHS,
   SHARE_LIST_PAGE,
@@ -318,6 +320,20 @@ describe('fitSharePage（分页，§8.2）', () => {
   })
 })
 
+it('仅向声明排序能力的对端发送合法 sort，旧版请求仍符合原字段白名单', () => {
+  const sort = { key: 'size', direction: 'desc' }
+  const legacy = makeShareListRequest([CAPS.fileCabinet], '资料', 12, 's', sort)
+  expect(legacy.canSort).toBe(false)
+  expect(legacy.request).toEqual({
+    op: 'list', reqId: expect.any(String), path: '资料', offset: 12, snapshotId: 's'
+  })
+  const caps = [CAPS.fileCabinet, CAPS.fileCabinetSort]
+  const current = makeShareListRequest(caps, '资料', 12, 's', sort)
+  expect(current.canSort).toBe(true)
+  expect(current.request.sort).toEqual(sort)
+  expect(makeShareListRequest(caps, '', 0, undefined, { ...sort, extra: 1 }).request).not.toHaveProperty('sort')
+})
+
 describe('ShareService 应答 list / get（§8.2）', () => {
   function serviceWithRoot(mode: ShareMode = 'read'): { service: ShareService; root: string } {
     const root = mkdtempSync(join(tmpdir(), 'pantry-share-svc-'))
@@ -393,6 +409,30 @@ describe('ShareService 应答 list / get（§8.2）', () => {
         1000 + SHARE_SNAPSHOT_TTL + 1
       )
     ).toEqual({ op: 'deny', reqId: 'r4', reason: 'gone' })
+  })
+
+  it('切换排序先重排整份快照再分页，不重读磁盘、不改变默认次序', () => {
+    const { service, root } = serviceWithRoot()
+    const total = SHARE_LIST_PAGE + 3
+    for (let i = 1; i <= total; i++) writeFileSync(join(root, `f${i}`), 'x'.repeat(i))
+    const base = { reqId: 'r1', path: '', offset: 0 }
+    const first = service.handleList('bob', base)
+    if (first.op !== 'list-ok') throw new Error('expected list-ok')
+
+    writeFileSync(join(root, 'later'), 'x'.repeat(total + 1))
+    const page = { ...base, snapshotId: first.snapshotId }
+    const sort = { key: 'size', direction: 'desc' } as const
+    const head = service.handleList('bob', { ...page, reqId: 'r2', sort })
+    const tail = service.handleList('bob', { ...page, reqId: 'r3', offset: SHARE_LIST_PAGE, sort: { ...sort } })
+    if (head.op !== 'list-ok' || tail.op !== 'list-ok') throw new Error('expected list-ok')
+    expect([...head.entries, ...tail.entries].map(e => e.name)).toEqual(
+      Array.from({ length: total }, (_, i) => `f${total - i}`)
+    )
+
+    const asc = service.handleList('bob', { ...page, reqId: 'r4', sort: { ...sort, direction: 'asc' } })
+    expect(asc.op === 'list-ok' && asc.entries[1].name).toBe('f2')
+    const original = service.handleList('bob', { ...page, reqId: 'r5' })
+    expect(original.op === 'list-ok' && original.entries).toEqual(first.entries)
   })
 
   it('更换共享根后，旧目录的分页快照立即失效', () => {

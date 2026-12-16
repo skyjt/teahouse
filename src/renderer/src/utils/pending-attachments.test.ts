@@ -13,6 +13,15 @@ function deferred() {
   return { promise, resolve }
 }
 describe('粘贴附件草稿', () => {
+  it('没有扩展名的剪贴板位图可预览，本地文件仍按路径扩展名处理', () => {
+    const q = setup()
+    const file = new Blob(['fixture'], { type: 'image/png' })
+    q.restore({ name: '截图', path: '', size: file.size, file })
+    q.restore({ name: '附件', path: '/附件', size: file.size, file })
+    expect(q.items.value).toMatchObject([{ image: true, preview: 'blob:preview' }, { image: false, preview: '' }])
+    q.clear()
+    expect(q.urls.revokeObjectURL).toHaveBeenCalledTimes(1)
+  })
   it('追加图片和文件，粘贴不调用发送，相同待发送路径只保留一份', () => {
     const q = setup()
     q.add('图片.png', '/image.png'); q.add('资料.pdf', '/doc.pdf'); q.add('资料.pdf', '/doc.pdf')

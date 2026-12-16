@@ -51,7 +51,7 @@
 }
 ```
 
-**caps 能力位**（短串，入站按 `LIMITS.capItem` 截断、未知位忽略）：`grp1` 群聊、`img1` 图片消息、**`av1` 自定义头像**（决议 #243，理解资料/群元数据头像哈希与 `avatar` 按需取图）、**`mrec1` 媒体撤回**（决议 #188，支持 `file-ctl offer.msgId` 与图片 / 未完成文件撤回）、**`tbl1` 表格图片文字视图**（决议 #190，支持 `file-ctl offer.tableText/tableTextTruncated`，图片气泡可在图片 / 原始 TSV 文本间切换）、**`fd1` 私聊文件直接发送**（决议 #174，支持接收 `file-ctl {op:"direct"}` 并按本地策略自动 accept）、**`tw1` 传输排队与可恢复取消**（决议 #211，支持接收 TCP `wait` 帧；作为发送方时收到对端 cancel 后保留供流授权，允许接收方此后凭原 transferId 断点重拉）、**`shr1` 共享文件柜**（决议 #271/#275，支持 `share` 报文的 `list/list-ok/get/deny` 与 `file-ctl offer.purpose:"share-get"|"share-put"`）——只声明能力，**不代表已开共享**：是否可见、可下载、可上传一律由共享方本机按"默认档 + 按人例外"当场判定，未声明者按未知类型忽略 `share` 报文，新端对其灰显文件柜入口并拒收其 `purpose:"share-*"` offer、**`upd1` 可作为本平台更新源**（决议 #166/#170/#181）——声明者运行于可分发形态（Windows nsis 安装版可自留安装器、Linux deb 可经 `dpkg-deb` 自重打包），且本机已有可提供的本平台安装包，能向同平台、同架构、版本更低的节点提供安装包；形态不可分发 / 尚未备妥包时不声明。绿色版（portable / AppImage）机制上同样适用，本期实现聚焦 nsis / deb。
+**caps 能力位**（短串，入站按 `LIMITS.capItem` 截断、未知位忽略）：`grp1` 群聊、`img1` 图片消息、**`av1` 自定义头像**（决议 #243，理解资料/群元数据头像哈希与 `avatar` 按需取图）、**`mrec1` 媒体撤回**（决议 #188，支持 `file-ctl offer.msgId` 与图片 / 未完成文件撤回）、**`tbl1` 表格图片文字视图**（决议 #190，支持 `file-ctl offer.tableText/tableTextTruncated`，图片气泡可在图片 / 原始 TSV 文本间切换）、**`fd1` 私聊文件直接发送**（决议 #174，支持接收 `file-ctl {op:"direct"}` 并按本地策略自动 accept）、**`tw1` 传输排队与可恢复取消**（决议 #211，支持接收 TCP `wait` 帧；作为发送方时收到对端 cancel 后保留供流授权，允许接收方此后凭原 transferId 断点重拉）、**`shr1` 共享文件柜**（决议 #271/#275，支持 `share` 报文的 `list/list-ok/get/deny` 与 `file-ctl offer.purpose:"share-get"|"share-put"`）——只声明能力，**不代表已开共享**：是否可见、可下载、可上传一律由共享方本机按"默认档 + 按人例外"当场判定，未声明者按未知类型忽略 `share` 报文，新端对其灰显文件柜入口并拒收其 `purpose:"share-*"` offer、**`shrs1` 文件柜分页前排序**（见 §8.2）、**`upd1` 可作为本平台更新源**（决议 #166/#170/#181）——声明者运行于可分发形态（Windows nsis 安装版可自留安装器、Linux deb 可经 `dpkg-deb` 自重打包），且本机已有可提供的本平台安装包，能向同平台、同架构、版本更低的节点提供安装包；形态不可分发 / 尚未备妥包时不声明。绿色版（portable / AppImage）机制上同样适用，本期实现聚焦 nsis / deb。
 
 ## 4. 报文信封（UDP 与 TCP 控制帧通用）
 
@@ -358,7 +358,9 @@ sequenceDiagram
     Note over O: 落到 共享根/上传者显示名/，重名加后缀；完成后插一条本地系统提示
 ```
 
-**分页与快照**：共享方收到 `offset:0` 的 `list` 时读目录、过滤、排序（目录在前、再按名称）后生成一份快照并返回 `snapshotId`；浏览方翻页必须原样带回该 ID，共享方直接从快照切片，保证翻页期间目录变动不会漏项或重复。快照最多缓存 `SHARE_SNAPSHOT_MAX` 份、存活 `SHARE_SNAPSHOT_TTL`，过期或未命中时回 `deny{reason:"gone"}`，浏览方自动从第 0 页重新拉取。单页条目数与整条 `list-ok` 信封大小同时受限（`SHARE_LIST_PAGE` / `SHARE_LIST_FRAME_MAX`），共享方按先到者收窄当页条目数；单目录条目超过 `SHARE_DIR_MAX_ENTRIES` 时只取前 N 条并置 `truncated:true`。
+**分页与快照**。首次请求 `list` 时省略 `snapshotId`。共享方过滤目录，按目录优先、名称码点升序生成快照并返回 `snapshotId`。翻页沿用该 ID，避免目录变动造成漏项或重复。快照最多缓存 `SHARE_SNAPSHOT_MAX` 份、存活 `SHARE_SNAPSHOT_TTL`，过期或未命中时回 `deny{reason:"gone"}`，浏览方自动从第 0 页重新拉取。单页条目数与整条 `list-ok` 信封大小同时受限（`SHARE_LIST_PAGE` / `SHARE_LIST_FRAME_MAX`），共享方按先到者收窄当页条目数；单目录条目超过 `SHARE_DIR_MAX_ENTRIES` 时只取前 N 条并置 `truncated:true`。
+
+**分页前排序**。仅当共享方声明 `shrs1` 时，浏览方才可在 `list` 中附带 `"sort":{"key":"mtime","direction":"desc"}`。`key` 只接受 `name`、`size`、`mtime`，`direction` 只接受 `asc`、`desc`。共享方对快照内最多 5000 项排序后再切页，目录始终在前。每页请求携带相同的 `sort`，切换顺序时沿用快照并从 `offset:0` 重新取页。省略 `sort` 时使用快照原序。对仅声明 `shr1` 的旧版，浏览方只在本地排序已加载的条目。
 
 **入站校验（与既有白名单同等强度）**：`reqId` 为受限非空字符串；`path` 为相对路径，长度 ≤ `SHARE_PATH_MAX`，拒绝绝对路径、`..`、盘符与保留字符，段数 ≤ `SHARE_MAX_DEPTH`，空串表示共享根；`offset` 为非负安全整数；`paths[]` 条数 ≤ `SHARE_GET_MAX_PATHS`，逐条同 `path` 校验；`entries[].name` ≤ `SHARE_NAME_MAX` 且不含路径分隔符，`size/mtime` 为非负安全整数；`perm` 与 `reason` 必须是上面的枚举值；未知 op、未知字段、超限一律拒绝。**路径解析后必须复核真实路径仍在共享根内**（`realpath` 比对），指向根外的符号链接在列举时跳过、在 `get` 时按 `not-found` 拒绝。`purpose:"share-get"` 的 offer 只接受来自本机刚刚发起过 `get` 的那个节点、且 transferId 未被消费；`purpose:"share-put"` 的 offer 一律按共享方本机权限判定，`files[].path` 沿用 §8 的清洗规则并强制落在上传者子目录内。
 
