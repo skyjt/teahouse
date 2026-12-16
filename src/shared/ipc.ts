@@ -38,6 +38,7 @@ export const IpcChannels = {
   peersList: 'peers:list',
   peersProbe: 'peers:probe',
   convList: 'conv:list',
+  convSnapshot: 'conv:snapshot',
   convOpen: 'conv:open',
   convMarkRead: 'conv:mark-read',
   convPin: 'conv:pin',
@@ -304,6 +305,17 @@ export interface ConversationView {
   mentioned: boolean
   preview: string
   previewMessage?: MessagePreview
+}
+
+export interface ConversationSnapshot {
+  revision: number
+  rows: ConversationView[]
+}
+
+export type ConversationUpdate = ConversationSnapshot | {
+  revision: number
+  changed: ConversationView[]
+  removed: string[]
 }
 
 export interface TableTextMeta {
@@ -937,6 +949,7 @@ export interface PantryApi {
   /** 按需探活（F-DISC-8）；返回是否已发出 */
   probePeer(nodeId: string): Promise<boolean>
   listConversations(): Promise<ConversationView[]>
+  conversationSnapshot(): Promise<ConversationSnapshot>
   /** 打开或创建会话，单聊同时探活；消息面板可见后再置读。 */
   openConversation(targetId: string, type?: ConversationView['type']): Promise<ConversationView | null>
   /** 传入已显示的末条消息序号，避免清除尚未显示的新消息。 */
@@ -1133,7 +1146,7 @@ export interface PantryApi {
   onMsgUpdated(listener: (msg: MessageView) => void): () => void
   onMsgStatus(listener: (event: MsgStatusEvent) => void): () => void
   onNudgeReceived(listener: (event: NudgeEvent) => void): () => void
-  onConvsUpdated(listener: (convs: ConversationView[]) => void): () => void
+  onConvsUpdated(listener: (update: ConversationUpdate) => void): () => void
   onTransferUpdated(listener: (transfer: TransferView) => void): () => void
   onTransferSendBlocked(listener: (state: { available: boolean; port: number }) => void): () => void
   onNetState(listener: (state: NetState) => void): () => void

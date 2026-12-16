@@ -3,6 +3,7 @@ import type { MessageView } from '../../../shared/ipc'
 import type { useChatStore } from '../stores/chat'
 import { chatScrollState, chatVisibleHeight, readingPosition, useChatViewport } from './chat-viewport'
 import { tr } from './i18n'
+import { cancelWindowResume, scheduleWindowResume } from './window-attention'
 
 const TRIM_THRESHOLD = 400
 const TRIM_KEEP = 300
@@ -10,6 +11,25 @@ const TRIM_KEEP = 300
 export function useChatScroll(chat: ReturnType<typeof useChatStore>) {
   const scrollArea = ref<HTMLElement | null>(null)
   const msgsContent = ref<HTMLElement | null>(null)
+  // 数据缓存照常接收消息和回执。隐藏期间只暂停当前页的展示，切页或定位后不复用旧页。
+  const paused = shallowRef<{ id: string; run: number; rows: MessageView[] }>()
+  const displayedMessages = computed(() => {
+    const page = paused.value
+    return page && page.id === chat.activeConvId && page.run === chat.openScrollRun ? page.rows : chat.activeMessages
+  })
+  function resume(): void {
+    paused.value = undefined
+  }
+  function onVisibilityChange(): void {
+    if (document.hidden) {
+      cancelWindowResume(resume)
+      if (chat.activeConvId && (paused.value?.id !== chat.activeConvId || paused.value.run !== chat.openScrollRun)) {
+        // 关窗可能早于最后一次 scroll 事件。记住原来的阅读位置，恢复途中输入栏高度会变化。
+        if (scrollArea.value && ready()) state.value = chatScrollState(scrollArea.value)
+        paused.value = { id: chat.activeConvId, run: chat.openScrollRun, rows: chat.activeMessages.slice() }
+      }
+    } else if (paused.value) scheduleWindowResume(resume)
+  }
   const state = ref<ReturnType<typeof chatScrollState>>('bottom')
   const visibleTail = shallowRef<{ convId: string; seq: number } | null>(null)
   const loadingEarlier = ref(false)
@@ -36,7 +56,7 @@ export function useChatScroll(chat: ReturnType<typeof useChatStore>) {
   function measure(el: HTMLElement): void {
     if (!ready()) return
     state.value = chatScrollState(el)
-    const last = following() ? chat.activeMessages.at(-1) : undefined
+    const last = following() ? displayedMessages.value.at(-1) : undefined
     if (!last) visibleTail.value = null
     else if (last.convId !== visibleTail.value?.convId || last.seq !== visibleTail.value.seq) {
       visibleTail.value = { convId: last.convId, seq: last.seq }
@@ -100,19 +120,35 @@ export function useChatScroll(chat: ReturnType<typeof useChatStore>) {
     feedback()
   })
   watch(() => chat.openScrollRun, applyPosition)
-  onMounted(applyPosition)
+  onMounted(() => {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    onVisibilityChange()
+    void applyPosition()
+  })
   onBeforeUnmount(() => {
+    cancelWindowResume(resume)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
     action++
     remember()
     clearTimeout(noticeTimer)
   })
 
+  // 隐藏很久也遵守原来的尾部缓存预算。上翻阅读和搜索定位的窗口不裁剪。
+  watch(() => paused.value && chat.activeMessages.length, length => {
+    if (length && length > TRIM_THRESHOLD && following() && chat.openScrollMode !== 'target' && chat.activeConvId) {
+      chat.trimConversationHead(chat.activeConvId, TRIM_KEEP)
+    }
+  })
+
   // 只在最后一行变化时触发。打开另一页、搜索定位和向上翻页都不属于新消息。
-  watch(() => chat.activeMessages.at(-1)?.id, async id => {
-    if (!id || !ready() || chat.viewingHistory) return
+  watch([() => displayedMessages.value.at(-1)?.id, paused], async ([id], [previous, page]) => {
+    if (!id || id === previous || !ready() || chat.viewingHistory) return
     const el = scrollArea.value
     const run = applied
-    if (!el || (chatScrollState(el) !== 'bottom' && !chat.activeMessages.at(-1)?.isMine)) return
+    if (!el) return
+    const resuming = page?.id === chat.activeConvId && page.run === run && !paused.value
+    const atBottom = resuming ? following() : chatScrollState(el) === 'bottom'
+    if (!atBottom && !chat.activeMessages.at(-1)?.isMine) return
     if (chat.openScrollMode !== 'target' && chat.activeMessages.length > TRIM_THRESHOLD && chat.activeConvId) {
       chat.trimConversationHead(chat.activeConvId, TRIM_KEEP)
     }
@@ -121,7 +157,7 @@ export function useChatScroll(chat: ReturnType<typeof useChatStore>) {
   })
 
   // 以旧页合入前可见的首行为锚点，避免把同时到达的新消息高度也加进滚动量。
-  watch(() => chat.activeMessages[0]?.id, async () => {
+  watch(() => displayedMessages.value[0]?.id, async () => {
     const el = scrollArea.value, list = msgsContent.value
     if (!loadingEarlier.value || !el || !list || !ready() || following()) return
     const run = applied
@@ -178,5 +214,5 @@ export function useChatScroll(chat: ReturnType<typeof useChatStore>) {
       el.focus({ preventScroll: true })
     }
   }
-  return { scrollArea, msgsContent, visibleTail, onScroll, showLatest, loadingEarlier, jumpToLatest, jumpToQuote, notice }
+  return { scrollArea, msgsContent, displayedMessages, visibleTail, onScroll, showLatest, loadingEarlier, jumpToLatest, jumpToQuote, notice }
 }

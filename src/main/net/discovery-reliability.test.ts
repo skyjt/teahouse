@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DISCOVERY_PROBE_CAP, MSG_TYPES, TIMINGS, type Envelope, type Profile } from '../../shared/protocol'
+import { DISCOVERY_PROBE_CAP, MSG_TYPES, TIMINGS, type Envelope, type PeerSummary, type Profile } from '../../shared/protocol'
 import { Discovery } from './discovery'
 import { PeerRegistry } from './peer-registry'
 import { UdpChannel } from './udp'
@@ -13,9 +13,10 @@ function profile(nodeId: string, caps = [DISCOVERY_PROBE_CAP]): Profile {
     host: '测试', platform: 'linux', tcpPort: 17879, ver: '0.60.2', caps }
 }
 const discoveries: Discovery[] = []
-function stack() {
+function stack(initial: Profile[] = []) {
   const udp = Object.assign(new EventEmitter(), { send: vi.fn(), broadcast: vi.fn() })
   const registry = new PeerRegistry('alice')
+  for (const peer of initial) registry.touch(peer.nodeId, source.address, source.port, peer)
   const discovery = new Discovery({ udp: udp as unknown as UdpChannel, registry, profile: profile('alice') })
   discoveries.push(discovery)
   return { udp, registry, discovery }
@@ -118,18 +119,65 @@ describe('发现与扫描可靠性', () => {
     expect(registry.get('bob')!.online).toBe(true)
   })
 
+  it('集中上线按批轮转，所有目标都收到完整摘要，不在每包前重扫联系人表', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] })
+    const { udp, registry } = stack()
+    const values = vi.spyOn(registry, 'values')
+    const ids = Array.from({ length: 120 }, (_, i) => `node-${i}`)
+    ids.forEach((id, i) => registry.touch(id, source.address, source.port + i, profile(id)))
+    expect(vi.getTimerCount()).toBe(1)
+    vi.advanceTimersByTime(1)
+    expect(udp.send.mock.calls.length).toBeGreaterThan(0)
+    expect(udp.send.mock.calls.length).toBeLessThan(ids.length)
+    vi.runAllTimers()
+    expect(values).not.toHaveBeenCalled()
+    const received = ids.map(() => [] as string[])
+    const lastSent = new Map<number, number>()
+    for (const [env, , port] of udp.send.mock.calls) {
+      expect(env.type).toBe(MSG_TYPES.peers)
+      expect(env.payload.peers.length).toBeLessThanOrEqual(8)
+      expect(env.ts - (lastSent.get(port) ?? 0)).toBeGreaterThanOrEqual(TIMINGS.gossipPacketInterval)
+      lastSent.set(port, env.ts)
+      for (const peer of env.payload.peers) received[port - source.port].push(peer.nodeId)
+    }
+    expect(udp.send.mock.calls.slice(0, ids.length).map(call => call[2]))
+      .toEqual(ids.map((_, i) => source.port + i))
+    received.forEach((list, i) => expect(list).toEqual(ids.filter(id => id !== ids[i])))
+  })
+
+  it('分包期间移除已读和未读节点不会漏掉邻项，离线目标和 stop 后不再收包', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] })
+    const initial = Array.from({ length: 21 }, (_, i) => profile(`node-${i}`))
+    const { udp, registry, discovery } = stack(initial)
+    registry.touch('bob', source.address, 18000, profile('bob'))
+    registry.touch('carol', source.address, 18001, profile('carol'))
+    vi.advanceTimersByTime(1)
+    registry.markOffline('node-1')
+    registry.markOffline('node-10')
+    registry.markOffline('carol')
+    registry.touch('node-9', source.address, source.port, { ...profile('node-9'), tcpPort: 18500 })
+    vi.advanceTimersByTime(TIMINGS.gossipPacketInterval)
+    expect(udp.send.mock.calls.filter(call => call[2] === 18001)).toHaveLength(1)
+    const second = udp.send.mock.calls.filter(call => call[2] === 18000)[1][0].payload.peers
+    expect(second.map((peer: PeerSummary) => peer.nodeId)).toEqual([8, 9, 11, 12, 13, 14, 15, 16].map(i => `node-${i}`))
+    expect(second[1].tcpPort).toBe(18500)
+    discovery.stop()
+    expect(vi.getTimerCount()).toBe(0)
+    udp.send.mockClear()
+    vi.runAllTimers()
+    expect(udp.send).not.toHaveBeenCalled()
+  })
+
   it('千节点 gossip 分包无接收限速丢弃，重复目标合并', () => {
-    vi.useFakeTimers()
-    const { udp, registry, discovery } = stack()
-    // 静态回灌后直接在线，避免将测试数据装载当成 1000 次新结识。
-    const records = Array.from({ length: 999 }, () => ({ profile: profile(randomUUID()), ip: '127.0.0.1', udpPort: 17878, online: true, lastSeen: Date.now() }))
-    registry.seed(records)
-    for (const record of registry.values()) record.online = true
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] })
+    // 先建立在线表，再监听新结识事件，隔离单一目标的接收限速。
+    const peers = Array.from({ length: 999 }, () => profile(randomUUID()))
+    const { udp, discovery } = stack(peers)
     const receiver = new UdpChannel({ port: 0, bindAddress: '127.0.0.1', broadcastTargets: [] })
     const received = vi.fn(), drop = vi.fn()
     receiver.on('envelope', received); receiver.on('drop', drop)
     udp.send.mockImplementation((env: Envelope) => Reflect.get(receiver, 'onMessage').call(receiver, encode(env), source))
-    for (let i = 0; i < 3; i++) Reflect.get(discovery, 'sendPeersTo').call(discovery, records[0].profile.nodeId)
+    for (let i = 0; i < 3; i++) Reflect.get(discovery, 'sendPeersTo').call(discovery, peers[0].nodeId)
     vi.runAllTimers()
     expect(received).toHaveBeenCalledTimes(125)
     expect(drop).not.toHaveBeenCalled()

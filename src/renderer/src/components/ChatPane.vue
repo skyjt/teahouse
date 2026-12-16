@@ -175,7 +175,7 @@ const mentionQuery = ref('')
 const mentionActiveIndex = ref(0)
 const mentionPickerEl = ref<HTMLElement | null>(null)
 const {
-  scrollArea, msgsContent, visibleTail, onScroll, showLatest, loadingEarlier, jumpToLatest, jumpToQuote, notice
+  scrollArea, msgsContent, displayedMessages, visibleTail, onScroll, showLatest, loadingEarlier, jumpToLatest, jumpToQuote, notice
 } = useChatScroll(chatStore)
 defineExpose({ revealMessages, focusInput, focusFind: () => findButton.value?.focus(), visibleTail })
 const inputEl = ref<HTMLTextAreaElement | null>(null)
@@ -476,18 +476,6 @@ watch(
     peerProfileSaved.value = false
   }
 )
-
-function senderName(msg: MessageView): string {
-  return peersStore.nameOf(msg.senderId)
-}
-
-function senderAvatar(msg: MessageView): number {
-  return peersStore.byId(msg.senderId)?.avatar ?? -1
-}
-
-function senderAvatarHash(msg: MessageView): string {
-  return peersStore.byId(msg.senderId)?.avatarHash ?? ''
-}
 
 const draftBytes = computed(() => new TextEncoder().encode(draft.value.trim()).length)
 const sizeHint = computed(() => textSizeHint(draftBytes.value))
@@ -1455,18 +1443,15 @@ async function sendDropped(paths: string[]): Promise<void> {
       <div ref="msgsContent" class="msgs-content">
       <MessageTimeline>
       <MessageRow
-        v-for="(msg, i) in chatStore.activeMessages"
+        v-for="(msg, i) in displayedMessages"
         :key="msg.id"
         :msg="msg"
-        :next-msg="chatStore.activeMessages[i + 1]"
-        :prev-ts="i === 0 ? null : chatStore.activeMessages[i - 1].ts"
+        :next-msg="displayedMessages[i + 1]"
+        :prev-ts="i === 0 ? null : displayedMessages[i - 1].ts"
         :is-group-conv="isGroup"
-        :sender-name="senderName(msg)"
-        :sender-avatar="senderAvatar(msg)"
-        :sender-avatar-hash="senderAvatarHash(msg)"
         :highlighted="msg.id === chatStore.highlightId"
-        :can-send-pk="canSendPk"
-        :pk-disabled-reason="pkDisabledReason"
+        :can-send-pk="msg.kind === 'pk' && canSendPk"
+        :pk-disabled-reason="msg.kind === 'pk' ? pkDisabledReason : ''"
         :recall-visible="isRecallableKind(msg)"
         :recall-disabled-reason="mediaRecallDisabledReason(msg)"
         @contextmenu="openMessageMenu"
@@ -1483,7 +1468,7 @@ async function sendDropped(paths: string[]): Promise<void> {
       <div v-if="loadingEarlier" class="loading-earlier" role="status">{{ tr('加载更早的消息…') }}</div>
     </div>
     <ChatNavigation :show-latest="showLatest" :show-back="!!chatStore.scrollTarget?.origin"
-      :unread="chatStore.activeConv?.unread ?? 0" :muted="chatStore.activeConv?.muted" :notice="notice"
+      :unread="showLatest ? chatStore.activeConv?.unread ?? 0 : 0" :muted="showLatest && chatStore.activeConv?.muted" :notice="notice"
       @latest="jumpToLatest" @back="jumpToQuote()" />
 
     <div

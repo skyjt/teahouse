@@ -6,9 +6,7 @@ const REQUIRED_ROOTS = ['App.vue', 'SettingsApp.vue', 'CaptureApp.vue', 'ImageVi
 const DEFAULT_MAX_BOOTSTRAP_BYTES = 200 * 1024
 const DEFAULT_ROOT_BUDGETS = {
   'RemoteViewApp.vue': { js: 128 * 1024, css: 16 * 1024 },
-  // 主窗（决议 #284）：文件柜进主窗后带来 NSelect 与两块视图，静态闭包较 v0.49 抬了约 150 KiB。
-  // 不改用动态 import——App 内再套动态 import 会让 Rollup 把 App 的 facade 并进匿名共享块，
-  // manifest 里就没有 src/App.vue 这个动态入口了，四入口契约（决议 #210）随之失效。
+  // 文件柜和通讯录按需加载。共享的列表组件独立分包，保留 App.vue 动态入口（决议 #210）。
   // 决议 #319：输入区附件预览新增约 3 KiB CSS，保持静态入口契约。
   // Issue #62：长文件名即时浮层与自适应文件卡新增约 0.6 KiB CSS。
   'App.vue': { js: 800 * 1024, css: 120 * 1024 },
@@ -122,6 +120,11 @@ export function checkRendererBundles({
 
   const staticClosure = collectStaticClosure(manifest, entryKeys[0], errors)
   const reachableDynamic = collectReachableDynamicEntries(manifest, staticClosure)
+  // 主窗控件和内容并行加载，预算必须计算两个入口依赖的并集。
+  const frame = [...reachableDynamic].find(key =>
+    manifest[key]?.isDynamicEntry && sourceBaseName(key, manifest[key]) === 'MainWindowFrame.vue'
+  )
+  if (!frame) errors.push('MainWindowFrame.vue 动态入口从公共入口不可达')
   const rootEntries = new Map()
 
   for (const rootName of REQUIRED_ROOTS) {
@@ -161,6 +164,9 @@ export function checkRendererBundles({
   const roots = {}
   for (const [rootName, { key }] of rootEntries) {
     const closure = collectStaticClosure(manifest, key, errors)
+    if (rootName === 'App.vue' && frame) {
+      for (const dependency of collectStaticClosure(manifest, frame, errors)) closure.add(dependency)
+    }
     for (const commonKey of staticClosure) closure.add(commonKey)
     const sizes = closureSizes(outDir, manifest, closure, errors)
     roots[rootName] = sizes

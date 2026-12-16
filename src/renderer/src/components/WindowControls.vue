@@ -4,8 +4,9 @@ import { tr } from '../utils/i18n'
 // macOS 使用系统红绿灯（hiddenInset），只保留设置窗的内描边。
 // 关闭走 window.close()，主窗复用「关闭进托盘」逻辑；最小化/最大化经 IPC。
 import { onMounted, onUnmounted, ref } from 'vue'
+import type { AppInfo } from '../../../shared/ipc'
 
-const props = withDefaults(defineProps<{ buttons?: 'all' | 'close' }>(), { buttons: 'all' })
+const props = withDefaults(defineProps<{ buttons?: 'all' | 'close'; info?: AppInfo }>(), { buttons: 'all' })
 
 const platform = ref('')
 const solidEdge = ref(false)
@@ -13,7 +14,7 @@ const maximized = ref<boolean>()
 let stopMaximize: (() => void) | null = null
 
 onMounted(async () => {
-  const info = await window.pantry.getAppInfo()
+  const info = props.info ?? await window.pantry.getAppInfo()
   platform.value = info.platform
   solidEdge.value = info.platform === 'linux' || info.windows7
   if (info.platform === 'darwin' || props.buttons !== 'all') return

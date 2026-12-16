@@ -21,6 +21,7 @@ function createFixture(transform = (manifest) => manifest) {
       imports: ['_vendor.js'],
       dynamicImports: [
         'src/App.vue',
+        'src/MainWindowFrame.vue',
         'src/SettingsApp.vue',
         'src/CaptureApp.vue',
         'src/ImageViewerApp.vue',
@@ -28,6 +29,12 @@ function createFixture(transform = (manifest) => manifest) {
       ]
     },
     '_vendor.js': { file: 'assets/vendor.js' },
+    'src/MainWindowFrame.vue': {
+      file: 'assets/frame.js',
+      isDynamicEntry: true,
+      imports: ['_shared.js'],
+      css: ['assets/frame.css']
+    },
     'src/App.vue': {
       file: 'assets/App.js',
       src: 'src/App.vue',
@@ -75,7 +82,7 @@ describe('checkRendererBundles', () => {
       errors: [],
       bootstrapBytes: 100,
       roots: {
-        'App.vue': { js: 140, css: 12 },
+        'App.vue': { js: 160, css: 17 },
         'SettingsApp.vue': { js: 140, css: 7 },
         'CaptureApp.vue': { js: 120, css: 0 },
         'ImageViewerApp.vue': { js: 120, css: 0 },
@@ -127,18 +134,26 @@ describe('checkRendererBundles', () => {
     const { outDir } = createFixture()
 
     const result = checkRendererBundles({ outDir })
-    expect(result.roots['App.vue']).toEqual({ js: 140, css: 12 })
+    expect(result.roots['App.vue']).toEqual({ js: 160, css: 17 })
   })
 
-  it('报告窗口完整静态 JS 与 CSS 闭包超过预算', () => {
+  it('主窗控件必须能从公共入口单独加载', () => {
+    const { outDir } = createFixture(manifest => {
+      delete manifest['src/MainWindowFrame.vue']
+      return manifest
+    })
+    expect(checkRendererBundles({ outDir }).errors.join('\n')).toContain('MainWindowFrame.vue 动态入口从公共入口不可达')
+  })
+
+  it('主窗预算包含并行加载的窗口控件，公共依赖只计算一次', () => {
     const { outDir } = createFixture()
 
     const result = checkRendererBundles({
       outDir,
-      rootBudgets: { 'App.vue': { js: 139, css: 11 } }
+      rootBudgets: { 'App.vue': { js: 159, css: 16 } }
     })
-    expect(result.errors.join('\n')).toContain('App.vue 完整静态 JS 闭包 140 字节，超过 139 字节预算')
-    expect(result.errors.join('\n')).toContain('App.vue 完整静态 CSS 闭包 12 字节，超过 11 字节预算')
+    expect(result.errors.join('\n')).toContain('App.vue 完整静态 JS 闭包 160 字节，超过 159 字节预算')
+    expect(result.errors.join('\n')).toContain('App.vue 完整静态 CSS 闭包 17 字节，超过 16 字节预算')
   })
 
   it('报告静态依赖闭包中的缺失文件', () => {

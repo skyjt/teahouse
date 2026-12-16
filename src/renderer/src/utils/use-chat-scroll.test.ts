@@ -4,14 +4,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { MessageView } from '../../../shared/ipc'
 import { useChatStore } from '../stores/chat'
 import { useChatScroll } from './use-chat-scroll'
+import { flushWindowResume } from './window-attention'
 
 // 用真实 watcher 模拟消息区切页。首次定位由 store 触发，不挂载整个聊天窗口。
 vi.mock('vue', async importVue => ({
   ...await importVue<typeof import('vue')>(),
-  onMounted: () => {},
-  onBeforeUnmount: () => {}
+  onMounted: (callback: () => void) => { mount = callback },
+  onBeforeUnmount: (callback: () => void) => { unmount = callback }
 }))
 
+let mount: () => void
+let unmount: () => void
 let scope: ReturnType<typeof effectScope>
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -38,15 +41,107 @@ function setup() {
     contains: (node: unknown) => node === row
   })
   vi.stubGlobal('window', { requestAnimationFrame: (callback: () => void) => callback() })
-  vi.stubGlobal('document', { getElementById: () => row })
+  const page = Object.assign(new EventTarget(), { hidden: false, getElementById: () => row })
+  const hide = (hidden: boolean) => {
+    page.hidden = hidden
+    page.dispatchEvent(new Event('visibilitychange'))
+  }
+  vi.stubGlobal('document', page)
   const pane = scope.run(() => {
     const pane = useChatScroll(chat)
     pane.scrollArea.value = viewport as unknown as HTMLElement
     watch(pane.showLatest, visible => { viewport.parentElement.clientHeight = visible ? 444 : 488 })
     return pane
   })!
-  return { chat, viewport, pane, row, id }
+  return { chat, viewport, pane, row, id, hide, message }
 }
+
+it('托盘隐藏时只裁剪缓存，恢复定位后才报告新末行，解绑后不再暂停', async () => {
+  const { chat, pane, id, hide, message } = setup()
+  mount()
+  chat.requestConversationScroll('latest')
+  await nextTick()
+  await nextTick()
+  expect(pane.visibleTail.value?.seq).toBe(50)
+  hide(true)
+  chat.setConversationMessages(id, Array.from({ length: 401 }, (_, i) => message(i + 1)))
+  await nextTick()
+  expect(chat.activeMessages).toHaveLength(300)
+  expect(pane.displayedMessages.value).toHaveLength(50)
+  expect(pane.visibleTail.value?.seq).toBe(50)
+  hide(false)
+  await nextTick()
+  await nextTick()
+  expect(pane.displayedMessages.value).toBe(chat.activeMessages)
+  expect(pane.visibleTail.value?.seq).toBe(401)
+  unmount()
+  hide(true)
+  expect(pane.displayedMessages.value).toBe(chat.activeMessages)
+})
+
+it('关窗前上翻且 scroll 还没触发，恢复时输入栏缩小也不跟随新消息或报告新末行', async () => {
+  const { chat, viewport, pane, id, message, hide } = setup()
+  mount()
+  chat.requestConversationScroll('latest')
+  await nextTick()
+  await nextTick()
+  viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight - 60
+  const position = viewport.scrollTop
+  hide(true)
+  chat.appendConversationMessage(id, message(51))
+  await nextTick()
+  viewport.clientHeight += 60
+  hide(false)
+  await nextTick()
+  await nextTick()
+  expect(pane.displayedMessages.value.at(-1)?.seq).toBe(51)
+  expect(viewport.scrollTop).toBe(position)
+  expect(pane.visibleTail.value?.seq).not.toBe(51)
+  unmount()
+})
+
+it('快速显示再隐藏时取消待刷新的消息，下一次随会话推送一起补齐，旧帧回调无副作用', async () => {
+  const { chat, pane, id, message, hide } = setup()
+  mount()
+  chat.requestConversationScroll('latest')
+  await nextTick()
+  await nextTick()
+  const frames: Array<() => void> = []
+  vi.stubGlobal('window', { requestAnimationFrame: (callback: () => void) => frames.push(callback) })
+  hide(true)
+  chat.appendConversationMessage(id, message(51))
+  hide(false)
+  expect(pane.displayedMessages.value).toHaveLength(50)
+  hide(true)
+  frames.shift()!()
+  expect(pane.displayedMessages.value).toHaveLength(50)
+  chat.appendConversationMessage(id, message(52))
+  await nextTick()
+  hide(false)
+  flushWindowResume()
+  await nextTick()
+  await nextTick()
+  expect(pane.visibleTail.value?.seq).toBe(52)
+  hide(true)
+  chat.appendConversationMessage(id, message(53))
+  for (const callback of frames) callback()
+  expect(pane.displayedMessages.value).toHaveLength(52)
+  unmount()
+})
+
+it('隐藏时定位历史页不复用暂停的旧页，不裁剪正在阅读的记录', async () => {
+  const { chat, pane, id, hide, message } = setup()
+  mount()
+  hide(true)
+  chat.scrollTarget = { id: '26', historyId: '26' }
+  chat.requestConversationScroll('target')
+  chat.setConversationMessages(id, Array.from({ length: 450 }, (_, i) => message(i + 1)))
+  await nextTick()
+  await nextTick()
+  expect(pane.displayedMessages.value).toHaveLength(450)
+  expect(pane.visibleTail.value).toBeNull()
+  unmount()
+})
 
 it('最新一页中段的搜索结果按导航条实际占位居中', async () => {
   const { chat, viewport, row } = setup()

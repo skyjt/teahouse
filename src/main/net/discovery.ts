@@ -17,7 +17,16 @@ import {
 import { makeEnvelope } from './codec'
 import type { PeerClock } from './peer-clock'
 import type { UdpChannel } from './udp'
-import type { PeerRegistry } from './peer-registry'
+import type { PeerRecord, PeerRegistry } from './peer-registry'
+
+// 摘要让出事件循环，避免集中上线时一次发送上千个包，挤占消息确认和心跳。
+const GOSSIP_BATCH_SIZE = 96
+const GOSSIP_YIELD_MS = 2
+
+interface GossipSend {
+  records: Iterator<PeerRecord>
+  readyAt: number
+}
 
 export interface ManualPeer {
   host: string
@@ -85,7 +94,8 @@ export class Discovery {
   private scanTimer: ReturnType<typeof setTimeout> | null = null
   private readonly scans: ScanTask[] = []
   private nextScanAt = 0
-  private readonly gossipSends = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly gossipSends = new Map<string, GossipSend>()
+  private gossipSendTimer: ReturnType<typeof setTimeout> | null = null
   private readonly cacheTimers = new Set<ReturnType<typeof setTimeout>>()
   private readonly profileRequests = new Map<string, ProfileRequest>()
   private readonly lastProfileProbe = new Map<string, number>()
@@ -168,7 +178,8 @@ export class Discovery {
       this.scanTimer = null
     }
     for (const task of this.scans.splice(0)) task.onCancel?.()
-    for (const timer of this.gossipSends.values()) clearTimeout(timer)
+    if (this.gossipSendTimer) clearTimeout(this.gossipSendTimer)
+    this.gossipSendTimer = null
     this.gossipSends.clear()
     for (const timer of this.cacheTimers) clearTimeout(timer)
     this.cacheTimers.clear()
@@ -195,45 +206,63 @@ export class Discovery {
 
   /** 周期 gossip（§6.3 兜底）：向随机 GOSSIP_FANOUT 个在线节点交换摘要 */
   private gossipRound(): void {
-    const online = this.registry.values().filter((r) => r.online)
-    if (online.length === 0) return
-    const shuffled = shuffle([...online])
-    for (const record of shuffled.slice(0, GOSSIP_FANOUT)) {
+    const online = [...this.registry.onlinePeers()]
+    for (const record of shuffle(online).slice(0, GOSSIP_FANOUT)) {
       this.sendPeersTo(record.profile.nodeId)
     }
   }
 
-  /** 把我已知的在线节点摘要（排除自己与对方）分包单播给目标 */
   private sendPeersTo(nodeId: string): void {
-    if (this.gossipSends.has(nodeId)) return
-    let index = 0
-    const tick = (): void => {
+    if (this.stopped || this.gossipSends.has(nodeId)) return
+    this.gossipSends.set(nodeId, { records: this.registry.onlinePeers(), readyAt: 0 })
+    if (!this.gossipSendTimer) this.scheduleGossip(0)
+  }
+
+  private scheduleGossip(delay: number): void {
+    this.gossipSendTimer = setTimeout(() => this.drainGossip(), delay)
+    this.gossipSendTimer.unref?.()
+  }
+
+  /** 每个就绪目标只发一包再排到队尾。按包数和耗时限制单轮工作量。 */
+  private drainGossip(): void {
+    const start = performance.now()
+    let next = Infinity
+    let budget = GOSSIP_BATCH_SIZE
+    for (const [nodeId, job] of this.gossipSends) {
+      if (job.readyAt > start) {
+        next = Math.min(next, job.readyAt)
+        continue
+      }
+      if (!budget || performance.now() - start >= GOSSIP_YIELD_MS) {
+        next = performance.now() + GOSSIP_YIELD_MS
+        break
+      }
+      budget--
+      this.gossipSends.delete(nodeId)
       const target = this.registry.get(nodeId)
-      if (!target?.online) {
-        this.gossipSends.delete(nodeId)
-        return
+      if (!target?.online) continue
+      const peers: PeerSummary[] = []
+      while (peers.length < PEERS_PER_PACKET) {
+        const item = job.records.next()
+        if (item.done) break
+        const peer = item.value
+        if (!peer.online || peer.profile.nodeId === nodeId) continue
+        peers.push({
+          nodeId: peer.profile.nodeId, ip: peer.ip, udpPort: peer.udpPort,
+          tcpPort: peer.profile.tcpPort, lastSeen: peer.lastSeen
+        })
       }
-      // 按需取一包，避免每个目标各缓存一份千人列表；变化由后续周期补齐。
-      const peers = this.registry.values().filter(r => r.online && r.profile.nodeId !== nodeId)
-      const summaries: PeerSummary[] = peers.slice(index, index + PEERS_PER_PACKET).map(r => ({
-        nodeId: r.profile.nodeId, ip: r.ip, udpPort: r.udpPort,
-        tcpPort: r.profile.tcpPort, lastSeen: r.lastSeen
-      }))
-      if (summaries.length > 0) {
-        this.udp.send(makeEnvelope<PeersPayload>(MSG_TYPES.peers, this.selfId, { peers: summaries }), target.ip, target.udpPort)
+      if (!peers.length) continue
+      this.udp.send(makeEnvelope<PeersPayload>(MSG_TYPES.peers, this.selfId, { peers }), target.ip, target.udpPort)
+      if (this.stopped) return
+      if (peers.length === PEERS_PER_PACKET) {
+        job.readyAt = performance.now() + this.t.gossipPacketInterval
+        next = Math.min(next, job.readyAt)
+        this.gossipSends.set(nodeId, job)
       }
-      index += PEERS_PER_PACKET
-      if (index >= peers.length) {
-        this.gossipSends.delete(nodeId)
-        return
-      }
-      const timer = setTimeout(tick, this.t.gossipPacketInterval)
-      this.gossipSends.set(nodeId, timer)
-      timer.unref?.()
     }
-    const timer = setTimeout(tick, 0)
-    this.gossipSends.set(nodeId, timer)
-    timer.unref?.()
+    this.gossipSendTimer = null
+    if (this.gossipSends.size) this.scheduleGossip(Math.max(0, Math.ceil(next - performance.now())))
   }
 
   /** 资料变更广播（向导/设置保存后）：同网段即时刷新；跨网段靠 presence 的 rev 失配兜底 */

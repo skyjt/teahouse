@@ -4,13 +4,15 @@
 // Linux 上 Electron 的 CSS 拖拽区命中计算不可靠（UOS 实测会吞掉客户区点击），
 // 改为 Pointer Capture + 主进程光标跟随的 JS 拖拽，行为对用户无差异。
 import { onMounted, onUnmounted, ref } from 'vue'
+import type { AppInfo } from '../../../shared/ipc'
 
+const props = defineProps<{ info?: AppInfo }>()
 const jsDrag = ref(false)
 const cssDrag = ref(false)
 let dragPointer: number | undefined
 
 onMounted(async () => {
-  const info = await window.pantry.getAppInfo()
+  const info = props.info ?? await window.pantry.getAppInfo()
   jsDrag.value = info.platform === 'linux'
   cssDrag.value = !jsDrag.value
 })

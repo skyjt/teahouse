@@ -6,6 +6,13 @@
   isolation: isolate;
 }
 
+/* 遮挡高度只作用于滚动区，输入栏变高时无需向每条消息传播新值。 */
+@property --chat-overlap {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 /* 外层保留无遮挡的阅读高度。滚动区延伸到窗底，末尾补回同等空间。 */
 .msgs {
   --chat-overlap: 0px;

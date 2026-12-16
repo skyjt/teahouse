@@ -64,6 +64,7 @@ export class ConvRepo {
   private readonly pinStmt: DatabaseT.Statement
   private readonly muteStmt: DatabaseT.Statement
   private readonly removeStmt: DatabaseT.Statement
+  private readonly unreadStmt: DatabaseT.Statement
   private readonly listStmt: DatabaseT.Statement
   private readonly getStmt: DatabaseT.Statement
 
@@ -98,6 +99,7 @@ export class ConvRepo {
         SELECT latest.id FROM messages latest WHERE latest.conv_id = c.id ORDER BY latest.seq DESC LIMIT 1
       )
     `
+    this.unreadStmt = db.prepare('SELECT id, unread FROM conversations WHERE unread > 0')
     this.listStmt = db.prepare(`${withPreview} ORDER BY c.pinned DESC, c.last_ts DESC`)
     this.getStmt = db.prepare(`${withPreview} WHERE c.id = ?`)
   }
@@ -140,6 +142,11 @@ export class ConvRepo {
 
   remove(convId: string): void {
     this.removeStmt.run(convId)
+  }
+
+  unreadCounts(): Map<string, number> {
+    const rows = this.unreadStmt.all() as Pick<ConvRow, 'id' | 'unread'>[]
+    return new Map(rows.map(row => [row.id, row.unread]))
   }
 
   list(): ConvRow[] {

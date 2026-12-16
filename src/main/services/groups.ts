@@ -20,7 +20,7 @@ import type { GroupPatch, GroupRole, GroupView, MessageView } from '../../shared
 import { makeEnvelope } from '../net/codec'
 import { planTextDelivery, type PeerCaps } from '../net/text-delivery'
 import type { AfterCommit, Messenger } from '../net/messenger'
-import { ConvRepo, convRowToView } from '../store/conv-repo'
+import { groupConvId, type ConvRepo } from '../store/conv-repo'
 import { MsgRepo, msgRowToView, textMetadata } from '../store/msg-repo'
 import { GroupRepo } from '../store/group-repo'
 import type { PeerClock } from '../net/peer-clock'
@@ -29,7 +29,7 @@ import { isPkGame, pkPreview, type PkGame, type PkRefView, type PkResult } from 
 // 讨论组编排（§7.4 / F-MSG-4）：
 // 群消息 = 同一信封逐成员单播（离线走补发）；元数据 LWW；
 // 不认识的群/rev 落后 → 向发送者 need，对方回 info。
-// 事件：'message' / 'convs' / 'group'（与 chat/files 同构，index 桥接到窗口）。
+// 事件：'message' / 'conversation-changed' / 'group'（与 chat/files 同构，index 桥接到窗口）。
 
 export interface GroupsDeps {
   selfId: string
@@ -52,7 +52,6 @@ export interface GroupsDeps {
 type GroupText = Extract<MsgPayload, { kind: 'group-text' }>
 
 export class GroupsService extends EventEmitter {
-  private convsScheduled = false
   private readonly lastReinviteRequest = new Map<string, number>()
 
   constructor(private readonly deps: GroupsDeps) {
@@ -127,7 +126,7 @@ export class GroupsService extends EventEmitter {
     this.deps.groupRepo.save(meta)
     this.deps.convRepo.ensureGroup(meta.groupId)
     this.broadcastInfo(meta, members)
-    this.emitConvs()
+    this.emit('conversation-changed', groupConvId(groupId))
     this.emit('group', this.toView(meta))
     return this.toView(meta)
   }
@@ -206,7 +205,7 @@ export class GroupsService extends EventEmitter {
     this.insertGroupChangeTip(meta, next, false)
     // 新旧成员全集都要收到 info：被移出者借此得知（§7.4）
     this.broadcastInfo(next, [...new Set([...meta.members, ...members])])
-    this.emitConvs()
+    this.emit('conversation-changed', groupConvId(groupId))
     this.emit('group', this.toView(next))
     return this.toView(next)
   }
@@ -231,7 +230,7 @@ export class GroupsService extends EventEmitter {
     this.deps.groupRepo.save(next)
     this.insertGroupChangeTip(meta, next, false)
     this.broadcastInfo(next, meta.members)
-    this.emitConvs()
+    this.emit('conversation-changed', groupConvId(groupId))
     this.emit('group', this.toView(next))
   }
 
@@ -288,7 +287,7 @@ export class GroupsService extends EventEmitter {
       replyTo: replyTo
     })
     this.deps.convRepo.bump(convId, env.ts)
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
 
     for (const delivery of plan.deliveries) {
       void this.deps.messenger.sendUserMessage(delivery.peerId, delivery.env)
@@ -326,7 +325,7 @@ export class GroupsService extends EventEmitter {
       status: 'sent'
     })
     this.deps.convRepo.bump(convId, env.ts)
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
 
     for (const member of recipients) {
       void this.deps.messenger.sendReliable(member, env)
@@ -362,7 +361,7 @@ export class GroupsService extends EventEmitter {
         this.deps.convRepo.incUnread(convId)
         const row = this.deps.msgRepo.get(env.id)
         if (row) this.emit('message', msgRowToView(row))
-        this.emitConvs()
+        this.emit('conversation-changed', convId)
       }
       this.syncGroupMetaIfNeeded(payload, env.from)
       return
@@ -389,7 +388,7 @@ export class GroupsService extends EventEmitter {
       if (mentioned) this.deps.convRepo.markMentioned(convId)
       const row = this.deps.msgRepo.get(env.id)
       afterCommit(() => {
-        this.emitConvs()
+        this.emit('conversation-changed', convId)
         if (row) {
           const view = msgRowToView(row)
           if (mentioned) view.mentioned = true
@@ -440,7 +439,7 @@ export class GroupsService extends EventEmitter {
         this.lastReinviteRequest.delete(incoming.groupId)
         this.deps.convRepo.ensureGroup(incoming.groupId)
         this.insertGroupChangeTip(local, incoming, local?.members.includes(this.deps.selfId) ?? false)
-        this.emitConvs()
+        this.emit('conversation-changed', groupConvId(incoming.groupId))
         this.emit('group', this.toView(incoming))
       }
       return
@@ -469,15 +468,6 @@ export class GroupsService extends EventEmitter {
       })
       void this.deps.messenger.sendUserMessage(member, env)
     }
-  }
-
-  private emitConvs(): void {
-    if (this.convsScheduled) return
-    this.convsScheduled = true
-    queueMicrotask(() => {
-      this.convsScheduled = false
-      this.emit('convs', this.deps.convRepo.list().map(convRowToView))
-    })
   }
 
   private insertGroupChangeTip(

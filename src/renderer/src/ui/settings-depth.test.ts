@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 const appSource = readFileSync(new URL('../App.vue', import.meta.url), 'utf8')
 const settingsSource = readFileSync(new URL('../SettingsApp.vue', import.meta.url), 'utf8')
+const frameSource = readFileSync(new URL('../MainWindowFrame.vue', import.meta.url), 'utf8')
 const controlsSource = readFileSync(new URL('../components/WindowControls.vue', import.meta.url), 'utf8')
 
 describe('窗口边线与设置窗口视觉层级', () => {
@@ -28,7 +29,7 @@ describe('窗口边线与设置窗口视觉层级', () => {
   })
 
   it('Linux 和 Win7 共用单层灰边，主窗最大化隐藏，设置窗保留', () => {
-    expect(appSource).toContain('<WindowControls />')
+    expect(frameSource).toContain('<WindowControls :info="info" />')
     expect(controlsSource).toContain("solidEdge.value = info.platform === 'linux' || info.windows7")
     expect(controlsSource).toContain("buttons === 'close' || (solidEdge && !maximized)")
     expect(controlsSource).toContain('solid: solidEdge')

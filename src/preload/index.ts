@@ -7,6 +7,7 @@ import {
   type AvatarSourcePick,
   type ConversationMessageHit,
   type ConversationSearchOptions,
+  type ConversationUpdate,
   type ConversationView,
   type CaptureFailureNotice,
   type CaptureInit,
@@ -131,6 +132,7 @@ const api: PantryApi = {
   requestUpdate: (): Promise<boolean> => ipcRenderer.invoke(IpcChannels.updateRequest),
   probePeer: (nodeId: string): Promise<boolean> =>
     ipcRenderer.invoke(IpcChannels.peersProbe, nodeId),
+  conversationSnapshot: () => ipcRenderer.invoke(IpcChannels.convSnapshot),
   listConversations: (): Promise<ConversationView[]> => ipcRenderer.invoke(IpcChannels.convList),
   openConversation: (targetId: string, type?: ConversationView['type']): Promise<ConversationView | null> =>
     ipcRenderer.invoke(IpcChannels.convOpen, targetId, type),
@@ -345,7 +347,7 @@ const api: PantryApi = {
   onMsgUpdated: (listener) => subscribe<MessageView>(IpcEvents.msgUpdated, listener),
   onMsgStatus: (listener) => subscribe<MsgStatusEvent>(IpcEvents.msgStatus, listener),
   onNudgeReceived: (listener) => subscribe<NudgeEvent>(IpcEvents.nudgeReceived, listener),
-  onConvsUpdated: (listener) => subscribe<ConversationView[]>(IpcEvents.convsUpdated, listener),
+  onConvsUpdated: (listener) => subscribe<ConversationUpdate>(IpcEvents.convsUpdated, listener),
   onTransferUpdated: (listener) => subscribe<TransferView>(IpcEvents.transferUpdated, listener),
   onTransferSendBlocked: (listener) => subscribe(IpcEvents.transferSendBlocked, listener),
   onNetState: (listener) => subscribe<NetState>(IpcEvents.netState, listener),

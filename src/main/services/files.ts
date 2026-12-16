@@ -49,7 +49,7 @@ import {
 } from '../net/transfer'
 import { sanitizeRelPath, sanitizeDirName } from '../util/sanitize'
 import { truncateUtf8 } from '../util/utf8'
-import { convRowToView, type ConvRepo } from '../store/conv-repo'
+import type { ConvRepo } from '../store/conv-repo'
 import { MsgRepo, msgRowToView, type MsgRow } from '../store/msg-repo'
 import type { TransferRepo, TransferRow } from '../store/transfer-repo'
 import type { GroupRepo } from '../store/group-repo'
@@ -57,7 +57,7 @@ import type { GroupRepo } from '../store/group-repo'
 // 文件传输编排（protocol §8 / 需求 F-FILE-1~3）：
 // 控制面走 messenger 可靠投递（对方离线直接失败，不入队——决议 #4）；
 // 数据面由 TransferServer（供流）与 pullTransfer（拉流）承担。
-// 事件：'message' / 'status' / 'convs'（与 chat 同构）+ 'transfer'（卡片状态）。
+// 事件：'message' / 'status' / 'conversation-changed'（与 chat 同构）+ 'transfer'（卡片状态）。
 
 interface OutgoingState {
   peerId: string
@@ -188,7 +188,6 @@ export class FilesService extends EventEmitter {
   private readonly lastEmit = new Map<string, number>()
   private readonly deliveryTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private expiryTimer: ReturnType<typeof setTimeout> | null = null
-  private convsScheduled = false
 
   constructor(private readonly deps: FilesDeps) {
     super()
@@ -391,7 +390,7 @@ export class FilesService extends EventEmitter {
       acceptedAt: 0
     })
     this.scheduleExpiry()
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
     this.emitTransfer(transferId, true)
 
     // offer 分包可靠发送。注意：发送成败要以「数据面真实结果」为准，不能只看 offer 回程 ACK（issue #3）
@@ -504,7 +503,7 @@ export class FilesService extends EventEmitter {
       this.emitTransfer(target.transferId, true)
     }
     this.scheduleExpiry()
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
 
     void Promise.all(
       transfers.map((target) =>
@@ -1317,7 +1316,7 @@ export class FilesService extends EventEmitter {
     }
     const msgRow = this.deps.msgRepo.get(msgId)
     if (msgRow) this.emit('message', msgRowToView(msgRow))
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
     this.emitTransfer(offer.transferId, true)
     this.scheduleExpiry()
     this.requestGroupMetaIfNeeded(peerId, asm.groupId, asm.groupRev)
@@ -1481,7 +1480,7 @@ export class FilesService extends EventEmitter {
     this.deps.convRepo.incUnread(convId)
     const row = this.deps.msgRepo.get(`share:${transferId}:uploaded`)
     if (row) this.emit('message', msgRowToView(row))
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
   }
 
   private requestGroupMetaIfNeeded(
@@ -1925,15 +1924,6 @@ export class FilesService extends EventEmitter {
     this.deps.msgRepo.updateStatus(msgId, status)
     const event: MsgStatusEvent = { id: msgId, convId: row.conv_id, status }
     this.emit('status', event)
-  }
-
-  private emitConvs(): void {
-    if (this.convsScheduled) return
-    this.convsScheduled = true
-    queueMicrotask(() => {
-      this.convsScheduled = false
-      this.emit('convs', this.deps.convRepo.list().map(convRowToView))
-    })
   }
 }
 

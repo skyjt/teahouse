@@ -183,6 +183,7 @@ import {
   ShareService
 } from './services/share'
 import { ConvRepo } from './store/conv-repo'
+import { ConversationUpdates } from './services/conversation-updates'
 import { MsgRepo, msgRowToView } from './store/msg-repo'
 import { QueueRepo } from './store/queue-repo'
 import { DedupRepo } from './store/dedup-repo'
@@ -342,6 +343,7 @@ if (!gotLock) {
   let peersRepo: PeersRepo | null = null
   let persistTimer: ReturnType<typeof setTimeout> | null = null
   let chat: ChatService | null = null
+  let conversationUpdates: ConversationUpdates | undefined
   let files: FilesService | null = null
   let groups: GroupsService | null = null
   let groupRepo: GroupRepo | null = null
@@ -1119,6 +1121,11 @@ if (!gotLock) {
     return registry ? registry.list().map(toPeerView) : []
   }
 
+  function persistPeers(): void {
+    const repo = peersRepo
+    if (repo) registry?.flushChanges(records => repo.upsertMany(records))
+  }
+
   /** 局域网自更新（决议 #166）：在线节点里同平台、更高版本、可作源的最佳更新来源，无则 null。 */
   function currentUpdateSource(): ReturnType<typeof pickUpdateSource> {
     if (!appState || !registry) return null
@@ -1538,12 +1545,13 @@ if (!gotLock) {
           return messenger!.sendReliable(id, env, signal)
         }
       })
+      const convRepo = new ConvRepo(db)
       const chatMessages = new MsgRepo(db)
       chatMessages.interruptScreenRecords()
       chat = new ChatService({
         selfId: state.nodeId,
         peerCaps: id => registry?.get(id)?.profile.caps,
-        convRepo: new ConvRepo(db),
+        convRepo,
         msgRepo: chatMessages,
         groupRepo,
         messenger,
@@ -1573,11 +1581,15 @@ if (!gotLock) {
         mainWindow?.webContents.send(IpcEvents.nudgeReceived, ev)
         shakeMainWindowForNudge()
       }
-      const onConvs = (convs: Array<{ unread: number }>): void => {
-        mainWindow?.webContents.send(IpcEvents.convsUpdated, convs)
-        chatUnread = convs.reduce((sum, c) => sum + c.unread, 0)
-        refreshUnread()
-      }
+      conversationUpdates = new ConversationUpdates({
+        repo: convRepo,
+        canPublish: () => !!mainWindow?.isVisible() && !mainWindow.isMinimized() && !isQuitting,
+        publish: update => mainWindow?.webContents.send(IpcEvents.convsUpdated, update),
+        setUnread: total => {
+          chatUnread = total
+          refreshUnread()
+        }
+      })
       chat.on('message', onMessage)
       chat.on('message-updated', (msg: MessageView) => mainWindow?.webContents.send(IpcEvents.msgUpdated, msg))
       remoteView.service!.on('history', (state, initial) => {
@@ -1588,8 +1600,7 @@ if (!gotLock) {
       })
       chat.on('status', onStatus)
       chat.on('nudge', onNudge)
-      chat.on('convs', onConvs)
-      onConvs(chat.listConversations())
+      chat.on('conversation-changed', conversationUpdates.changed)
 
       files = new FilesService({
         diagnostic: diagnostics.record,
@@ -1597,7 +1608,7 @@ if (!gotLock) {
         selfId: state.nodeId,
         messenger,
         registry,
-        convRepo: new ConvRepo(db),
+        convRepo,
         msgRepo: new MsgRepo(db),
         transferRepo: new TransferRepo(db),
         groupRepo,
@@ -1624,7 +1635,7 @@ if (!gotLock) {
       })
       files.on('message', onMessage)
       files.on('status', onStatus)
-      files.on('convs', onConvs)
+      files.on('conversation-changed', conversationUpdates.changed)
       files.on('transfer', (view) => broadcastEvent(IpcEvents.transferUpdated, view))
       files.on('send-blocked', (state) => broadcastEvent(IpcEvents.transferSendBlocked, state))
       try {
@@ -1642,7 +1653,7 @@ if (!gotLock) {
         selfId: state.nodeId,
         peerCaps: id => registry?.get(id)?.profile.caps,
         messenger,
-        convRepo: new ConvRepo(db),
+        convRepo,
         msgRepo: new MsgRepo(db),
         groupRepo,
         getSelfIp: currentLocalIpv4,
@@ -1653,7 +1664,7 @@ if (!gotLock) {
         resolveDisplayName: resolvePeerDisplayName
       })
       groups.on('message', onMessage)
-      groups.on('convs', onConvs)
+      groups.on('conversation-changed', conversationUpdates.changed)
       groups.on('group', (view) => {
         mainWindow?.webContents.send(IpcEvents.groupUpdated, view)
         void avatars?.ensureGroup(view.groupId)
@@ -1705,18 +1716,22 @@ if (!gotLock) {
     let pushTimer: ReturnType<typeof setTimeout> | null = null
     registry.on('updated', () => {
       remoteView.service?.checkPeer()
-      if (pushTimer) return
-      pushTimer = setTimeout(() => {
-        pushTimer = null
-        broadcastEvent(IpcEvents.peersUpdated, peerViews())
-        mainWindow?.webContents.send(IpcEvents.updateAvailable, currentUpdateAvailability())
-        avatars?.ensureAll()
-      }, 200)
-      // 落库节流 1s：≤1000 行整表 upsert 在事务内毫秒级
+      if (!pushTimer) {
+        pushTimer = setTimeout(() => {
+          pushTimer = null
+          broadcastEvent(IpcEvents.peersUpdated, peerViews())
+          mainWindow?.webContents.send(IpcEvents.updateAvailable, currentUpdateAvailability())
+        }, 200)
+      }
+      // 落库单独节流，避免漏掉前一次事务结束后、UI 定时器到期前的变更。
       if (!persistTimer) {
         persistTimer = setTimeout(() => {
           persistTimer = null
-          if (registry && peersRepo) peersRepo.upsertMany(registry.values())
+          try {
+            persistPeers()
+          } catch (err) {
+            console.error('[store] 联系人落库失败，保留至下次写入：', err)
+          }
         }, 1000)
       }
     })
@@ -2019,6 +2034,8 @@ if (!gotLock) {
       event.preventDefault()
       win.hide()
     })
+    win.on('show', () => conversationUpdates?.flush())
+    win.on('restore', () => conversationUpdates?.flush())
     win.on('focus', () => win.flashFrame(false))
     win.on('closed', () => {
       if (mainWindow !== win) return
@@ -2393,6 +2410,7 @@ if (!gotLock) {
   })
 
   ipcMain.handle(IpcChannels.convList, () => chat?.listConversations() ?? [])
+  ipcMain.handle(IpcChannels.convSnapshot, () => conversationUpdates?.snapshot() ?? { revision: 0, rows: [] })
 
   ipcMain.handle(IpcChannels.convOpen, (_event, peerId: unknown, type: unknown) => {
     if (typeof peerId !== 'string' || peerId.length === 0 || peerId.length > 64) return null
@@ -3254,7 +3272,7 @@ if (!gotLock) {
           )
         }
       }
-      chat?.emit('convs', chat.listConversations())
+      conversationUpdates?.reset()
       avatars?.ensureAll()
       for (const hash of referencedAvatarHashes()) broadcastAvatarReady(hash)
       scheduleAvatarPrune()
@@ -4178,7 +4196,7 @@ if (!gotLock) {
     if (avatarPruneTimer) clearTimeout(avatarPruneTimer)
     void files?.stop()
     try {
-      if (registry && peersRepo) peersRepo.upsertMany(registry.values()) // 离场前最后一次落库
+      persistPeers() // 离场前最后一次落库
     } catch (err) {
       console.error('[store] 退出落库失败：', err)
     }

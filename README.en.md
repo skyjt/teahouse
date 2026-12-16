@@ -6,13 +6,13 @@
 
 <p>Message a colleague, paste a screenshot or send a folder across your LAN.<br />Windows, Linux and Mac users can work together without an account or a server.</p>
 
-<p><strong><a href="#download-teahouse">Download 1.0.0</a></strong> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
+<p><strong><a href="#download-teahouse">Download 1.1.0</a></strong> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
 
 </div>
 
 ## Download Teahouse
 
-Choose a **1.0.0** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
+Choose a **1.1.0** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
 
 | Your computer | Installer |
 | --- | --- |
@@ -53,6 +53,8 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 Search by name, note or pinyin initials. Press Enter to chat with the first match or Down to select another contact. Use **+** next to search to create a group, or the funnel to show **Unread** or **Draft** chats. In the chat header, click the magnifier to search messages or **⋯** to view a contact’s profile or group members. Hover over a contact’s name in a private chat to check their IP address.
 
 Click **+** to the left of the message box to send a picture, file, folder or screenshot. Click the smiley to the right of the message box to choose an emoji. Pasted images and files stay in the message box until you send them. Click a thumbnail to preview it or **×** to remove an attachment. Click the gray up arrow to send. The box grows as text wraps and returns to one line when you send or clear the message. Neiwangtong chats show the tools both clients support.
+
+In a Teahouse chat, choose **+ → Formatted message** to preview headings, lists, code and tables. To share cells from Excel or WPS, paste them, select the text and click the table button. Under **Settings → Appearance → Chat font size**, you can resize the text in messages and the message box together.
 
 ## Chat with Neiwangtong users
 
@@ -97,7 +99,7 @@ Saved Neiwangtong names, photos and chats appear at startup. Open a contact to s
 <details>
 <summary>A colleague is missing from Contacts</summary>
 
-Check that both computers are on the same office subnet and that their firewalls allow Teahouse. Between two Teahouse clients, the default ports are UDP 17878 and TCP 17879. Across a routed network, add the other computer’s IP address or subnet in **Settings → Network**.
+Check that both computers are on the same office subnet and that their firewalls allow Teahouse. Between two Teahouse clients, the default ports are UDP 17878 and TCP 17879. Across a routed network, add the other computer’s IP address or subnet in **Settings → Network**. If you use several network adapters, choose the one for your office under **Settings → Network → Network adapter** and restart Teahouse. Communication pauses if that adapter disconnects.
 
 For a Neiwangtong contact, check that compatibility is on. Add their IPv4 subnet in **Settings → Network**. After a bulk import, expand **Contacts → NeiWangTong contacts**, choose **Find and manage contacts**, choose **Find new contacts**, review the ranges and start the scan. For everyday use, **Refresh online status** checks saved contacts. Their names and photos appear at startup, and you can send a message as soon as you open a saved chat. You can also add a single colleague’s IP directly on the contacts page. The subnets need routes in both directions, with UDP 9011 for discovery and UDP 9012 for the session.
 
@@ -133,9 +135,9 @@ To build from source, read the [contributing guide](CONTRIBUTING.en.md). For net
 
 Teahouse has used GPL-3.0-only since 0.37.0. MIT rights already granted for 0.36.8 and earlier remain valid. Third-party UI components, artwork and OCR resources retain their respective licenses. [Project license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.en.md)
 
-[win64]: https://github.com/skyjt/teahouse/releases/download/v1.0.0/Teahouse-1.0.0-win-x64-setup.exe
-[win32]: https://github.com/skyjt/teahouse/releases/download/v1.0.0/Teahouse-1.0.0-win-ia32-setup.exe
-[deb64]: https://github.com/skyjt/teahouse/releases/download/v1.0.0/Teahouse-1.0.0-linux-amd64.deb
-[debarm]: https://github.com/skyjt/teahouse/releases/download/v1.0.0/Teahouse-1.0.0-linux-arm64.deb
-[macarm]: https://github.com/skyjt/teahouse/releases/download/v1.0.0/Teahouse-1.0.0-mac-arm64.dmg
-[macintel]: https://github.com/skyjt/teahouse/releases/download/v1.0.0/Teahouse-1.0.0-mac-x64.dmg
+[win64]: https://github.com/skyjt/teahouse/releases/download/v1.1.0/Teahouse-1.1.0-win-x64-setup.exe
+[win32]: https://github.com/skyjt/teahouse/releases/download/v1.1.0/Teahouse-1.1.0-win-ia32-setup.exe
+[deb64]: https://github.com/skyjt/teahouse/releases/download/v1.1.0/Teahouse-1.1.0-linux-amd64.deb
+[debarm]: https://github.com/skyjt/teahouse/releases/download/v1.1.0/Teahouse-1.1.0-linux-arm64.deb
+[macarm]: https://github.com/skyjt/teahouse/releases/download/v1.1.0/Teahouse-1.1.0-mac-arm64.dmg
+[macintel]: https://github.com/skyjt/teahouse/releases/download/v1.1.0/Teahouse-1.1.0-mac-x64.dmg

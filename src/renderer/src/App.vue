@@ -5,7 +5,7 @@ import './styles/choices.css'
 import './styles/main-list.css'
 import './styles/message-surface.css'
 import { tr, language } from './utils/i18n'
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, type ShallowRef } from 'vue'
 import { darkTheme, dateZhCN, dateEnUS, enUS, NButton, NConfigProvider, NInput, zhCN } from 'naive-ui'
 import type {
   AppInfo,
@@ -20,9 +20,7 @@ import { usePeersStore } from './stores/peers'
 import { useDirectoryStore } from './stores/directory'
 import { useChatStore } from './stores/chat'
 import { useUpdateStore } from './stores/update'
-import GroupCreator from './components/GroupCreator.vue'
 import ListHeading from './components/ListHeading.vue'
-import PeerList from './components/PeerList.vue'
 import ConvList from './components/ConvList.vue'
 import ConversationFilterMenu from './components/ConversationFilterMenu.vue'
 import ChatPane from './components/ChatPane.vue'
@@ -31,26 +29,30 @@ import SetupWizard from './components/SetupWizard.vue'
 import SearchPanel from './components/SearchPanel.vue'
 import PantryBrandLogo from './components/PantryBrandLogo.vue'
 import { isImeCompositionKey } from './utils/ime'
-import ProfileCard from './components/ProfileCard.vue'
 // 群发功能已停用（决议 #62）：建讨论组即可满足同样诉求，群发无实际意义；保留代码留痕。
 // import MassSender from './components/MassSender.vue'
 import PantryIcon from './components/PantryIcon.vue'
+import ChatRailButton from './components/ChatRailButton.vue'
 import RailNavIcon from './components/RailNavIcon.vue'
-import WindowControls from './components/WindowControls.vue'
-import WindowDragStrip from './components/WindowDragStrip.vue'
-import { useGroupsStore } from './stores/groups'
 import type { NetState, PeerView } from '../../shared/ipc'
-import { applyAppearance } from './utils/appearance'
-import { applyPerformanceProfile } from './utils/performance-profile'
 import { isPlainEscape } from './utils/escape'
 import AvatarMark from './components/AvatarMark.vue'
-import CabinetList from './components/CabinetList.vue'
-import CabinetPane from './components/CabinetPane.vue'
 import { useCabinetStore } from './stores/cabinet'
 import { randomQuote } from './utils/quotes'
 import { themeOverrides } from './ui/naive-theme'
 import type { ConversationFilter } from './utils/conversation-list'
 
+const props = defineProps<{ snapshot: ShallowRef<SettingsView>; info: AppInfo }>()
+const settings = props.snapshot
+const info = props.info
+const GroupCreator = defineAsyncComponent(() => import('./components/GroupCreator.vue'))
+const ProfileCard = defineAsyncComponent(() => import('./components/ProfileCard.vue'))
+const loadPeers = () => import('./components/PeerList.vue')
+const loadCabinetList = () => import('./components/CabinetList.vue')
+const loadCabinetPane = () => import('./components/CabinetPane.vue')
+const PeerList = defineAsyncComponent(loadPeers)
+const CabinetList = defineAsyncComponent(loadCabinetList)
+const CabinetPane = defineAsyncComponent(loadCabinetPane)
 const HistorySearch = defineAsyncComponent(() => import('./components/HistorySearch.vue'))
 const NwtGroupMenu = defineAsyncComponent(() => import('./components/NwtGroupMenu.vue'))
 const NwtGroupCreator = defineAsyncComponent(() => import('./components/NwtGroupCreator.vue'))
@@ -68,6 +70,12 @@ function openCreatedNwtGroup(id: string): void {
 const ContactDiscovery = defineAsyncComponent(() => import('./components/ContactDiscovery.vue'))
 
 type Tab = 'chat' | 'contacts' | 'cabinet'
+
+// 鼠标移入或键盘聚焦时预取模块，不提前挂载视图或读取文件柜内容。
+function prepareTab(next: 'contacts' | 'cabinet'): void {
+  const load = next === 'contacts' ? loadPeers() : Promise.all([loadCabinetList(), loadCabinetPane()])
+  void load.catch(() => { /* 点击时由异步组件重试并报告加载错误 */ })
+}
 
 const tab = ref<Tab>('chat')
 const conversationFilter = ref<ConversationFilter>('all')
@@ -155,7 +163,6 @@ async function findColleague(): Promise<void> {
 const selectedPeerId = ref<string | null>(null)
 const showGroupCreator = ref(false)
 // const showMassSender = ref(false) // 群发已停用（决议 #62）
-const groupsStore = useGroupsStore()
 const cabinetStore = useCabinetStore()
 
 /** 设置窗「打开文件柜」与私聊面板「在文件柜里打开」都走这里（决议 #284） */
@@ -196,6 +203,8 @@ function openNwtChat(ip: string): void {
   tab.value = 'chat'
   nwt.open(ip)
 }
+
+defineExpose({ showChat })
 
 function showChat(): void {
   conversationFilter.value = 'all'
@@ -264,18 +273,15 @@ async function requestUpdatePackage(): Promise<void> {
     updateRequesting.value = false
   }
 }
-const info = ref<AppInfo | null>(null)
-const inlineTitleBar = computed(() => info.value?.platform === 'win32' || info.value?.platform === 'linux')
+const inlineTitleBar = info.platform === 'win32' || info.platform === 'linux'
 // 主界面空态随机名言（决议 #82）：组件创建（每次打开软件）时随机一条，纯本地内置
 const quote = ref(randomQuote())
-const settings = ref<SettingsView | null>(null)
 const naiveTheme = computed(() => (settings.value?.theme === 'dark' ? darkTheme : null))
 const naiveThemeOverrides = computed(() => themeOverrides(settings.value?.theme, settings.value?.accentColor))
-const showWizard = ref(false)
+const showWizard = ref(!settings.value.setupDone || settings.value.nwtChoicePending === true)
 const settingsWindowOpen = ref(false)
 const peersStore = usePeersStore()
 const chatStore = useChatStore()
-let stopSettings: (() => void) | null = null
 let stopSettingsWindowState: (() => void) | null = null
 let stopCabinetOpen: (() => void) | null = null
 let stopScanProgress: (() => void) | null = null
@@ -357,14 +363,13 @@ const selfOrgPath = computed(() => {
     .filter((item): item is string => Boolean(item))
   return parts.length > 0 ? parts.join(' / ') : tr('未设置组织信息')
 })
-const selfIpText = computed(() => (settings.value?.localIp ?? info.value?.localIp) ||
-  (info.value ? tr('不可用') : tr('正在获取')))
-const selfMac = computed(() => settings.value?.localMac ?? info.value?.localMac)
+const selfIpText = computed(() => (settings.value.localIp ?? info.localIp) || tr('不可用'))
+const selfMac = computed(() => settings.value.localMac ?? info.localMac)
 const selfHostText = computed(() => settings.value?.host.trim() || tr('主机名未加载'))
-const selfNodeShort = computed(() => info.value?.nodeId.slice(0, 8) ?? tr('加载中'))
+const selfNodeShort = info.nodeId.slice(0, 8)
 const activeRailHint = ref<string | null>(null)
 
-watch(language, () => applyWindowTitle(settings.value))
+watch([settings, language], () => applyWindowTitle(settings.value), { immediate: true })
 
 function applyWindowTitle(next: SettingsView | null): void {
   const nick = next?.setupDone ? next.nick.trim() : ''
@@ -391,7 +396,6 @@ watch([() => nwt.activeKey, () => nwt.view.mode], ([key, mode]) => {
   const request = history.value
   if (request?.nwtMode && (request.convId !== key || request.nwtMode !== mode)) history.value = null
 })
-const unread = computed(() => chatStore.totalUnread + nwt.totalUnread)
 const showNwt = computed(() => tab.value === 'contacts' && nwtSelected.value && !history.value && !searchQuery.value.trim())
 const showContactDiscovery = computed(() =>
   tab.value === 'contacts' && !peersStore.peers.length && !nwt.contacts.length && !history.value && !searchQuery.value.trim()
@@ -590,7 +594,7 @@ function onMainKeydown(event: KeyboardEvent): void {
   else void window.pantry.hideMainWindow()
 }
 
-onMounted(async () => {
+onMounted(() => {
   stopTransferBlocked = window.pantry.onTransferSendBlocked((state) => { blockedTransfer.value = state })
   const showNetState = ({ transfer, temporaryStorage }: NetState) => {
     if (temporaryStorage) temporaryStorageWarning.value = true
@@ -608,22 +612,8 @@ onMounted(async () => {
     conversationFilter.value = 'all'
     openNwtChat(key)
   })
-  void peersStore.init()
-  void chatStore.init(showChat)
-  void groupsStore.init()
   void updateStore.init()
   document.addEventListener('visibilitychange', onVisibilityChange)
-  info.value = await window.pantry.getAppInfo()
-  applyPerformanceProfile(info.value)
-  settings.value = await window.pantry.getSettings()
-  applyAppearance(settings.value)
-  applyWindowTitle(settings.value)
-  showWizard.value = !!settings.value && (!settings.value.setupDone || settings.value.nwtChoicePending === true)
-  stopSettings = window.pantry.onSettingsUpdated((next) => {
-    settings.value = next
-    applyAppearance(next)
-    applyWindowTitle(next)
-  })
   stopScanProgress = window.pantry.onScanProgress(applyScanProgress)
   stopCaptureFailed = window.pantry.onCaptureFailed(showCaptureFailure)
   window.addEventListener('keydown', onMainKeydown)
@@ -640,7 +630,6 @@ onUnmounted(() => {
   document.removeEventListener('compositionend', onCompositionEnd)
   window.removeEventListener('blur', onCompositionEnd)
   nwt.stop()
-  stopSettings?.()
   stopSettingsWindowState?.()
   stopCabinetOpen?.()
   stopScanProgress?.()
@@ -663,8 +652,6 @@ onUnmounted(() => {
     :date-locale="language === 'en' ? dateEnUS : dateZhCN"
   >
   <SetupWizard v-if="showWizard && settings" :settings="settings" @done="showWizard = false" />
-  <WindowDragStrip class="main-window" :class="{ 'inline-titlebar': inlineTitleBar, windows: info?.platform === 'win32' }">
-  <WindowControls />
   <Transition name="settings-scrim">
     <div v-if="settingsWindowOpen" class="settings-scrim" aria-hidden="true"></div>
   </Transition>
@@ -716,22 +703,14 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
-      <button
-        type="button"
+      <ChatRailButton
         class="rail-btn rail-hint rail-destination"
         :aria-current="tab === 'chat' ? 'page' : undefined"
         :class="{ active: tab === 'chat', 'show-hint': activeRailHint === 'chat' }"
-        :data-label="tr('聊天')"
-        :aria-label="unread ? tr('聊天') + ' · ' + tr('{0} 条未读消息', { 0: unread }) : tr('聊天')"
         @pointermove="scheduleRailHint('chat')"
         @pointerleave="hideRailHint('chat')"
         @click="activateTab('chat', $event)"
-      >
-        <RailNavIcon name="chat" />
-        <span v-if="unread > 0" class="rail-badge">{{
-          unread > 99 ? '99+' : unread
-        }}</span>
-      </button>
+      />
       <button
         type="button"
         class="rail-btn rail-hint rail-destination"
@@ -739,6 +718,8 @@ onUnmounted(() => {
         :class="{ active: tab === 'contacts', 'show-hint': activeRailHint === 'contacts' }"
         :data-label="tr('通讯录')"
         :aria-label="tr('通讯录')"
+        @pointerenter="prepareTab('contacts')"
+        @focus="prepareTab('contacts')"
         @pointermove="scheduleRailHint('contacts')"
         @pointerleave="hideRailHint('contacts')"
         @click="activateTab('contacts', $event)"
@@ -752,6 +733,8 @@ onUnmounted(() => {
         :class="{ active: tab === 'cabinet', 'show-hint': activeRailHint === 'cabinet' }"
         :data-label="tr('文件柜')"
         :aria-label="tr('文件柜')"
+        @pointerenter="prepareTab('cabinet')"
+        @focus="prepareTab('cabinet')"
         @pointermove="scheduleRailHint('cabinet')"
         @pointerleave="hideRailHint('cabinet')"
         @click="openCabinet($event)"
@@ -979,7 +962,6 @@ onUnmounted(() => {
       <div v-if="inlineTitleBar" class="content-drag" data-window-drag></div>
     </main>
   </div>
-  </WindowDragStrip>
 
   <!-- 全量刷新二次确认（决议 #197）：标题 + 一句摘要 + CIDR 列表，确认后才扫 -->
   <div
@@ -1062,42 +1044,9 @@ html[data-theme='dark'] .settings-scrim {
   background: var(--bg-chat);
 }
 
-/* Windows 和 Linux 三栏共用一行。拖动区避开右上角，最大化时仍可顶边点关闭。 */
-.inline-titlebar {
-  --window-bar: 64px;
-  --window-buttons: 126px; /* 3 个 42px 窗口按钮 */
-}
-.inline-titlebar :deep(.drag-strip) { height: 12px; right: var(--window-buttons); }
 /* 欢迎页、通讯录资料页等没有标题行，保留原本的 32px 拖动区。 */
 .content-drag { position: absolute; inset: 0 var(--window-buttons) auto 0; height: 32px; }
 :is(.chat, .cabinet-pane) + .content-drag { display: none; }
-
-/* Windows 原生拖动区按矩形命中。只选标题区，避免覆盖搜索、会话操作和窗口按钮。 */
-.main-window.windows :deep(:is(
-  .content-drag, .directory-heading, .history-head h2,
-  .head > .title-text, .head-txt, .peer-profile-scope
-)) {
-  -webkit-app-region: drag;
-}
-/* 允许点击个人资料、悬停查看被截断的姓名和部门。 */
-.main-window.windows :deep(:is(.title-button, .title-text > *, .head-title, .online-count)) {
-  -webkit-app-region: no-drag;
-}
-
-.inline-titlebar :deep(.win-controls) {
-  top: 16px;
-  width: var(--window-buttons);
-  align-items: center;
-}
-.inline-titlebar :deep(.ctrl) { flex: 1; position: relative; }
-/* 最大化时鼠标推到屏幕右上角仍能直接关闭。 */
-.inline-titlebar :deep(.ctrl::before) {
-  content: '';
-  position: absolute;
-  inset: -16px 0 100%;
-}
-.inline-titlebar .rail { padding-top: 12px; }
-.inline-titlebar :deep(.history-head) { height: var(--window-bar); padding-top: 0; }
 
 /* 栏① 导航 */
 .rail {
@@ -1521,22 +1470,6 @@ html[data-theme='dark'] .settings-scrim {
   transition:
     opacity 180ms ease,
     --scan-p 0.4s linear; /* 扫描中：进度平滑增长 */
-}
-.rail-badge {
-  position: absolute;
-  top: 3px;
-  right: -3px;
-  min-width: 16px;
-  height: 16px;
-  border-radius: var(--radius-pill);
-  box-shadow: 0 0 0 2px var(--rail-bg);
-  background: var(--badge);
-  color: var(--on-badge);
-  font-size: 11px;
-  font-weight: 600;
-  display: grid;
-  place-items: center;
-  padding: 0 4px;
 }
 .spacer {
   flex: 1;

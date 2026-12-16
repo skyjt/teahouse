@@ -59,3 +59,32 @@ export function buildContactDirectory(
     })
   return finish(roots)
 }
+
+export type DirectoryRow =
+  | { kind: 'group'; key: string; branch: ContactBranch; expanded: boolean }
+  | { kind: 'peer'; key: string; branch: ContactBranch; peer: PeerView }
+  | { kind: 'more'; key: string; branch: ContactBranch; remaining: number }
+
+export function directoryRows(
+  roots: readonly ContactBranch[],
+  collapsed: ReadonlySet<string>,
+  limits: ReadonlyMap<string, number>,
+  batchSize: number
+): DirectoryRow[] {
+  const rows: DirectoryRow[] = []
+  function visit(branch: ContactBranch): void {
+    const expanded = !collapsed.has(branch.key)
+    rows.push({ kind: 'group', key: 'group:' + branch.key, branch, expanded })
+    if (!expanded) return
+    const count = Math.min(limits.get(branch.key) ?? batchSize, branch.peers.length)
+    for (let i = 0; i < count; i++) {
+      const peer = branch.peers[i]
+      rows.push({ kind: 'peer', key: 'peer:' + peer.nodeId, branch, peer })
+    }
+    const remaining = branch.peers.length - count
+    if (remaining) rows.push({ kind: 'more', key: 'more:' + branch.key, branch, remaining })
+    branch.groups.forEach(visit)
+  }
+  roots.forEach(visit)
+  return rows
+}

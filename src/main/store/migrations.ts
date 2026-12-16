@@ -246,6 +246,16 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   CREATE INDEX idx_messages_recent ON messages(ts, seq) WHERE status <> 'recalled';
   CREATE INDEX idx_messages_files ON messages(ts, seq, id, ${fileNameSqlV20})
     WHERE kind IN ('file', 'image') AND status <> 'recalled';
+  `,
+
+  // v21：只索引启动时要恢复的记录。谓词与 MsgRepo 的两条恢复语句保持一致。
+  // 旧数据的 file_ref 可能不是 JSON，必须先用 CASE 保护 json_extract。
+  `
+  CREATE INDEX idx_messages_sending ON messages(status)
+    WHERE status = 'sending' AND is_mine = 1;
+  CREATE INDEX idx_messages_unfinished_screens ON messages(kind)
+    WHERE kind = 'system'
+      AND CASE WHEN json_valid(file_ref) THEN json_extract(file_ref, '$.screen.phase') <> 'ended' ELSE 0 END;
   `
 ]
 

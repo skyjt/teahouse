@@ -1,3 +1,4 @@
+import { batchConversationChanges } from './conversation-updates'
 import { EventEmitter } from 'node:events'
 import { describe, expect, it } from 'vitest'
 import { CAPS, MSG_TYPES, LIMITS, MENTION_ALL, TEXT_TCP_LIMIT, type Envelope, type GroupMeta, type GroupPayload, type MsgPayload } from '../../shared/protocol'
@@ -150,8 +151,8 @@ function service(opts: {
 describe('GroupsService 群管理权限', () => {
   it('同一同步批次内合并会话列表事件', async () => {
     const groups = service({ selfIp: '10.0.0.1' })
-    const events: ConversationView[][] = []
-    groups.on('convs', (convs: ConversationView[]) => events.push(convs))
+    const events: Set<string>[] = []
+    groups.on('conversation-changed', batchConversationChanges(ids => events.push(ids)))
 
     groups.createGroup('一组', ['node-a'])
     groups.createGroup('二组', ['node-b'])
@@ -159,6 +160,8 @@ describe('GroupsService 群管理权限', () => {
     expect(events).toHaveLength(0)
     await Promise.resolve()
     expect(events).toHaveLength(1)
+    expect(events[0].size).toBe(2)
+    for (const id of events[0]) expect(id).toMatch(/^group:/)
   })
 
   it('无密码组允许创建者直接管理，其他成员不能管理', () => {

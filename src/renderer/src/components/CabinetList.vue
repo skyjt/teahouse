@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { NInput } from 'naive-ui'
 import { matchesPerson } from '../../../shared/person-search'
 import { useCabinetStore } from '../stores/cabinet'
 import { useDirectoryStore } from '../stores/directory'
 import { isPlainEscape } from '../utils/escape'
 import { tr } from '../utils/i18n'
+import { contactRowHeight, type VirtualListHandle } from '../utils/list-layout'
+import VirtualList from './VirtualList.vue'
 import DirectoryContact from './DirectoryContact.vue'
 import ListHeading from './ListHeading.vue'
 import PantryIcon from './PantryIcon.vue'
@@ -13,6 +15,8 @@ import PantryIcon from './PantryIcon.vue'
 const cabinet = useCabinetStore()
 const directory = useDirectoryStore()
 const query = ref('')
+const list = ref<VirtualListHandle>()
+watch(query, () => list.value?.resetScroll())
 const visiblePeers = computed(() => {
   const q = query.value.trim()
   return cabinet.cabinetPeers.filter(p => !q || matchesPerson(q, [p.remark, p.nick], [p.dept, p.ip]))
@@ -43,14 +47,14 @@ onMounted(() => { void cabinet.init() })
     </button>
 
     <h3>{{ tr('同事的文件柜') }}</h3>
-    <div class="peers">
-      <DirectoryContact
-        v-for="p in visiblePeers" :key="p.nodeId" :peer="p" :duplicate="directory.identities.has(p)"
+    <VirtualList v-if="visiblePeers.length" ref="list" class="peers" :label="tr('同事的文件柜')"
+      :items="visiblePeers" :item-key="p => p.nodeId" :row-height="contactRowHeight" v-slot="{ item: p }">
+      <DirectoryContact :peer="p" :duplicate="directory.identities.has(p)"
         :detail="p.dept" :selected="cabinet.target.kind === 'peer' && cabinet.target.peerId === p.nodeId ? 'page' : false"
         @click="cabinet.selectPeer(p.nodeId)"
       />
-      <p v-if="!visiblePeers.length">{{ query.trim() ? tr('没有匹配的同事') : tr('还没有找到支持文件柜的同事。') }}</p>
-    </div>
+    </VirtualList>
+    <p v-else>{{ query.trim() ? tr('没有匹配的同事') : tr('还没有找到支持文件柜的同事。') }}</p>
   </nav>
 </template>
 
@@ -87,9 +91,6 @@ h3 {
   color: var(--text-2);
 }
 .peers {
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   padding-inline: 8px;
 }
 p { margin: 12px 10px; color: var(--text-2); font-size: var(--font-xs); }

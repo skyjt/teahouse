@@ -86,6 +86,39 @@ try {
   verifyTextDelivery(dir)
   verifyBackupExport(dir)
 
+  // v20 的库升级时就可能含有中断的会话、发送中的消息和损坏的旧元数据。
+  const recoveryDb = new Database(':memory:')
+  for (const sql of MIGRATIONS.slice(0, 20)) recoveryDb.exec(sql)
+  recoveryDb.pragma('user_version = 20')
+  const oldMessages = new MsgRepo(recoveryDb)
+  const common = { convId: 'single:recovery', senderId: 'self', isMine: true, content: '', ts: 1 } as const
+  oldMessages.insert({ ...common, id: 'sending', kind: 'text', status: 'sending' })
+  oldMessages.insert({ ...common, id: 'other', kind: 'text', status: 'sending', isMine: false, senderId: 'peer' })
+  oldMessages.insert({ ...common, id: 'queued', kind: 'text', status: 'queued' })
+  oldMessages.insert({ ...common, id: 'broken', kind: 'system', status: 'sent', fileRef: '{旧格式' })
+  oldMessages.insert({ ...common, id: 'active', kind: 'system', status: 'sent',
+    fileRef: JSON.stringify({ screen: { v: 1, role: 'viewer', phase: 'active', requestedAt: 1, startedAt: 2 } }) })
+  applyMigrations(recoveryDb)
+  applyMigrations(recoveryDb)
+  const recovered = new MsgRepo(recoveryDb)
+  for (const [key, index] of [
+    ['resetSendingStmt', 'idx_messages_sending'],
+    ['unfinishedScreensStmt', 'idx_messages_unfinished_screens']
+  ]) {
+    const statement = Reflect.get(recovered, key) as Database.Statement
+    const plan = recoveryDb.prepare('EXPLAIN QUERY PLAN ' + statement.source).all() as { detail: string }[]
+    assert.ok(plan.some(row => row.detail.includes(index)), `启动恢复应命中部分索引 ${index}`)
+  }
+  recovered.interruptScreenRecords()
+  assert.equal(recovered.resetStaleSending(), 1)
+  assert.equal(recovered.resetStaleSending(), 0)
+  assert.equal(recovered.get('sending')!.status, 'failed')
+  assert.equal(recovered.get('other')!.status, 'sending')
+  assert.equal(recovered.get('queued')!.status, 'queued')
+  assert.equal(recovered.get('broken')!.file_ref, '{旧格式')
+  assert.equal(parseScreenRecord(recovered.get('active')!.file_ref)?.reason, 'interrupted')
+  recoveryDb.close()
+
   // 协助卡片复用系统消息，验证真实 SQLite 持久性与异常退出自愈。
   const screenDbPath = join(dir, 'screen.db')
   let screenDb = openDatabase(screenDbPath)
@@ -148,6 +181,8 @@ try {
   )
   assert.equal(messageIndexes.has('idx_messages_seq'), true, 'messages(seq) 索引应存在')
   assert.equal(messageIndexes.has('idx_messages_conv_seq'), true, 'messages(conv_id, seq) 索引应存在')
+  assert.ok(messageIndexes.has('idx_messages_sending'))
+  assert.ok(messageIndexes.has('idx_messages_unfinished_screens'))
   const transferIndexes = new Set(
     (
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'transfers'").all() as Array<{
@@ -674,17 +709,22 @@ try {
     description: '',
     announce: ''
   }
+  const previousRevision = groupRepo.revision
   groupRepo.save(largeGroupMeta)
+  assert.ok(groupRepo.revision > previousRevision, '保存群资料使头像成员索引失效')
+  const savedRevision = groupRepo.revision
   assert.equal(
     groupRepo.applyRemote({ ...meta, name: '过期改名', updatedTs: 999 }),
     false,
     'LWW：同 rev 更旧的 updatedTs 拒绝'
   )
+  assert.equal(groupRepo.revision, savedRevision, '拒绝的更新沿用原有索引')
   assert.equal(
     groupRepo.applyRemote({ ...meta, rev: 2, name: '新名', updatedTs: 1001 }),
     true,
     'LWW：更高 rev 采纳'
   )
+  assert.ok(groupRepo.revision > savedRevision, '采纳远端更新后重建头像成员索引')
   assert.equal(groupRepo.get('g-1')?.name, '新名')
   assert.equal(groupRepo.get('g-1')?.avatarHash, avatarHash, '群头像哈希应往返')
   const longDescription = '简'.repeat(LIMITS.groupDescription + 5)

@@ -36,7 +36,7 @@ import {
 } from '../../shared/pk'
 
 // 聊天用例编排（tech-design §3）：发消息 = 写库 → 网络 → 状态回推。
-// 事件出口：'message'（新消息入库）、'status'（发送状态变化）、'convs'（会话列表变化）。
+// 事件出口：'message'（新消息入库）、'status'（发送状态变化）、'conversation-changed'（会话列表变化）。
 // 不依赖 Electron —— index.ts 负责把事件桥接到窗口。
 
 export interface ChatDeps {
@@ -70,7 +70,6 @@ export class ChatService extends EventEmitter {
   >()
   private readonly outgoingNudges = new Map<string, number[]>()
   private readonly incomingNudges = new Map<string, number[]>()
-  private convsScheduled = false
 
   constructor(private readonly deps: ChatDeps) {
     super()
@@ -94,7 +93,7 @@ export class ChatService extends EventEmitter {
   openConversation(peerId: string): ConversationView {
     const convId = this.deps.convRepo.ensureSingle(peerId)
     this.deps.probe?.(peerId)
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
     const row = this.deps.convRepo.get(convId)
     return toConvView(row as ConvRow)
   }
@@ -102,7 +101,7 @@ export class ChatService extends EventEmitter {
   openGroupConversation(groupId: string): ConversationView | null {
     if (!this.deps.groupRepo?.get(groupId)?.members.includes(this.deps.selfId)) return null
     const id = this.deps.convRepo.ensureGroup(groupId)
-    this.emitConvs()
+    this.emit('conversation-changed', id)
     return toConvView(this.deps.convRepo.get(id) as ConvRow)
   }
 
@@ -129,22 +128,24 @@ export class ChatService extends EventEmitter {
       this.deps.msgRepo.updateScreen(id, record)
     }
     const row = this.deps.msgRepo.get(id)
-    if (row) this.emit(previous ? 'message-updated' : 'message', toMsgView(row))
-    this.emitConvs()
+    if (row) {
+      this.emit(previous ? 'message-updated' : 'message', toMsgView(row))
+      this.emit('conversation-changed', row.conv_id)
+    }
   }
 
   markRead(convId: string, lastSeq?: number): void {
-    if (this.deps.convRepo.markRead(convId, lastSeq)) this.emitConvs()
+    if (this.deps.convRepo.markRead(convId, lastSeq)) this.emit('conversation-changed', convId)
   }
 
   setPinned(convId: string, pinned: boolean): void {
     this.deps.convRepo.setPinned(convId, pinned)
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
   }
 
   setMuted(convId: string, muted: boolean): void {
     this.deps.convRepo.setMuted(convId, muted)
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
   }
 
   isMuted(convId: string): boolean {
@@ -156,7 +157,7 @@ export class ChatService extends EventEmitter {
   removeConversation(convId: string): void {
     this.deps.msgRepo.deleteByConv(convId)
     this.deps.convRepo.remove(convId)
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
   }
 
   private prepareText(peerId: string, text: string, replyTo?: string, format?: 'markdown') {
@@ -192,7 +193,7 @@ export class ChatService extends EventEmitter {
       replyTo
     })
     this.deps.convRepo.bump(convId, env.ts)
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
 
     void this.deps.messenger.sendUserMessage(peerId, env).then((outcome) => {
       this.applyStatus(env.id, outcome)
@@ -239,7 +240,7 @@ export class ChatService extends EventEmitter {
       status: 'sending'
     })
     this.deps.convRepo.bump(convId, env.ts)
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
 
     void this.deps.messenger.sendReliable(peerId, env).then((ok) => {
       this.applyStatus(env.id, ok ? 'sent' : 'failed')
@@ -379,7 +380,7 @@ export class ChatService extends EventEmitter {
     this.deps.convRepo.incUnread(convId)
     const row = this.deps.msgRepo.get(env.id)
     afterCommit(() => {
-      this.emitConvs()
+      this.emit('conversation-changed', convId)
       this.deferPendingRecall(env.id)
       if (row) this.emit('message', toMsgView(row))
     })
@@ -407,7 +408,7 @@ export class ChatService extends EventEmitter {
     this.deps.convRepo.incUnread(convId)
     const row = this.deps.msgRepo.get(env.id)
     if (row) this.emit('message', toMsgView(row))
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
     this.deferPendingRecall(env.id)
   }
 
@@ -526,7 +527,7 @@ export class ChatService extends EventEmitter {
     if (countUnread && inserted) this.deps.convRepo.incUnread(target.conv_id)
     const row = this.deps.msgRepo.get(tipId)
     if (row && inserted) this.emit('message', toMsgView(row))
-    this.emitConvs()
+    this.emit('conversation-changed', target.conv_id)
   }
 
   private insertSystemTip(
@@ -552,7 +553,7 @@ export class ChatService extends EventEmitter {
     if (countUnread) this.deps.convRepo.incUnread(convId)
     const row = this.deps.msgRepo.get(id)
     if (row) this.emit('message', toMsgView(row))
-    this.emitConvs()
+    this.emit('conversation-changed', convId)
     return true
   }
 
@@ -563,15 +564,6 @@ export class ChatService extends EventEmitter {
     this.deps.msgRepo.updateStatus(msgId, status)
     const event: MsgStatusEvent = { id: msgId, convId: row.conv_id, status }
     this.emit('status', event)
-  }
-
-  private emitConvs(): void {
-    if (this.convsScheduled) return
-    this.convsScheduled = true
-    queueMicrotask(() => {
-      this.convsScheduled = false
-      this.emit('convs', this.listConversations())
-    })
   }
 
   private isConversationMuted(convId: string): boolean {

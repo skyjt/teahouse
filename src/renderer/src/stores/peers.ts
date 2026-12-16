@@ -1,7 +1,17 @@
 import { tr } from '../utils/i18n'
+import { cancelWindowResume, scheduleWindowResume } from '../utils/window-attention'
 import { defineStore } from 'pinia'
 import { markRaw } from 'vue'
 import type { PeerView } from '../../../shared/ipc'
+
+function samePeer(a: PeerView, b: PeerView): boolean {
+  return a.nodeId === b.nodeId && a.nick === b.nick && a.remark === b.remark &&
+    a.company === b.company && a.dept === b.dept && a.team === b.team &&
+    a.host === b.host && a.avatar === b.avatar && a.avatarHash === b.avatarHash &&
+    a.platform === b.platform && a.ip === b.ip && a.mac === b.mac && a.online === b.online &&
+    a.lastSeen === b.lastSeen && a.ver === b.ver &&
+    a.caps.length === b.caps.length && a.caps.every((cap, i) => cap === b.caps[i])
+}
 
 // 主进程数据的只读投影（tech-design §7 状态流）
 export const usePeersStore = defineStore('peers', {
@@ -35,13 +45,38 @@ export const usePeersStore = defineStore('peers', {
     async init(): Promise<void> {
       if (this.initialized) return
       this.initialized = true
-      // IPC 每次替换整份只读快照，不为每个人的每个字段创建响应式依赖。
-      const initial = this.peers
-      window.pantry.onPeersUpdated((peers) => {
-        this.peers = markRaw(peers)
+      let received = false
+      let deferred: PeerView[] | undefined
+      const replace = (peers: PeerView[]) => {
+        const previous = this.byId
+        const next = peers.map(peer => {
+          const old = previous(peer.nodeId)
+          return old && samePeer(old, peer) ? old : peer
+        })
+        if (next.length !== this.peers.length || next.some((peer, i) => this.peers[i] !== peer)) {
+          this.peers = markRaw(next)
+        }
+      }
+      // 各窗口独立订阅。隐藏主窗时保留最新一份，不阻塞其他窗口的在线状态。
+      window.pantry.onPeersUpdated(peers => {
+        received = true
+        if (document.hidden) deferred = peers
+        else {
+          deferred = undefined
+          replace(peers)
+        }
       })
-      const peers = await window.pantry.getPeers()
-      if (this.peers === initial) this.peers = markRaw(peers)
+      const resume = () => {
+        if (!deferred) return
+        replace(deferred)
+        deferred = undefined
+      }
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) cancelWindowResume(resume)
+        else if (deferred) scheduleWindowResume(resume)
+      })
+      const initial = await window.pantry.getPeers()
+      if (!received) replace(initial)
     }
   }
 })

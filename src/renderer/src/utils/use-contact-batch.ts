@@ -1,12 +1,12 @@
 import { computed, nextTick, ref, watch } from 'vue'
 
-const batchSize = 40
+export const contactBatchSize = 40
 
 /** 对已经筛选好的完整名单分批显示，在线状态或已选项变化不重置进度。 */
 export function useContactBatch<T>(
   contacts: () => readonly T[],
   resetKey?: () => string | boolean,
-  initialSize = batchSize
+  initialSize = contactBatchSize
 ) {
   const list = ref<HTMLElement | null>(null)
   const limit = ref(initialSize)
@@ -26,7 +26,7 @@ export function useContactBatch<T>(
 
   function showMore(event?: MouseEvent): void {
     const firstNew = rows.value.length
-    limit.value += batchSize
+    limit.value += contactBatchSize
     if (event?.detail === 0 && list.value) {
       // 键盘触发时从新增的第一行继续选择，避免 Tab 跳过整批。
       void nextTick(() => {

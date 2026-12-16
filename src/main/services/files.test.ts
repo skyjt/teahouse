@@ -1,3 +1,4 @@
+import { batchConversationChanges } from './conversation-updates'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -750,8 +751,8 @@ describe('FilesService 群聊媒体', () => {
     writeFileSync(secondPath, 'two')
 
     const service = createFilesService(dir)
-    const events: ConversationView[][] = []
-    service.on('convs', (convs: ConversationView[]) => events.push(convs))
+    const events: Set<string>[] = []
+    service.on('conversation-changed', batchConversationChanges(ids => events.push(ids)))
 
     const first = service.offerPaths('node-bob', [firstPath])
     const second = service.offerPaths('node-bob', [secondPath])
@@ -759,6 +760,7 @@ describe('FilesService 群聊媒体', () => {
     expect(events).toHaveLength(0)
     await Promise.resolve()
     expect(events).toHaveLength(1)
+    expect([...events[0]]).toEqual(['single:node-bob'])
     await Promise.all([first, second])
   })
 

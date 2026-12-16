@@ -2,7 +2,7 @@
 import { nwtKey, type NwtChatSetting, type NwtMessage } from '../../../shared/nwt'
 import { messageText } from '../utils/message-text'
 import { tr } from '../utils/i18n'
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, type VNode } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { ConversationView } from '../../../shared/ipc'
 import { useNwtStore } from '../stores/nwt'
 import { usePeersStore } from '../stores/peers'
@@ -17,6 +17,8 @@ import AvatarMark from './AvatarMark.vue'
 import CompatEmoji from './CompatEmoji.vue'
 import GroupAvatar from './GroupAvatar.vue'
 import PantryIcon from './PantryIcon.vue'
+import type { VirtualListHandle } from '../utils/list-layout'
+import VirtualList from './VirtualList.vue'
 import ConversationRow from './ConversationRow.vue'
 import { isPlainEscape } from '../utils/escape'
 import { clampMenuPosition } from '../utils/menu-position'
@@ -36,11 +38,14 @@ const emit = defineEmits<{ compat: [ip: string]; native: []; focusFilter: [] }>(
 const filter = defineModel<ConversationFilter>('filter', { required: true })
 const peersStore = usePeersStore()
 const chatStore = useChatStore()
-const ordered = computed(() => orderConversations([...chatStore.visibleConvs, ...nwt.recent]))
+// 茶话间会话在快照和增量合入时已排序；仅有跨来源会话时才需要混排。
+const ordered = computed(() => nwt.recent.length
+  ? orderConversations([...chatStore.visibleConvs, ...nwt.recent])
+  : chatStore.visibleConvs)
 const lists = computed(() => conversationLists(ordered.value, conv =>
   conv.type === 'compat' ? nwt.hasDraft(nwtKey(conv.peer)) : chatStore.hasDraft(conv.id)))
 const conversations = computed(() => lists.value[filter.value])
-const list = ref<HTMLElement | null>(null)
+const list = ref<VirtualListHandle>()
 const counts = computed(() => ({ unread: lists.value.unread.length, drafts: lists.value.drafts.length }))
 const groupsStore = useGroupsStore()
 type RecentConversation = ConversationView | (typeof nwt.recent)[number]
@@ -49,26 +54,21 @@ const actionError = ref(false)
 const menuEl = ref<HTMLDivElement | null>(null)
 
 function focusFirst(): void {
-  list.value?.querySelector<HTMLButtonElement>('.conversation-row')?.focus()
+  list.value?.focusRow(0)
 }
 defineExpose({ focusFirst, counts })
 
-watch(filter, () => {
-  if (list.value) list.value.scrollTop = 0
-})
+watch(filter, () => list.value?.resetScroll())
 function showAll(): void {
   filter.value = 'all'
   void nextTick(() => emit('focusFilter'))
 }
 
 // 打开未读会话后，该行会随置读消失。若用户尚未转到输入框，让键盘留在原来那一行。
-function retainListFocus({ el }: VNode, index: number): void {
-  if (!(el instanceof HTMLElement) || !el.contains(document.activeElement)) return
+function retainListFocus(index: number): void {
   void nextTick(() => {
     if (document.activeElement !== document.body) return
-    const item = list.value?.children[index] ?? list.value?.lastElementChild
-    const row = item?.querySelector<HTMLButtonElement>('.conversation-row')
-    if (row) row.focus()
+    if (list.value) list.value.focusRow(Math.min(index, conversations.value.length - 1))
     else emit('focusFilter')
   })
 }
@@ -82,14 +82,13 @@ function onListKey(event: KeyboardEvent): void {
     return
   }
   const target = event.target
-  if (!(target instanceof HTMLButtonElement) || !list.value?.contains(target)) return
-  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+  if (!(target instanceof HTMLButtonElement)) return
+  const index = target.closest('.conv-list li')?.getAttribute('data-index')
+  if (index == null || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
   event.preventDefault()
-  const up = event.key === 'ArrowUp'
-  const item = target.closest('li')
-  const next = up ? item?.previousElementSibling : item?.nextElementSibling
-  if (!next && up) emit('focusFilter')
-  else next?.querySelector<HTMLButtonElement>('.conversation-row')?.focus()
+  const next = Number(index) + (event.key === 'ArrowUp' ? -1 : 1)
+  if (next < 0) emit('focusFilter')
+  else list.value?.focusRow(next)
 }
 
 const nickOf = computed(() => peersStore.nameOf) // 备注优先（F-DISC-9）
@@ -204,10 +203,11 @@ function confirmRemove(): void {
       <p role="status">{{ filter === 'all' ? tr('还没有会话') : filter === 'unread' ? tr('没有未读会话') : tr('还没有草稿') }}</p>
       <button v-if="filter !== 'all'" type="button" @click="showAll">{{ tr('显示全部会话') }}</button>
     </div>
-    <ul v-else ref="list" class="conv-list" :aria-label="tr('最近会话')">
-      <li v-for="({ conv, draft }, index) in conversations" :key="conv.id"
-        :class="{ 'after-pinned': !conv.pinned && conversations[index - 1]?.conv.pinned }"
-        @vue:before-unmount="retainListFocus($event, index)">
+    <VirtualList v-else ref="list" class="conv-list" :label="tr('最近会话')"
+      :items="conversations" :item-key="row => row.conv.id" :row-height="64"
+      @focus-removed="retainListFocus">
+      <template #default="{ item: { conv, draft }, index }">
+        <span v-if="!conv.pinned && conversations[index - 1]?.conv.pinned" class="after-pinned" />
         <NwtPeerRow
           v-if="conv.type === 'compat'"
           compact-source
@@ -262,8 +262,8 @@ function confirmRemove(): void {
             <span v-else>{{ part.text }}</span>
           </template>
         </ConversationRow>
-      </li>
-    </ul>
+      </template>
+    </VirtualList>
     <div
       v-if="menu"
       ref="menuEl"
@@ -326,15 +326,10 @@ function confirmRemove(): void {
 .placeholder button { padding: 0 10px; }
 .conv-list {
   --chat-list-name-size: var(--font-md);
-  list-style: none;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   flex: 1;
   padding-bottom: 10px;
 }
-.after-pinned { position: relative; }
-.after-pinned::before {
-  content: '';
+.after-pinned {
   position: absolute;
   inset: 0 12px auto;
   pointer-events: none;

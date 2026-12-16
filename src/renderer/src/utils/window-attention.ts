@@ -9,3 +9,24 @@ export function isWindowAttended(
 ): boolean {
   return doc.visibilityState === 'visible' && doc.hasFocus()
 }
+
+// 恢复时通讯录、聊天区和会话推送可能在不同事件中到达。跟下一批会话一起交给
+// Vue 更新；没有会话变化时也在首帧前恢复。队列只属于当前渲染窗口。
+const pending = new Set<() => void>()
+
+export function scheduleWindowResume(update: () => void): void {
+  const first = !pending.size
+  pending.add(update)
+  if (first) window.requestAnimationFrame(flushWindowResume)
+}
+
+export function cancelWindowResume(update: () => void): void {
+  pending.delete(update)
+}
+
+export function flushWindowResume(): void {
+  if (!pending.size || document.hidden) return
+  const batch = [...pending]
+  pending.clear()
+  for (const update of batch) update()
+}

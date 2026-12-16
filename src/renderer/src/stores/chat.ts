@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
-import { shallowReactive } from 'vue'
+import { markRaw, shallowReactive } from 'vue'
+import { patchConversations, subscribeConversations } from '../utils/conversation-updates'
 import type {
   ConversationView,
   ForwardResult,
@@ -7,10 +8,11 @@ import type {
   MessageView,
   NudgeEvent,
   NudgeResult,
+  SettingsView,
   TableTextMeta
 } from '../../../shared/ipc'
 import type { PkGame } from '../../../shared/pk'
-import { isWindowAttended } from '../utils/window-attention'
+import { flushWindowResume, isWindowAttended } from '../utils/window-attention'
 import { createConversationDrafts } from '../utils/conversation-drafts'
 
 // 主进程聊天数据的投影 + 乐观更新（tech-design §7 状态流）
@@ -136,8 +138,9 @@ export const useChatStore = defineStore('chat', {
   }),
   getters: {
     hasDraft: state => state.drafts.has,
-    activeConv(state): ConversationView | null {
-      return state.convs.find((c) => c.id === state.activeConvId) ?? null
+    conversationsById: state => new Map(state.convs.map(row => [row.id, row])),
+    activeConv(): ConversationView | null {
+      return this.activeConvId ? this.conversationsById.get(this.activeConvId) ?? null : null
     },
     activeMessages(state): MessageView[] {
       return state.activeConvId ? (state.messages[state.activeConvId] ?? []) : []
@@ -153,26 +156,20 @@ export const useChatStore = defineStore('chat', {
     }
   },
   actions: {
+    setSelfProfile(nodeId: string, settings: Pick<SettingsView, 'nick' | 'avatar' | 'avatarHash'>): void {
+      this.selfId = nodeId
+      this.selfNick = settings.nick
+      this.selfAvatar = settings.avatar
+      this.selfAvatarHash = settings.avatarHash
+    },
+
     async init(showChat?: () => void): Promise<void> {
       if (this.initialized) return
       this.initialized = true
-      this.convs = await window.pantry.listConversations()
-      this.selfId = (await window.pantry.getAppInfo()).nodeId
-      // 自己的昵称/头像（群成员列表里显示「昵称（我）」+ 真实头像，决议 #83）
-      const selfSettings = await window.pantry.getSettings()
-      if (selfSettings) {
-        this.selfNick = selfSettings.nick
-        this.selfAvatar = selfSettings.avatar
-        this.selfAvatarHash = selfSettings.avatarHash
-      }
-      window.pantry.onSettingsUpdated((next) => {
-        this.selfNick = next.nick
-        this.selfAvatar = next.avatar
-        this.selfAvatarHash = next.avatarHash
-      })
-
-      window.pantry.onConvsUpdated((convs) => {
-        this.convs = convs
+      const initial = subscribeConversations(window.pantry, update => {
+        if ('rows' in update) this.convs = markRaw(update.rows.map(row => shallowReactive(row)))
+        else this.convs = patchConversations(this.convs, this.conversationsById, update.changed, update.removed)
+        flushWindowResume()
       })
       window.pantry.onMsgNew((msg) => {
         // 首次打开可能还没有缓存。此时也必须合并读取期间送达的消息。
@@ -223,6 +220,7 @@ export const useChatStore = defineStore('chat', {
         })
       })
       window.pantry.onCaptured((message) => this.pushOwn(message))
+      await initial
     },
 
     reportVisibleTail(id: string | null, seq: number | null): void {
@@ -309,7 +307,7 @@ export const useChatStore = defineStore('chat', {
       const ctx = cached ? undefined : await window.pantry.getMessageContext(convId, seq)
       const match = cached ?? ctx?.find(m => m.id === msgId)
       if (run !== navigationRun || !current() || !match || match.convId !== convId || match.status === 'recalled') return false
-      let conv = this.convs.find(c => c.id === convId)
+      let conv = this.conversationsById.get(convId)
       const single = convId.startsWith('single:')
       if (!conv || (single && this.activeConvId !== convId)) {
         const restored = await window.pantry.openConversation(convId.slice(single ? 7 : 6), single ? 'single' : 'group')
@@ -507,9 +505,7 @@ export const useChatStore = defineStore('chat', {
     },
 
     upsertConversation(conv: ConversationView): void {
-      const index = this.convs.findIndex((item) => item.id === conv.id)
-      if (index >= 0) this.convs[index] = conv
-      else this.convs = [conv, ...this.convs]
+      this.convs = patchConversations(this.convs, this.conversationsById, [conv], [])
     },
 
     async pinConversation(convId: string, pinned: boolean): Promise<void> {

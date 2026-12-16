@@ -78,6 +78,7 @@ export function textParts(text: string, mentions?: readonly GroupMentionLink[]):
     if (offset < text.length) parts.push(...textParts(text.slice(offset)))
     return parts
   }
+  if (!text.includes('://')) return [{ text, url: '' }]
   const parts: TextPart[] = []
   let last = 0
   for (const match of text.matchAll(URL_RE)) {

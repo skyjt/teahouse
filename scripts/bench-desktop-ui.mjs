@@ -20,6 +20,8 @@ const db = join(profile, 'data/db/chat.db')
 let child, closed, nextId = 0
 const sockets = new Set()
 const results = { viewport: null, samples: {}, screenshots: [], messages: [50, 300], contacts: 180 }
+const directoryHeadings = 1 + 6 + 18 // company, departments and teams
+const expandedRows = results.contacts + directoryHeadings
 const yieldTask = 'new Promise(resolve => setTimeout(resolve, 16))'
 const peerSink = createSocket('udp4')
 
@@ -161,9 +163,25 @@ async function typing(p, count) {
   console.log(`measured ${count} message rows`)
 }
 async function directory(p) {
+  // Walk the actual viewport before timing. All 180 contacts must remain reachable.
+  const contacts = await p.eval(`(async()=>{
+    const list=document.querySelector('.tree'), names=new Set()
+    const frame=()=>new Promise(r=>requestAnimationFrame(r))
+    const step=list.clientHeight, max=list.scrollHeight-step
+    if(!step) throw Error('empty directory viewport')
+    for(let y=0; y<max+step; y+=step){
+      list.scrollTop=Math.min(y,max)
+      await frame(); await frame()
+      list.querySelectorAll('.tree-row.peer .peer-name').forEach(el=>names.add(el.textContent))
+    }
+    list.scrollTop=0
+    await frame(); await frame()
+    return names.size
+  })()`)
+  assert.equal(contacts, results.contacts, 'all contacts must be reachable')
   results.samples.teamToggle = await p.eval(`(async()=>{
     const team=[...document.querySelectorAll('button.tree-row.group')].find(el=>el.textContent.includes('小组 1'))
-    const visible=()=>[...document.querySelectorAll('.tree-row.peer')].filter(el=>el.getClientRects().length).length
+    const visible=()=>Number(team.closest('li').getAttribute('aria-setsize'))-${directoryHeadings}
     if(!team || team.getAttribute('aria-expanded')!=='true') throw Error('fixture tree is not expanded')
     const runs=[]
     for(let round=0;round<19;round++){
@@ -214,7 +232,7 @@ try {
 }
 
 async function exerciseWorkspace(p) {
-  await until(() => p.eval(`document.querySelectorAll('.conv-list .conv').length===12`), 'conversations')
+  await until(() => p.eval(`!!document.querySelector('.conv-list li[aria-setsize="12"] .conv')`), 'conversations')
   console.log('opening fixture chat')
   await p.eval("document.querySelector('.conv-list .conv').click()")
   await until(() => p.eval("document.querySelectorAll('.msgs .row').length===50"), 'first message page')
@@ -237,7 +255,7 @@ async function exerciseWorkspace(p) {
   await until(() => p.eval(`document.querySelector('.msgs .row:last-of-type')?.textContent.includes('isolation-fixture-message') || [...document.querySelectorAll('.msgs .bubble')].at(-1)?.textContent.includes('isolation-fixture-message')`), 'new message reflected in timeline')
   await p.eval("window.pantry.saveAppSettings({theme:'light'})")
   await p.eval("document.querySelector('button[aria-label=\"通讯录\"]').click()")
-  await until(() => p.eval("document.querySelectorAll('.tree-row.peer').length===180"), 'address book')
+  await until(() => p.eval(`!!document.querySelector('.tree li[aria-setsize="${expandedRows}"] .peer')`), 'address book')
   await directory(p)
   assert.equal(await p.eval(`(async()=>{
     const root=document.querySelector('.tree-row.group')
@@ -245,7 +263,7 @@ async function exerciseWorkspace(p) {
     team().click(); await Promise.resolve()
     root.click(); await Promise.resolve(); root.click(); await Promise.resolve()
     if(team().getAttribute('aria-expanded')!=='false') return false
-    team().click(); await Promise.resolve(); return document.querySelectorAll('.tree-row.peer').length===180
+    team().click(); await Promise.resolve(); return team().closest('li').getAttribute('aria-setsize')==='${expandedRows}'
   })()`), true, 'nested collapse state must survive closing and reopening an ancestor')
   await p.eval("document.querySelector('.tree-row.peer').click()")
   await p.shot('contacts')

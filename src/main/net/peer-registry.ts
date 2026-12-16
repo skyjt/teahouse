@@ -14,10 +14,12 @@ export interface PeerRecord {
 
 /**
  * 节点表（内存态）。SQLite 持久化（F-DISC-7 联系人持久保留）随存储层落地。
- * 事件：'updated'（任何可见变化后触发一次，监听方自行节流）。
+ * 事件：'updated'（可见变化，监听方自行节流）、'online'（新上线）、'profile-changed'（在线资料更新）。
  */
 export class PeerRegistry extends EventEmitter {
   private readonly peers = new Map<string, PeerRecord>()
+  private readonly active = new Map<string, PeerRecord>()
+  private readonly pendingWrites = new Set<PeerRecord>()
   private readonly profileTimes = new Map<string, number>()
   private readonly profileConfirmationOnly = new Set<string>()
 
@@ -51,6 +53,8 @@ export class PeerRegistry extends EventEmitter {
       if (!profile) return null // 没见过又没带资料的节点，等它的 entry/alive
       const record: PeerRecord = { profile, ip, udpPort, lastSeen: now, online: true }
       this.peers.set(nodeId, record)
+      this.active.set(nodeId, record)
+      this.pendingWrites.add(record)
       if (profileTs !== undefined) this.profileTimes.set(nodeId, profileTs)
       this.emit('updated')
       this.emit('online', nodeId) // 新节点即在线：触发补发等待者（messenger）
@@ -89,11 +93,21 @@ export class PeerRegistry extends EventEmitter {
       if (profileTs !== undefined) this.profileTimes.set(nodeId, profileTs)
     }
     existing.lastSeen = now
+    this.pendingWrites.add(existing)
 
+    if (cameOnline) this.active.set(nodeId, existing)
     if (changed) this.emit('updated')
     // 放在所有字段更新之后：emit 是同步的，监听者（messenger 补发）要拿到最新地址（§7.2）
     if (cameOnline) this.emit('online', nodeId)
+    else if (changed) this.emit('profile-changed', nodeId)
     return existing
+  }
+
+  /** 同步事务成功后才清空。静默心跳更新的 lastSeen 也会随下次落库或退出写入。 */
+  flushChanges(save: (records: PeerRecord[]) => void): void {
+    if (!this.pendingWrites.size) return
+    save([...this.pendingWrites])
+    this.pendingWrites.clear()
   }
 
   get(nodeId: string): PeerRecord | undefined {
@@ -109,6 +123,7 @@ export class PeerRegistry extends EventEmitter {
     const record = this.peers.get(nodeId)
     if (record && record.online) {
       record.online = false
+      this.active.delete(nodeId)
       this.emit('updated')
     }
   }
@@ -120,6 +135,7 @@ export class PeerRegistry extends EventEmitter {
     for (const record of this.peers.values()) {
       if (record.online && (offlineAfterMs === 0 || now - record.lastSeen > offlineAfterMs)) {
         record.online = false
+        this.active.delete(record.profile.nodeId)
         changed = true
       }
     }
@@ -127,11 +143,12 @@ export class PeerRegistry extends EventEmitter {
   }
 
   onlineCount(): number {
-    let n = 0
-    for (const record of this.peers.values()) {
-      if (record.online) n += 1
-    }
-    return n
+    return this.active.size
+  }
+
+  /** 分包发送沿用同一个游标。离线删除不会跳过下一项，新上线的记录追加到末尾。 */
+  onlinePeers(): IterableIterator<PeerRecord> {
+    return this.active.values()
   }
 
   /** 在线优先，再按昵称排序（通讯录展示顺序的最小实现） */

@@ -83,6 +83,37 @@ function view(onResize?: (el: HTMLElement) => void) {
   }
 }
 
+it('重复测得相同的遮挡高度不重写样式，输入栏收起后同步新高度', () => {
+  const scope = effectScope()
+  scopes.push(scope)
+  let resize!: () => void
+  let bottom = 556
+  const pane = { getBoundingClientRect: () => ({ bottom: 640 }) }
+  const body = { parentElement: pane, getBoundingClientRect: () => ({ bottom }) }
+  const values = new Map<string, string>()
+  const setProperty = vi.fn((name: string, value: string) => values.set(name, value))
+  const el = Object.assign(new EventTarget(), {
+    parentElement: body, clientHeight: 400, scrollHeight: 400, scrollTop: 0,
+    style: { getPropertyValue: (name: string) => values.get(name), setProperty }
+  }) as unknown as HTMLElement
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: ResizeObserverCallback) {
+      resize = () => callback([{ target: body } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
+    }
+    observe = vi.fn()
+    disconnect = vi.fn()
+  })
+  scope.run(() => useChatViewport(shallowRef(el), shallowRef(el), () => true))
+  resize()
+  expect(setProperty).toHaveBeenCalledOnce()
+  expect(values.get('--chat-overlap')).toBe('84px')
+  bottom = 586
+  resize()
+  resize()
+  expect(setProperty).toHaveBeenCalledTimes(2)
+  expect(values.get('--chat-overlap')).toBe('54px')
+})
+
 it('窗体缩小或输入框加高后仍显示末条，密度变化也继续贴底，离开后释放监听', async () => {
   const h = view()
   expect(h.observe).toHaveBeenCalledTimes(2)

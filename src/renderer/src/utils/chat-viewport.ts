@@ -41,7 +41,8 @@ export function useChatViewport(
     const syncOverlap = () => {
       if (!body || !pane) return
       const overlap = Math.max(0, pane.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom)
-      el.style.setProperty('--chat-overlap', overlap + 'px')
+      const value = overlap + 'px'
+      if (el.style.getPropertyValue('--chat-overlap') !== value) el.style.setProperty('--chat-overlap', value)
     }
     syncOverlap()
     let position: ReturnType<typeof readingPosition>

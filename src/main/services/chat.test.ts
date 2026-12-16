@@ -1,3 +1,4 @@
+import { batchConversationChanges } from './conversation-updates'
 import type { ScreenRecord, ScreenState } from '../../shared/remote-view'
 import { screenRecordText } from '../../i18n/messages'
 import { EventEmitter } from 'node:events'
@@ -150,7 +151,7 @@ describe('ChatService 会话设置', () => {
       messenger: new FakeMessenger() as unknown as Messenger
     })
     const updated = vi.fn()
-    chat.on('convs', updated)
+    chat.on('conversation-changed', batchConversationChanges(updated))
     chat.markRead('single:node-peer', 11)
     await Promise.resolve()
     expect(convRepo.markRead).toHaveBeenCalledWith('single:node-peer', 11)
@@ -170,8 +171,8 @@ describe('ChatService 会话设置', () => {
       msgRepo: new FakeMsgRepo() as unknown as MsgRepo,
       messenger: new FakeMessenger() as unknown as Messenger
     })
-    const events: ConversationView[][] = []
-    chat.on('convs', (convs: ConversationView[]) => events.push(convs))
+    const events: Set<string>[] = []
+    chat.on('conversation-changed', batchConversationChanges(ids => events.push(ids)))
 
     chat.sendText('node-a', '第一条')
     chat.sendText('node-b', '第二条')
@@ -179,6 +180,7 @@ describe('ChatService 会话设置', () => {
     expect(events).toHaveLength(0)
     await Promise.resolve()
     expect(events).toHaveLength(1)
+    expect([...events[0]]).toEqual(['single:node-a', 'single:node-b'])
   })
 
   it('可直接查询单个会话的免打扰状态', () => {

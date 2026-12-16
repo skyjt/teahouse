@@ -20,6 +20,50 @@ function profile(nodeId: string, nick: string, profileRev = 1): Profile {
 }
 
 describe('PeerRegistry 节点状态', () => {
+  it('在线索引和计数随上下线和断网同步，在线资料变化单独通知一次', () => {
+    const registry = new PeerRegistry('self')
+    const changed = vi.fn()
+    registry.on('profile-changed', changed)
+    registry.on('online', (id: string) => {
+      expect([...registry.onlinePeers()]).toContain(registry.get(id))
+    })
+    registry.touch('a', '127.0.0.1', 1, profile('a', 'A'))
+    registry.touch('a', '127.0.0.1', 1, profile('a', 'A'))
+    registry.touch('a', '127.0.0.1', 1, profile('a', '新昵称', 2))
+    registry.touch('a', '127.0.0.1', 1, profile('a', '旧昵称'))
+    registry.touch('b', '127.0.0.1', 2, profile('b', 'B'))
+    expect(registry.onlineCount()).toBe(2)
+    registry.markOffline('a')
+    expect([...registry.onlinePeers()]).toEqual([registry.get('b')])
+    registry.touch('a', '127.0.0.1', 3, profile('a', 'A', 3))
+    expect(changed.mock.calls).toEqual([['a']])
+    expect(registry.onlineCount()).toBe(2)
+    registry.sweep(0)
+    expect(registry.onlineCount()).toBe(0)
+    expect([...registry.onlinePeers()]).toEqual([])
+  })
+
+  it('合并同一节点的写入，失败后保留最新值，静默心跳也能落库', () => {
+    const registry = new PeerRegistry('self')
+    const save = vi.fn()
+    registry.seed([{ profile: profile('b', 'B'), ip: '127.0.0.1', udpPort: 2, lastSeen: 0, online: true }])
+    registry.flushChanges(save)
+    expect(save).not.toHaveBeenCalled()
+    registry.touch('a', '127.0.0.1', 1, profile('a', 'A'))
+    expect(() => registry.flushChanges(() => { throw new Error('write') })).toThrow('write')
+    registry.touch('a', '127.0.0.1', 1, profile('a', '新版', 2))
+    registry.flushChanges(save)
+    expect(save.mock.calls[0][0]).toEqual([registry.get('a')])
+    expect(save.mock.calls[0][0][0].profile.nick).toBe('新版')
+    registry.touch('a', '127.0.0.2', 3)
+    registry.flushChanges(save)
+    expect(save).toHaveBeenCalledTimes(1)
+    registry.touch('a', '127.0.0.1', 1)
+    registry.markOffline('a')
+    registry.flushChanges(save)
+    expect(save.mock.calls[1][0]).toEqual([registry.get('a')])
+  })
+
   it('seed 跳过自己和已有节点，并以离线态导入历史联系人', () => {
     const registry = new PeerRegistry('node-self')
     const updated = vi.fn()

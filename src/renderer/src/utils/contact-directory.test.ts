@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PeerView } from '../../../shared/ipc'
-import { buildContactDirectory } from './contact-directory'
+import { buildContactDirectory, directoryRows } from './contact-directory'
 
 function peer(nodeId: string, company: string, dept = '', team = '', online = false): PeerView {
   return {
@@ -73,5 +73,40 @@ describe('buildContactDirectory', () => {
     ])
     expect(roots[0].groups[0].key).toBe(JSON.stringify(['a', 'x']))
     expect(roots[0].groups[0].key).not.toBe(roots[1].key)
+  })
+})
+
+describe('directoryRows', () => {
+  it('先列直属成员和显示更多，再列子组。折叠上级后仍记得下级状态和分批进度', () => {
+    const people = Array.from({ length: 81 }, (_, i) => peer(String(i), 'A'))
+    const roots = buildContactDirectory([...people, peer('nested', 'A', 'B', 'C')], 'en', 'Ungrouped')
+    const company = roots[0]
+    const team = company.groups[0].groups[0]
+    const collapsed = new Set<string>()
+    const limits = new Map<string, number>()
+    const rows = () => directoryRows(roots, collapsed, limits, 40)
+    expect(rows().slice(40).map(r => r.kind)).toEqual(['peer', 'more', 'group', 'group', 'peer'])
+    expect(rows()[41]).toMatchObject({ kind: 'more', remaining: 41 })
+    limits.set(company.key, 80)
+    collapsed.add(team.key)
+    collapsed.add(company.key)
+    expect(rows()).toHaveLength(1)
+    collapsed.delete(company.key)
+    expect(rows()[81]).toMatchObject({ kind: 'more', remaining: 1 })
+    expect(rows().at(-1)).toMatchObject({ kind: 'group', expanded: false })
+    collapsed.clear()
+    limits.set(company.key, 120)
+    const all = rows()
+    expect(all.filter(r => r.kind === 'peer')).toHaveLength(82)
+    expect(all.some(r => r.kind === 'more')).toBe(false)
+    expect(new Set(all.map(r => r.key)).size).toBe(all.length)
+  })
+
+  it('按组限制人数，不会把整个通讯录截到第一批', () => {
+    const people = Array.from({ length: 1000 }, (_, i) =>
+      peer(String(i), 'A', String(Math.floor(i / 50)), String(Math.floor(i / 10))))
+    const rows = directoryRows(buildContactDirectory(people, 'en', 'Ungrouped'), new Set(), new Map(), 40)
+    expect(rows.filter(r => r.kind === 'peer')).toHaveLength(1000)
+    expect(rows.filter(r => r.kind === 'group')).toHaveLength(121)
   })
 })

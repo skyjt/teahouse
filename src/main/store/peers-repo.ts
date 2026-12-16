@@ -3,7 +3,7 @@ import type { Platform, Profile } from '../../shared/protocol'
 import type { PeerRecord } from '../net/peer-registry'
 
 // 联系人持久化（F-DISC-7 历史联系人持久保留）。
-// 写入：registry 变化时整表 upsert（≤1000 行事务内毫秒级）；
+// 写入：registry 合并上次落库以来触达的联系人，在同一事务内 upsert；
 // 读取：启动时全量载入，以离线态种回 registry。
 
 interface PeerRow {

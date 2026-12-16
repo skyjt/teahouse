@@ -23,6 +23,12 @@ export default defineConfig({
       // Keep the native contact keys shared by the main window and lazy chat panes
       // outside the App.vue facade so all five window entry points stay independent.
       rollupOptions: { output: { onlyExplicitManualChunks: true, manualChunks(id) {
+        // The lazy contacts and cabinet views also use the main list and its menu placement.
+        // Keep shared exports out of the App.vue entry so it remains an independent window root.
+        if (id.includes('/components/ListHeading.vue') || id.includes('/components/VirtualList.vue') ||
+            id.endsWith('/utils/list-layout.ts') || id.endsWith('/utils/menu-position.ts') ||
+            id.endsWith('/stores/cabinet.ts') || id.endsWith('/utils/share-browser.ts') ||
+            id.endsWith('/shared/share-sort.ts')) return 'main-list'
         if (id.includes('/components/GroupAvatar.vue') || id.includes('/components/GroupMemberIdentity.vue')) return 'group-avatar'
         if (id.includes('/components/ConversationRow.vue') || id.includes('/components/UnreadBadge.vue')) return 'conversation-row'
         // The native directory and the lazy compatible group share rows and pagination.
@@ -35,7 +41,7 @@ export default defineConfig({
             id.includes('/components/ChatComposer.vue') || id.includes('/components/ChatCaptureButton.vue') ||
             id.endsWith('/utils/use-menu-dismiss.ts')) return 'chat-navigation'
         // HistorySearch and the main conversation view share stores and thumbnail state.
-        if (/\/src\/renderer\/src\/(stores\/(chat|groups|peers)|utils\/window-attention|directives\/cached-image)\.ts$/.test(id)) return 'chat-state'
+        if (/\/src\/renderer\/src\/(stores\/(chat|groups|peers)|utils\/(window-attention|conversation-list|conversation-updates)|directives\/cached-image)\.ts$/.test(id)) return 'chat-state'
         if (id.endsWith('/src/renderer/src/stores/nwt.ts') || id.endsWith('/utils/nwt-snapshot.ts')) return 'nwt-contacts'
         // Both store chunks own draft state and must not depend on the App.vue entry.
         if (id.endsWith('/utils/conversation-drafts.ts')) return 'conversation-drafts'

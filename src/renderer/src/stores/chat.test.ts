@@ -702,7 +702,7 @@ describe('未读置读需窗口可见且聚焦（决议 #220）', () => {
         if (event === 'focus') focusHandler = handler
       }),
       pantry: {
-        listConversations: vi.fn().mockResolvedValue([]),
+        conversationSnapshot: vi.fn().mockResolvedValue({ revision: 0, rows: [] }),
         getAppInfo: vi.fn().mockResolvedValue({ nodeId: 'node-self' }),
         getSettings: vi.fn().mockResolvedValue(null),
         onSettingsUpdated: vi.fn(),
@@ -727,6 +727,19 @@ describe('未读置读需窗口可见且聚焦（决议 #220）', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('启动沿用窗口资料，加载会话不重复读取或覆盖刚更新的昵称和头像', async () => {
+    stubEnv({ visibilityState: 'visible', focused: true })
+    const store = useChatStore()
+    store.setSelfProfile('self', { nick: '旧昵称', avatar: 1, avatarHash: '' })
+    const initial = store.init()
+    store.setSelfProfile('self', { nick: '新昵称', avatar: -1, avatarHash: 'a'.repeat(64) })
+    await initial
+    expect(store).toMatchObject({ selfId: 'self', selfNick: '新昵称', selfAvatar: -1, selfAvatarHash: 'a'.repeat(64) })
+    expect(window.pantry.getSettings).not.toHaveBeenCalled()
+    expect(window.pantry.getAppInfo).not.toHaveBeenCalled()
+    expect(window.pantry.onSettingsUpdated).not.toHaveBeenCalled()
   })
 
   it('卡片更新原位合并，不追加消息或改动未读/滚动；缺失记录不回灌', async () => {

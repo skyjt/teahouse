@@ -11,8 +11,17 @@ export function nextConversationFilter(current: string, key: string, open: boole
   if (open && key === 'End') return conversationFilters[length - 1]
 }
 
-export function orderConversations<T extends { pinned: boolean; lastTs: number }>(rows: T[]): T[] {
-  return rows.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastTs - a.lastTs)
+interface ConversationOrder {
+  pinned: boolean
+  lastTs: number
+}
+
+export function compareConversations(a: ConversationOrder, b: ConversationOrder): number {
+  return Number(b.pinned) - Number(a.pinned) || b.lastTs - a.lastTs
+}
+
+export function orderConversations<T extends ConversationOrder>(rows: T[]): T[] {
+  return rows.sort(compareConversations)
 }
 
 // 只对可见会话分组，保留原排序。未读和草稿可以重叠，计数单位都是会话。
@@ -20,7 +29,8 @@ export function conversationLists<T extends { unread: number }>(ordered: T[], ha
   const all = ordered.map(conv => ({ conv, draft: hasDraft(conv) }))
   return {
     all,
-    unread: all.filter(row => row.conv.unread > 0),
+    // 由未读筛选和计数各自订阅，未读数改变时不必重建每行的草稿状态。
+    get unread() { return all.filter(row => row.conv.unread > 0) },
     drafts: all.filter(row => row.draft)
   }
 }

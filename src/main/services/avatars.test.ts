@@ -86,6 +86,7 @@ class FakeRegistry extends EventEmitter {
 }
 
 class FakeGroupRepo {
+  revision = 0
   readonly rows = new Map<string, GroupMeta>()
   get(id: string): GroupMeta | undefined {
     return this.rows.get(id)
@@ -100,6 +101,52 @@ function waitFor(predicate: () => boolean, timeout = 1000) {
 }
 
 describe('AvatarService', () => {
+  it('集中上线复用群索引和同一哈希的本地检查，成员变更与导入后重建', async () => {
+    const registry = new FakeRegistry()
+    const groups = new FakeGroupRepo()
+    const messenger = new FakeMessenger()
+    const hash = 'a'.repeat(64)
+    const group: GroupMeta = {
+      groupId: 'g', name: '测试群', members: ['self', 'a', 'b'], rev: 1,
+      updatedBy: 'self', updatedTs: 1, creatorIp: '', creatorId: 'self', ownerId: 'self',
+      adminIds: [], avatarHash: hash, adminSecretHash: '', adminHint: '', description: '', announce: ''
+    }
+    groups.rows.set('g', group)
+    groups.rows.set('other', { ...group, groupId: 'other', members: ['a'], avatarHash: 'c'.repeat(64) })
+    groups.rows.set('default', { ...group, groupId: 'default', avatarHash: '' })
+    const list = vi.spyOn(groups, 'list')
+    const has = vi.fn(async () => true)
+    const service = new AvatarService({
+      selfId: 'self', registry: registry as unknown as PeerRegistry,
+      messenger: messenger as unknown as Messenger, groupRepo: groups as unknown as GroupRepo,
+      store: { has } as unknown as AvatarStore, getSelfProfile: () => profile('self')
+    })
+    for (const id of ['a', 'b', 'c']) {
+      registry.put(id, undefined)
+      registry.emit('online', id)
+    }
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(has.mock.calls).toEqual([[hash]])
+    group.members = ['self', 'c']
+    group.avatarHash = 'b'.repeat(64)
+    groups.revision++
+    registry.emit('online', 'a')
+    expect(has).toHaveBeenCalledTimes(1)
+    registry.emit('online', 'c')
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(has).toHaveBeenLastCalledWith(group.avatarHash)
+    group.members = ['a', 'b']
+    service.ensureAll()
+    registry.emit('online', 'c')
+    expect(list).toHaveBeenCalledTimes(3)
+    expect(has).toHaveBeenCalledTimes(2)
+    registry.put('a', 'd'.repeat(64))
+    has.mockResolvedValueOnce(false)
+    registry.emit('profile-changed', 'a')
+    await waitFor(() => messenger.sent.length === 1)
+    expect(messenger.sent[0]).toMatchObject({ peerId: 'a', env: { payload: { op: 'get', hash: 'd'.repeat(64) } } })
+  })
+
   it('联系人头像按哈希去重请求，离线恢复上线后重试并通知就绪', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pantry-avatar-net-'))
     try {

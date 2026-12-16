@@ -27,9 +27,6 @@ const props = defineProps<{
   nextMsg?: MessageView
   prevTs: number | null
   isGroupConv: boolean
-  senderName: string
-  senderAvatar: number
-  senderAvatarHash: string
   highlighted: boolean
   canSendPk: boolean
   pkDisabledReason: string
@@ -104,6 +101,9 @@ function revealSystemTarget(): void {
 }
 
 const peersStore = usePeersStore()
+// 只有显示群发送者的行才订阅通讯录，单聊恢复在线状态时无需重新遍历整页消息。
+const sender = computed(() => peersStore.byId(props.msg.senderId))
+const senderName = computed(() => peersStore.nameOf(props.msg.senderId))
 const chatStore = useChatStore()
 const historicalReply = ref<MessageView | null>()
 
@@ -170,13 +170,13 @@ const replyMeta = computed((): ReplyMeta => {
     <AvatarMark
       v-if="showGroupSender"
       class="msg-avatar"
-      :avatar="props.senderAvatar"
-      :avatar-hash="props.senderAvatarHash"
-      :name="props.senderName"
+      :avatar="sender?.avatar ?? -1"
+      :avatar-hash="sender?.avatarHash ?? ''"
+      :name="senderName"
     />
     <span class="message-stack" :class="{ 'file-stack': props.msg.kind === 'file' }">
       <button v-if="showGroupSender" type="button" class="sender"
-        :title="tr('与{0}私聊', { 0: props.senderName })" @click="emit('chat', props.msg.senderId)">{{ props.senderName }}</button>
+        :title="tr('与{0}私聊', { 0: senderName })" @click="emit('chat', props.msg.senderId)">{{ senderName }}</button>
       <ScreenHistoryCard v-if="props.msg.screenRef" :record="props.msg.screenRef" />
       <FileCard
         v-else-if="props.msg.kind === 'file'"

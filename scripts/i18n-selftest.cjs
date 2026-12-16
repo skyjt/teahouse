@@ -136,7 +136,9 @@ async function run() {
     // 英文标题宽度不同，切换页签时标题、搜索和首行的起点仍应固定。
     const listLayout = async label => {
       await main.webContents.executeJavaScript(`document.querySelector('.rail-btn[data-label="${label}"]').click()`)
-      await waitFor(main, `document.querySelector('.list-home h2')?.textContent.trim() === '${label}'`)
+      // 通讯录按需加载，标题会先于列表出现。等首行挂载后再测量位置。
+      await waitFor(main, `document.querySelector('.list-home h2')?.textContent.trim() === '${label}' &&
+        !!document.querySelector('.list-home .tree-row')`)
       return main.webContents.executeJavaScript(`(() => {
         const rect = selector => document.querySelector('.list-home ' + selector).getBoundingClientRect()
         const title = rect('h2'), search = rect('.n-input'), first = rect('.tree-row')

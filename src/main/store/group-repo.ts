@@ -92,6 +92,7 @@ function normalizeMeta(meta: GroupMeta): GroupMeta {
 }
 
 export class GroupRepo {
+  private saveCount = 0
   private readonly upsertStmt: DatabaseT.Statement
   private readonly getStmt: DatabaseT.Statement
   private readonly listStmt: DatabaseT.Statement
@@ -128,6 +129,12 @@ export class GroupRepo {
       members: JSON.stringify(normalized.members),
       adminIds: JSON.stringify(normalized.adminIds)
     })
+    this.saveCount++
+  }
+
+  /** 仅在当前进程中用于判断群成员索引是否需要重建。 */
+  get revision(): number {
+    return this.saveCount
   }
 
   get(groupId: string): GroupMeta | undefined {

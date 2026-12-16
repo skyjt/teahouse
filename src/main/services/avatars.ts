@@ -36,6 +36,9 @@ interface PendingRequest {
 /** 自定义头像按需获取与授权服务；图片正文只记录哈希、字节数等元数据。 */
 export class AvatarService extends EventEmitter {
   private readonly pending = new Map<string, PendingRequest>()
+  private readonly checking = new Map<string, Promise<boolean>>()
+  private readonly groupsByMember = new Map<string, { groupId: string; hash: string }[]>()
+  private indexedRevision = -1
 
   constructor(private readonly deps: AvatarServiceDeps) {
     super()
@@ -48,17 +51,45 @@ export class AvatarService extends EventEmitter {
         }
       }
     })
-    deps.registry.on('online', (nodeId: string) => {
+    const refreshPeer = (nodeId: string): void => {
       void this.ensurePeer(nodeId)
-      for (const group of deps.groupRepo.list()) {
-        if (group.members.includes(nodeId)) void this.ensureGroup(group.groupId, nodeId)
+      if (this.indexedRevision !== deps.groupRepo.revision) this.indexGroups()
+      for (const { groupId, hash } of this.groupsByMember.get(nodeId) ?? []) {
+        void this.ensureGroupHash(groupId, hash, nodeId)
       }
-    })
+    }
+    deps.registry.on('online', refreshPeer)
+    deps.registry.on('profile-changed', refreshPeer)
   }
 
   ensureAll(): void {
     for (const record of this.deps.registry.values()) void this.ensurePeer(record.profile.nodeId)
-    for (const group of this.deps.groupRepo.list()) void this.ensureGroup(group.groupId)
+    this.indexGroups(true) // 启动或备份导入：导入直接写数据库，不经过 GroupRepo.save。
+  }
+
+  /** 只索引本人所在且设有自定义头像的群。实际请求和应答仍从数据库校验成员资格。 */
+  private indexGroups(refresh = false): void {
+    this.groupsByMember.clear()
+    for (const { groupId, avatarHash, members } of this.deps.groupRepo.list()) {
+      if (!isAvatarHash(avatarHash) || !members.includes(this.deps.selfId)) continue
+      const avatar = { groupId, hash: avatarHash }
+      for (const id of members) {
+        if (id === this.deps.selfId) continue
+        const groups = this.groupsByMember.get(id)
+        if (groups) groups.push(avatar)
+        else this.groupsByMember.set(id, [avatar])
+      }
+      if (refresh) void this.ensureGroupHash(groupId, avatarHash)
+    }
+    this.indexedRevision = this.deps.groupRepo.revision
+  }
+
+  private hasAvatar(hash: string): Promise<boolean> {
+    const existing = this.checking.get(hash)
+    if (existing) return existing
+    const check = this.deps.store.has(hash).finally(() => this.checking.delete(hash))
+    this.checking.set(hash, check)
+    return check
   }
 
   async ensurePeer(nodeId: string): Promise<void> {
@@ -68,7 +99,8 @@ export class AvatarService extends EventEmitter {
       !record?.online ||
       !isAvatarHash(hash) ||
       !record.profile.caps.includes(CAPS.avatarImages) ||
-      (await this.deps.store.has(hash))
+      this.pending.has(hash) ||
+      (await this.hasAvatar(hash))
     ) {
       return
     }
@@ -85,15 +117,12 @@ export class AvatarService extends EventEmitter {
 
   async ensureGroup(groupId: string, preferredSource?: string): Promise<void> {
     const group = this.deps.groupRepo.get(groupId)
-    const hash = group?.avatarHash
-    if (
-      !group ||
-      !group.members.includes(this.deps.selfId) ||
-      !isAvatarHash(hash) ||
-      (await this.deps.store.has(hash))
-    ) {
-      return
-    }
+    if (!group || !isAvatarHash(group.avatarHash) || !group.members.includes(this.deps.selfId)) return
+    await this.ensureGroupHash(groupId, group.avatarHash, preferredSource)
+  }
+
+  private async ensureGroupHash(groupId: string, hash: string, preferredSource?: string): Promise<void> {
+    if (this.pending.has(hash) || await this.hasAvatar(hash)) return
     const entry = this.begin(hash, groupId)
     if (!entry) return
     await this.requestFromGroupSources(hash, entry, preferredSource)

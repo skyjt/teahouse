@@ -61,12 +61,13 @@ const FAST: Partial<Timings> = {
 
 const stacks: Stack[] = []
 
-async function makeStack(name: string, manualPeers: ManualPeer[] = []): Promise<Stack> {
+async function makeStack(name: string, manualPeers: ManualPeer[] = [], initial: Profile[] = []): Promise<Stack> {
   const udp = new UdpChannel({ port: 0, bindAddress: '127.0.0.1', broadcastTargets: [] })
   await udp.start()
   const port = udp.port
   const profile = makeProfile(name, port)
   const registry = new PeerRegistry(profile.nodeId)
+  for (const peer of initial) registry.touch(peer.nodeId, '127.0.0.1', 9, peer)
   const discovery = new Discovery({ udp, registry, profile, manualPeers, timings: FAST })
   const scanRanges: ScanRangeSummary[] = []
   const ignoredRanges = new Set<string>()
@@ -320,7 +321,8 @@ it('回环：快速探活绕过普通发现去重，断开后按探活期限转�
 })
 
 it('回环：排队的两轮扫描均送达，gossip 多包按间隔发送', async () => {
-  const a = await makeStack('alice'), b = await makeStack('bob')
+  const initial = Array.from({ length: 24 }, (_, i) => makeProfile(`extra-${i}`, 1000))
+  const a = await makeStack('alice', [], initial), b = await makeStack('bob')
   const received: number[] = [], gossipTimes: number[] = []
   b.udp.on('envelope', env => {
     if (env.type === MSG_TYPES.entry) received.push(Date.now())
@@ -329,12 +331,6 @@ it('回环：排队的两轮扫描均送达，gossip 多包按间隔发送', asy
   a.discovery.scanHosts(['127.0.0.1', '127.0.0.1'], b.port, 20)
   a.discovery.scanHosts(['127.0.0.1'], b.port)
   await waitFor(() => received.length === 3)
-  const records = Array.from({ length: 24 }, (_, i) => ({
-    profile: makeProfile(`extra-${i}`, 1000), ip: '127.0.0.1', udpPort: 9, online: false, lastSeen: Date.now()
-  }))
-  a.registry.seed(records)
-  for (const record of a.registry.values()) record.online = true
-  Reflect.get(a.discovery, 'sendPeersTo').call(a.discovery, b.profile.nodeId)
   await waitFor(() => gossipTimes.length === 3)
   expect(gossipTimes[2] - gossipTimes[0]).toBeGreaterThanOrEqual(80)
 })

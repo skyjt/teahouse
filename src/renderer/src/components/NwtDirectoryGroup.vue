@@ -16,7 +16,7 @@ const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
 </script>
 
 <template>
-  <li class="compat-directory">
+  <div class="compat-directory">
     <button type="button" class="tree-row group directory-toggle" :aria-expanded="expanded"
       aria-controls="compat-directory-members" @click="emit('toggle')">
       <PantryIcon class="arrow" name="chevron-right" size="inline" />
@@ -55,7 +55,7 @@ const NwtPeerRow = defineAsyncComponent(() => import('./NwtPeerRow.vue'))
         <MoreContacts v-if="remaining" :remaining="remaining" @click="showMore" />
       </template>
     </div>
-  </li>
+  </div>
 </template>
 
 <style scoped>
