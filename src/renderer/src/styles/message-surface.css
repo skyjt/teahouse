@@ -1,4 +1,28 @@
 /* 两种会话共用一份消息样式，限定在聊天记录区内。 */
+.chat > .body-wrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  isolation: isolate;
+}
+
+/* 外层保留无遮挡的阅读高度。滚动区延伸到窗底，末尾补回同等空间。 */
+.msgs {
+  --chat-overlap: 0px;
+  position: absolute;
+  inset: 0 0 calc(0px - var(--chat-overlap));
+  overscroll-behavior: contain;
+  overflow-y: auto;
+  scroll-padding-bottom: var(--chat-overlap);
+  --msgs-pad-top: 20px;
+  --msgs-pad-bottom: 18px;
+  padding: var(--msgs-pad-top) clamp(16px, 1.65vw, 32px) calc(var(--msgs-pad-bottom) + var(--chat-overlap)) clamp(20px, 2vw, 36px);
+}
+.msgs:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+
+/* 包含消息外边距，使 ResizeObserver 读取到完整内容高度。 */
+.msgs-content { display: flow-root; }
+
 .msgs .sep {
   font-variant-numeric: tabular-nums;
   display: flex;

@@ -159,6 +159,18 @@ async function run() {
   })()`)
   const checkComposer = async (height, attachments = 0) => {
     await until(() => js(`document.querySelector('.input-bar').offsetHeight === ${height}`), `输入区高度 ${height}px`)
+    await until(() => js(`(() => {
+      const messages = document.querySelector('.chat .msgs')
+      const rect = s => document.querySelector(s).getBoundingClientRect()
+      const well = rect('.input-well'), plus = rect('.composer-plus'), emoji = rect('.emoji-scope > button')
+      const bottom = rect('.chat').bottom
+      const through = (x, y) => messages.contains(document.elementFromPoint(x, y))
+      return Math.abs(messages.getBoundingClientRect().bottom - bottom) < 1 &&
+        Math.abs(parseFloat(getComputedStyle(messages).scrollPaddingBottom) - (bottom - rect('.input-area').top)) < 1 &&
+        through((plus.right + well.left) / 2, plus.top + plus.height / 2) &&
+        through((well.right + emoji.left) / 2, emoji.top + emoji.height / 2) &&
+        through(well.left + well.width / 2, bottom - 3)
+    })()`), '滚动区延伸至窗底，按钮间隙和下方留白可操作消息，末尾预留整个输入区高度')
     const layout = await js(`(() => {
       const rect = selector => document.querySelector(selector).getBoundingClientRect()
       const input = document.querySelector('textarea.input'), style = getComputedStyle(input)
@@ -180,20 +192,22 @@ async function run() {
       const radius = parseFloat(getComputedStyle(document.querySelector('.input-well')).borderTopLeftRadius)
       return { sizes: [plus.width, plus.height, send.width, send.height, emoji.width, emoji.height], edgeHits, centers, lastLine,
         wellHeight: well.height, middle: well.top + well.height / 2, radius,
+        aligned: [plus, emoji].every(r => r.top === well.top && r.bottom === well.bottom),
         inset: well.right - send.right, gaps: [well.left - plus.right, emoji.left - well.right],
-        hitGap: emoji.left - 2 - (send.right + 7),
+        hitGap: emoji.left + emoji.width / 2 - (send.left + send.width / 2) - 44,
         label: button.getAttribute('aria-label'), text: button.textContent.trim() }
     })()`)
-    assert.equal(layout.wellHeight, height, '输入框占满整行高度')
-    assert.deepEqual(layout.sizes, [40, 40, 30, 30, 40, 40], '加号与表情等大，附件数量不改变内嵌发送按钮的尺寸')
-    assert.equal(layout.inset, 5, '发送按钮在输入框右端内缩 5px')
-    assert.deepEqual(layout.gaps, [8, 8], '加号和表情分居输入框外两侧并等距')
+    assert.equal(layout.wellHeight, height < 60 ? 36 : height, '单行固定与两侧等高，多行随文字撑开')
+    assert.deepEqual(layout.sizes, [36, 36, 28, 28, 36, 36], '加号与表情等大，附件数量不改变内嵌发送按钮的尺寸')
+    assert.equal(layout.inset, 4, '发送按钮在输入框右端内缩 4px')
+    assert.deepEqual(layout.gaps, [10, 10], '加号和表情分居输入框外两侧并等距')
     assert.ok(layout.hitGap > 0, '发送和表情按钮的点击区域不重叠')
     assert.equal(layout.text, '', '发送按钮仅显示图标')
     assert.equal(layout.label, attachments ? `发送（${attachments}）` : '发送', '读屏保留附件数量')
     assert.ok(layout.edgeHits, '加号、发送和表情按钮均保留 44px 点击范围')
-    if (height < 64) {
-      assert.ok(layout.radius >= height / 2, '单行输入框使用全圆角')
+    if (height < 60) {
+      assert.ok(layout.aligned, '输入框、加号和表情按钮的上下边缘对齐')
+      assert.ok(layout.radius >= layout.wellHeight / 2, '单行输入框使用全圆角')
       assert.ok(Math.abs(layout.lastLine - layout.middle) <= 1, '单行文字居中')
     } else {
       assert.equal(layout.radius, 16, '多行输入框使用 16px 圆角')
@@ -210,7 +224,7 @@ async function run() {
   await text('  \u3000')
   assert.ok(await sendHidden(), '仅空格不显示发送按钮')
   await text('你好')
-  await checkComposer(40)
+  await checkComposer(36)
   assert.equal(await inputWidth(), emptyWidth, '显示箭头不改变文字区域的宽度')
   const sendMatches = token => js(`(() => {
     const style = getComputedStyle(document.querySelector('.input-well .send'))
@@ -234,16 +248,22 @@ async function run() {
   await text('你好')
   await js("document.querySelector('.input-resizer').focus()")
   press('Up')
-  await checkComposer(52)
+  await checkComposer(48)
   await click('.input-well')
   assert.ok(await js("document.activeElement.matches('textarea.input')"), '点击单行留白区域也能输入')
   await js("document.querySelector('.input-resizer').focus()")
+  press('Up')
+  await until(() => js("document.querySelector('.input-bar').offsetHeight === 60"), '手动增高到两行')
+  await js("document.querySelector('.input-resizer').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))")
+  await checkComposer(36)
+  press('Up')
+  await checkComposer(48)
   press('Down')
-  await checkComposer(40)
+  await checkComposer(36)
   await text('第一行\n第二行')
-  await checkComposer(64)
+  await checkComposer(60)
   await text('第一行\n第二行\n第三行')
-  await checkComposer(88)
+  await checkComposer(84)
   for (const [trigger, panel] of [['.composer-plus', '.toolbar'], ['.emoji-scope > button', '.emoji-scope .panel']]) {
     await click(trigger)
     await until(() => js(`document.querySelector('${panel}')?.offsetHeight > 0`), '展开消息面板')
@@ -267,13 +287,13 @@ async function run() {
   await until(async () => await count() === 1, '首次按需加载附件列表')
   assert.equal((await records()).length, 0, '粘贴不得创建消息')
   await until(() => js('document.querySelector(".attachment-preview img")?.naturalWidth > 0'), '缩略图解码')
-  await checkComposer(40, 1)
+  await checkComposer(36, 1)
   await screenshot('01-image-preview')
   const pdfPath = path.join(directory, '项目方案.pdf'); fs.writeFileSync(pdfPath, Buffer.alloc(2048))
   await paste([{ name: '项目方案.pdf', path: pdfPath, size: 2048 }])
   assert.equal(await count(), 2)
   assert.equal((await records()).length, 0)
-  await checkComposer(40, 2)
+  await checkComposer(36, 2)
   await screenshot('02-mixed-attachments')
   await paste([{ name: '项目方案.pdf', path: pdfPath, size: 2048 }])
   assert.equal(await count(), 2, '连续粘贴同一路径去重')
@@ -337,7 +357,7 @@ async function run() {
   assert.equal((await records()).length, 3)
   // Escape 取消，组合输入的 Enter 不发送，正常 Enter 遵守现有发送键配置。
   await paste([{ name: '键盘确认.png', image: true }])
-  await checkComposer(40, 1)
+  await checkComposer(36, 1)
   await js("document.querySelector('textarea.input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }))")
   assert.equal(await count(), 1)
   await js("document.querySelector('textarea.input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))")

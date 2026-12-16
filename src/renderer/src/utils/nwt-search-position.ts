@@ -1,4 +1,5 @@
 import { searchTerms } from '../../../shared/search-terms'
+import { chatVisibleHeight } from './chat-viewport'
 
 type Bubble = { id: string; sourceId?: string; text: string; file?: unknown }
 
@@ -21,7 +22,7 @@ export function centerNwtHit(el: HTMLElement, row: HTMLElement) {
   function align() {
     if (moved()) return
     el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top -
-      Math.max(0, (el.clientHeight - row.offsetHeight) / 2)
+      Math.max(0, (chatVisibleHeight(el) - row.offsetHeight) / 2)
     scrollTop = el.scrollTop
   }
   align()

@@ -33,7 +33,7 @@ function setup() {
   chat.setConversationMessages(id, Array.from({ length: 50 }, (_, i) => message(i + 1)))
   const row = { offsetHeight: 40, getBoundingClientRect: () => ({ top: 84 + 1250 - viewport.scrollTop }) }
   const viewport = markRaw({
-    clientHeight: 488, scrollHeight: 2500, scrollTop: 2012,
+    clientHeight: 542, parentElement: { clientHeight: 488 }, scrollHeight: 2554, scrollTop: 2012,
     getBoundingClientRect: () => ({ top: 84 }),
     contains: (node: unknown) => node === row
   })
@@ -42,7 +42,7 @@ function setup() {
   const pane = scope.run(() => {
     const pane = useChatScroll(chat)
     pane.scrollArea.value = viewport as unknown as HTMLElement
-    watch(pane.showLatest, visible => { viewport.clientHeight = visible ? 444 : 488 })
+    watch(pane.showLatest, visible => { viewport.parentElement.clientHeight = visible ? 444 : 488 })
     return pane
   })!
   return { chat, viewport, pane, row, id }
@@ -55,7 +55,7 @@ it('最新一页中段的搜索结果按导航条实际占位居中', async () =
   await nextTick()
   await nextTick()
   await nextTick()
-  expect(viewport.clientHeight).toBe(444)
+  expect(viewport.parentElement.clientHeight).toBe(444)
   expect(row.getBoundingClientRect().top - 84 + row.offsetHeight / 2).toBe(222)
 })
 

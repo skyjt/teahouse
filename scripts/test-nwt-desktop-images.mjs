@@ -88,7 +88,15 @@ async function checkCompatibleComposer() {
     const heights = ['.composer-plus', '.input-well', '.input-well .send', '.input-well + .emoji-scope > button'].map(s => bar.querySelector(s)?.offsetHeight)
     return { screenshot: !!screenshot && !screenshot.disabled, heights }
   })()`)
-  assert.deepEqual(layout, { screenshot: true, heights: [40, 40, 30, 40] })
+  assert.deepEqual(layout, { screenshot: true, heights: [36, 36, 28, 36] })
+  await until(() => evaluate(`(() => {
+    const chat = document.querySelector('.nwt-chat'), log = chat.querySelector('.msgs')
+    const bottom = chat.getBoundingClientRect().bottom
+    const well = chat.querySelector('.input-well').getBoundingClientRect()
+    return Math.abs(log.getBoundingClientRect().bottom - bottom) < 1 &&
+      log.contains(document.elementFromPoint(well.left - 5, well.top + well.height / 2)) &&
+      getComputedStyle(chat.querySelector('.input-area')).backgroundColor === 'rgba(0, 0, 0, 0)'
+  })()`), 'The compatible chat should scroll behind the floating composer')
   assert.equal(await sendVisible(), false, 'Empty compatible chats hide the send button')
 }
 
@@ -105,7 +113,7 @@ async function checkSelectedTextCopy() {
         return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722
       }
       const ratio = (a,b) => (Math.max(a,b) + .05) / (Math.min(a,b) + .05)
-      return [['.bubble','.bubble'], ['textarea.input','.input-area']].map(([target,background]) => {
+      return [['.bubble','.bubble'], ['textarea.input','.input-well']].map(([target,background]) => {
         const e = document.querySelector('.nwt-chat '+target)
         const selection = getComputedStyle(e, '::selection')
         const bg = luminance(selection.backgroundColor)

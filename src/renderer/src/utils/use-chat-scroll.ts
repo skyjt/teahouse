@@ -1,7 +1,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { MessageView } from '../../../shared/ipc'
 import type { useChatStore } from '../stores/chat'
-import { chatScrollState, readingPosition, useChatViewport } from './chat-viewport'
+import { chatScrollState, chatVisibleHeight, readingPosition, useChatViewport } from './chat-viewport'
 import { tr } from './i18n'
 
 const TRIM_THRESHOLD = 400
@@ -76,13 +76,13 @@ export function useChatScroll(chat: ReturnType<typeof useChatStore>) {
       const row = messageRow(el, target.id)
       if (!row) { measure(el); return }
       const rowTop = el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top
-      const height = el.clientHeight
-      const centerOffset = () => Math.max(0, (el.clientHeight - row.offsetHeight) / 2)
+      const height = chatVisibleHeight(el)
+      const centerOffset = () => Math.max(0, (chatVisibleHeight(el) - row.offsetHeight) / 2)
       move(el, rowTop - (target.offset ?? centerOffset()))
       if (target.offset !== undefined) return
       // 在最新一页内定位时，首次滚动才知道是否需要导航条。等它占位后按实际高度居中。
       await nextTick()
-      if (run === applied && ready() && scrollArea.value === el && el.clientHeight !== height) {
+      if (run === applied && ready() && scrollArea.value === el && chatVisibleHeight(el) !== height) {
         move(el, rowTop - centerOffset())
       }
       return

@@ -97,30 +97,6 @@
   .subtitle { font-size: var(--font-sm); }
 }
 
-.body-wrap {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: hidden;
-  position: relative;
-}
-
-.msgs {
-  overscroll-behavior: contain;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  --msgs-pad-top: 20px;
-  --msgs-pad-bottom: 18px;
-  padding: var(--msgs-pad-top) clamp(16px, 1.65vw, 32px) var(--msgs-pad-bottom) clamp(20px, 2vw, 36px);
-}
-.msgs:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
-
-/* 包含消息外边距，使 ResizeObserver 读取到完整内容高度。 */
-.msgs-content { display: flow-root; }
-
 .input-area {
   display: flex;
   flex-direction: column;
@@ -129,12 +105,19 @@
   max-height: calc(100% - 144px);
   margin: 0 clamp(12px, 1.65vw, 22px) 18px;
   position: relative;
-  background: var(--bg-chat);
+  pointer-events: none;
   z-index: 3;
 }
-.body-wrap:has(.chat-navigation.active) ~ .input-area { max-height: calc(100% - 188px); }
+.chat-navigation.active ~ .input-area { max-height: calc(100% - 188px); }
 .input-area :deep(.attachment-list) { max-height: clamp(60px, 100vh - 512px, 176px); }
-.input-area > :not(.input-bar) { flex-shrink: 0; }
+.input-area > :not(.input-bar) { flex-shrink: 0; pointer-events: auto; }
+.input-area > :is(.tool-hint, .counter, .notice, .contextual, .invite-state) {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: var(--radius-control);
+  background: var(--material-strong);
+}
 .tool-hint { color: var(--text-2); font-size: var(--font-xs); }
 @media (max-height: 550px) {
   .input-area { margin: 0 10px 10px; }
@@ -153,10 +136,10 @@
 
 /* 首行在微软雅黑下保留顶部空隙。文本和 emoji 镜像需完全对齐（决议 #61）。 */
 .input, .input-mirror {
-  padding: 8px 0;
+  padding: var(--composer-pad) 0;
   color: var(--text-1);
   font-size: 16px;
-  line-height: 24px;
+  line-height: var(--composer-line);
 }
 
 .drop-mask {

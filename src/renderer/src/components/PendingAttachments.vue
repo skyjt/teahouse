@@ -93,6 +93,12 @@ function removeSelected(): void {
 
 <style scoped>
 .attachments { margin: 4px 0; font-size: var(--font-sm); font-variant-numeric: tabular-nums; }
+.attachment-heading, .attachment-status {
+  padding: 0 6px;
+  border-radius: var(--radius-control);
+  background: var(--material-strong);
+}
+.attachments:has(.attachment-card:only-child) { max-width: 380px; }
 .attachment-heading, .select-all, .attachment-card, .attachment-content { display: flex; align-items: center; gap: 8px; }
 .attachment-heading { margin-bottom: 6px; }
 .attachment-count, .select-all { margin-right: auto; color: var(--text-2); }
@@ -103,7 +109,6 @@ input { accent-color: var(--primary); margin: 0; width: 15px; height: 15px; flex
 label { cursor: pointer; }
 .attachment-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 208px), 1fr)); gap: 7px; list-style: none; padding: 0; margin: 0; overflow-y: auto; overscroll-behavior: contain; }
 .attachment-card { min-width: 0; padding: 0 6px 0 8px; border-radius: var(--radius-control); background: var(--bg-list); }
-.attachment-card:only-child { max-width: 380px; }
 .attachment-card.selected { background: var(--primary-weak); box-shadow: inset 0 0 0 1px var(--primary-border); }
 .attachment-content { min-width: 0; flex: 1; height: 56px; }
 .attachment-preview, .attachment-preview img { width: 42px; height: 42px; flex: none; object-fit: contain; display: block; border-radius: 5px; }

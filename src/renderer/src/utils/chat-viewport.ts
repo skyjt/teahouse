@@ -1,9 +1,14 @@
 import { watch, type Ref } from 'vue'
 
+/** .msgs 在输入栏下仍可滚动，定位消息只用 .body-wrap 内无遮挡的高度。 */
+export function chatVisibleHeight(el: HTMLElement): number {
+  return Math.min(el.clientHeight, el.parentElement?.clientHeight ?? el.clientHeight)
+}
+
 export function chatScrollState(el: HTMLElement): 'bottom' | 'near' | 'far' {
   const gap = el.scrollHeight - el.clientHeight - el.scrollTop
   if (gap <= 24) return 'bottom'
-  return gap >= el.clientHeight ? 'far' : 'near'
+  return gap >= chatVisibleHeight(el) ? 'far' : 'near'
 }
 
 /** 消息按时间自上而下排列。滚动时二分定位第一条可见内容，避免遍历已展开的全部历史。 */
@@ -30,6 +35,15 @@ export function useChatViewport(
 ): void {
   watch([viewport, content], ([el, list], _, onCleanup) => {
     if (!el || !list || typeof ResizeObserver === 'undefined') return
+    const body = el.parentElement
+    const pane = body?.parentElement
+    // 只测量正常排版的外层。导航、附件、输入行数和窗口边距变化都计入遮挡高度。
+    const syncOverlap = () => {
+      if (!body || !pane) return
+      const overlap = Math.max(0, pane.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom)
+      el.style.setProperty('--chat-overlap', overlap + 'px')
+    }
+    syncOverlap()
     let position: ReturnType<typeof readingPosition>
     let lastBottom: number | undefined
     let resizeFrame: number | undefined
@@ -48,7 +62,8 @@ export function useChatViewport(
     const remember = () => {
       position = following() ? undefined : readingPosition(el, list)
     }
-    const observer = new ResizeObserver(() => {
+    const observer = new ResizeObserver(entries => {
+      if (entries.some(entry => entry.target === body || entry.target === pane)) syncOverlap()
       if (following()) {
         position = undefined
         followBottom()
@@ -73,6 +88,8 @@ export function useChatViewport(
     el.addEventListener('scroll', remember, { passive: true })
     observer.observe(el)
     observer.observe(list)
+    if (body) observer.observe(body)
+    if (pane) observer.observe(pane)
     onCleanup(() => {
       observer.disconnect()
       if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame)

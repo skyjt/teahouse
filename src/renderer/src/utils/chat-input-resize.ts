@@ -2,19 +2,21 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { isImeCompositionKey } from './ime'
 import { tr } from './i18n'
 
-const LINE_HEIGHT = 24
-export const INPUT_MIN_H = LINE_HEIGHT + 2 * 8
-const INPUT_AUTO_MAX_H = INPUT_MIN_H + 5 * LINE_HEIGHT
+export const INPUT_LINE_HEIGHT = 24
+export const INPUT_MIN_H = INPUT_LINE_HEIGHT + 2 * 6
+const MAX_EXTRA_LINES = 5
+const DRAG_THRESHOLD = 4
 const INPUT_MAX_H = 320
 const INPUT_HEIGHT_KEY = 'chat-input-height-v2'
 
 function readStoredInputHeight(): number {
   try {
-    // 旧版 44px 是单行下限，新版手动调到 44px 时仍应记住。
     const saved = localStorage.getItem(INPUT_HEIGHT_KEY)
     const v = Number(saved ?? localStorage.getItem('chat-input-height'))
-    if (saved == null && v === 44) return INPUT_MIN_H
-    if (Number.isFinite(v) && v >= INPUT_MIN_H && v <= INPUT_MAX_H) return v
+    // 早期默认 72px，历次单行下限为 48、44、40px。保留其余手动高度。
+    if (saved == null && [44, 48, 72].includes(v)) return INPUT_MIN_H
+    if (v === 40) return INPUT_MIN_H
+    if (v >= INPUT_MIN_H && v <= INPUT_MAX_H) return v
   } catch {
     /* localStorage 不可用时退默认值 */
   }
@@ -28,10 +30,12 @@ function contentHeight(editor: HTMLElement): number {
   const { height, overflowY } = editor.style
   editor.style.height = INPUT_MIN_H + 'px'
   editor.style.overflowY = 'hidden'
-  const measured = editor.scrollHeight + (trailingLine ? LINE_HEIGHT : 0)
+  const measured = editor.scrollHeight + (trailingLine ? INPUT_LINE_HEIGHT : 0)
   editor.style.height = height
   editor.style.overflowY = overflowY
-  return Math.max(INPUT_MIN_H, Math.min(INPUT_AUTO_MAX_H, measured))
+  // scrollHeight 按整数像素返回，非整数缩放下按整行吸附，避免一行多出 1px 或两行被判作一行。
+  const extraLines = Math.round((measured - INPUT_MIN_H) / INPUT_LINE_HEIGHT)
+  return INPUT_MIN_H + Math.max(0, Math.min(MAX_EXTRA_LINES, extraLines)) * INPUT_LINE_HEIGHT
 }
 
 /** 手动高度是用户选择的下限，草稿临时撑高的部分不写入偏好。 */
@@ -40,9 +44,8 @@ export function useChatInputResize(draft: Ref<string>) {
   const preferredHeight = ref(readStoredInputHeight())
   const autoHeight = ref(INPUT_MIN_H)
   const inputShellHeight = computed(() => Math.max(preferredHeight.value, autoHeight.value))
-  const multiline = computed(() => inputShellHeight.value >= INPUT_MIN_H + LINE_HEIGHT)
-  let inputResizeMove: ((e: PointerEvent) => void) | null = null
-  let inputResizeUp: (() => void) | null = null
+  const multiline = computed(() => inputShellHeight.value >= INPUT_MIN_H + INPUT_LINE_HEIGHT)
+  let cancelResize: (() => void) | undefined
 
   function getEditor(): HTMLElement | null | undefined {
     return inputShell.value?.querySelector<HTMLElement>('.input, .win7-chat-editor')
@@ -97,7 +100,8 @@ export function useChatInputResize(draft: Ref<string>) {
   }, { flush: 'post' })
 
   function setHeight(height: number): void {
-    preferredHeight.value = Math.max(INPUT_MIN_H, Math.min(INPUT_MAX_H, Math.round(height)))
+    const rounded = Math.round(height)
+    preferredHeight.value = rounded <= INPUT_MIN_H + DRAG_THRESHOLD ? INPUT_MIN_H : Math.min(INPUT_MAX_H, rounded)
   }
 
   function saveHeight(): void {
@@ -108,51 +112,75 @@ export function useChatInputResize(draft: Ref<string>) {
     }
   }
 
+  function resetHeight(): void {
+    cancelResize?.()
+    preferredHeight.value = INPUT_MIN_H
+    saveHeight()
+  }
+
   function resizeByKey(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
-        isImeCompositionKey(event, false) || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
+        isImeCompositionKey(event, false) || !['ArrowUp', 'ArrowDown', 'Home'].includes(event.key)) return
     event.preventDefault()
+    if (event.key === 'Home') return resetHeight()
     setHeight(event.key === 'ArrowUp' ? inputShellHeight.value + 12 : preferredHeight.value - 12)
     saveHeight()
   }
 
-  function stopInputResize(): void {
-    if (inputResizeMove) window.removeEventListener('pointermove', inputResizeMove)
-    if (inputResizeUp) window.removeEventListener('pointerup', inputResizeUp)
-    inputResizeMove = null
-    inputResizeUp = null
-  }
-
   function startInputResize(e: PointerEvent): void {
+    if (e.button > 0) return
     e.preventDefault()
-    stopInputResize()
+    cancelResize?.()
     const startY = e.clientY
     const startH = inputShellHeight.value
     const startMin = preferredHeight.value
-    inputResizeMove = (ev: PointerEvent): void => {
-      const next = startH - (ev.clientY - startY)
-      setHeight(next > startH ? next : Math.min(startMin, next))
+
+    function move(ev: PointerEvent): void {
+      const delta = startY - ev.clientY
+      // 多行草稿自动撑高时，轻微抖动不能把整个草稿高度保存成下限。
+      if (Math.abs(delta) <= DRAG_THRESHOLD) {
+        preferredHeight.value = startMin
+        return
+      }
+      const next = startH + delta
+      setHeight(delta > 0 ? next : Math.min(startMin, next))
     }
-    inputResizeUp = (): void => {
-      stopInputResize()
-      saveHeight()
+    function cleanup(): void {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('blur', cancel)
+      cancelResize = undefined
     }
-    window.addEventListener('pointermove', inputResizeMove)
-    window.addEventListener('pointerup', inputResizeUp)
+    function cancel(): void {
+      cleanup()
+      preferredHeight.value = startMin
+    }
+    function finish(): void {
+      cleanup()
+      if (preferredHeight.value !== startMin) saveHeight()
+    }
+
+    cancelResize = cancel
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', cancel)
+    window.addEventListener('blur', cancel)
   }
 
   const inputResizer = computed(() => ({
     role: 'separator',
     tabindex: 0,
-    title: tr('拖动调整输入框高度'),
-    'aria-label': tr('调整输入框高度，上下方向键可调节'),
+    title: tr('拖动调整输入框高度，双击恢复默认'),
+    'aria-label': tr('调整输入框高度，上下方向键调节，Home 恢复默认'),
     'aria-orientation': 'horizontal' as const,
     'aria-valuemin': INPUT_MIN_H,
     'aria-valuemax': INPUT_MAX_H,
     'aria-valuenow': inputShellHeight.value,
     onPointerdown: startInputResize,
+    onDblclick: resetHeight,
     onKeydown: resizeByKey
   }))
-  onScopeDispose(stopInputResize)
+  onScopeDispose(() => cancelResize?.())
   return { inputShellHeight, inputResizer, inputShell, multiline, focusEditor }
 }

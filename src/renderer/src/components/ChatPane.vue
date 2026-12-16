@@ -1393,10 +1393,10 @@ async function sendDropped(paths: string[]): Promise<void> {
       </div>
       </div>
       <div v-if="loadingEarlier" class="loading-earlier" role="status">{{ tr('加载更早的消息…') }}</div>
-      <ChatNavigation :show-latest="showLatest" :show-back="!!chatStore.scrollTarget?.origin"
-        :unread="chatStore.activeConv?.unread ?? 0" :muted="chatStore.activeConv?.muted" :notice="notice"
-        @latest="jumpToLatest" @back="jumpToQuote()" />
     </div>
+    <ChatNavigation :show-latest="showLatest" :show-back="!!chatStore.scrollTarget?.origin"
+      :unread="chatStore.activeConv?.unread ?? 0" :muted="chatStore.activeConv?.muted" :notice="notice"
+      @latest="jumpToLatest" @back="jumpToQuote()" />
 
     <div
       v-if="msgMenu"
@@ -1694,7 +1694,7 @@ async function sendDropped(paths: string[]): Promise<void> {
   height: 28px;
   margin: 0 0 6px;
   padding: 0 6px 0 10px;
-  background: rgba(var(--primary-rgb), 0.08);
+  background: var(--primary-weak);
   border: 1px solid rgba(var(--primary-rgb), 0.22);
   border-radius: 8px;
   color: var(--text-2);

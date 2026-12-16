@@ -12,6 +12,19 @@ it('距底 24px 内继续跟随，一屏起显示回到最新，125% 缩放保�
   expect(chatScrollState(h.el)).toBe('far')
 })
 
+it('悬浮输入栏下的滚动空间计入末尾留白，不计入一屏的阅读高度', () => {
+  const h = view()
+  Object.defineProperty(h.el, 'parentElement', { value: { clientHeight: 400 } })
+  h.el.scrollTop = 100
+  expect(chatScrollState(h.el)).toBe('far')
+  h.el.scrollTop = 101
+  expect(chatScrollState(h.el)).toBe('near')
+  h.el.scrollTop = 475
+  expect(chatScrollState(h.el)).toBe('near')
+  h.el.scrollTop = 476
+  expect(chatScrollState(h.el)).toBe('bottom')
+})
+
 it('翻页时锚定消息行，避开可能被合并的时间分隔线', () => {
   const row = (top: number, sep = false) => ({
     classList: { contains: (name: string) => name === 'sep' && sep },
@@ -35,7 +48,7 @@ function view(onResize?: (el: HTMLElement) => void) {
   let resize!: () => void
   const observe = vi.fn(), disconnect = vi.fn()
   vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: () => void) { resize = callback }
+    constructor(callback: (entries: ResizeObserverEntry[]) => void) { resize = () => callback([]) }
     observe = observe
     disconnect = disconnect
   })

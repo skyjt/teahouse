@@ -44,7 +44,7 @@ const latestLabel = computed(() => incoming.value
   gap: 7px;
   pointer-events: none;
 }
-.chat-navigation.active { padding: 4px clamp(10px, 1.35vw, 20px) 8px; }
+.chat-navigation.active { padding: 0 clamp(10px, 1.35vw, 20px) 12px; }
 button, .notice {
   display: inline-flex;
   align-items: center;

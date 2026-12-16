@@ -631,10 +631,10 @@ function onKey(event: KeyboardEvent): void {
       </MessageTimeline>
       </div>
       </div>
-      <ChatNavigation :unread="conversation?.unread ?? 0" :muted="!!conversation?.muted"
-        :notice="canRetryLatest ? tr('无法加载最新消息，请重试。') : ''"
-        :show-latest="showLatest" @latest="jumpToLatest" />
     </div>
+    <ChatNavigation :unread="conversation?.unread ?? 0" :muted="!!conversation?.muted"
+      :notice="canRetryLatest ? tr('无法加载最新消息，请重试。') : ''"
+      :show-latest="showLatest" @latest="jumpToLatest" />
 
     <footer class="input-area">
       <div v-if="direct?.nativeOnly" class="contextual" role="status">{{ tr(nwtErrors['native-only']) }}</div>
