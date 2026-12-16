@@ -26,7 +26,7 @@ function logicalLength(node: Node): number {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent?.length ?? 0
   const emoji = editorEmoji(node)
   if (emoji) return emoji.length
-  if (node instanceof HTMLBRElement) return 1
+  if (node instanceof HTMLBRElement) return editorPlainText(node).length
   let total = 0
   for (const child of Array.from(node.childNodes)) total += logicalLength(child)
   return total
@@ -68,6 +68,17 @@ function selectionRange(): { start: number; end: number } {
   if (!el || !selection?.anchorNode || !selection.focusNode) {
     const end = props.modelValue.length
     return { start: end, end }
+  }
+  // 原生多行输入尚未展平时，按与草稿相同的分行规则计算选区，保留中间插入点。
+  if (el.querySelector('div,p') && el.contains(selection.anchorNode) && el.contains(selection.focusNode)) {
+    const prefix = document.createRange()
+    prefix.setStart(el, 0)
+    const selected = selection.getRangeAt(0)
+    prefix.setEnd(selected.startContainer, selected.startOffset)
+    const start = editorPlainText(prefix.cloneContents()).length
+    if (selected.collapsed) return { start, end: start }
+    prefix.setEnd(selected.endContainer, selected.endOffset)
+    return { start, end: editorPlainText(prefix.cloneContents()).length }
   }
   const anchor = offsetInside(el, selection.anchorNode, selection.anchorOffset)
   const focus = offsetInside(el, selection.focusNode, selection.focusOffset)
@@ -141,9 +152,15 @@ function renderValue(value: string, range?: { start: number; end: number }): voi
   const active = document.activeElement === el
   const scrollTop = el.scrollTop
   const fragment = document.createDocumentFragment()
-  for (const part of splitEmojiText(value)) {
+  for (const part of splitEmojiText(value, 512)) {
     if (part.emoji) appendEmoji(fragment, part.text)
     else if (part.text) fragment.appendChild(document.createTextNode(part.text))
+  }
+  // 末尾的换行需要真实空行承载光标，否则 Chromium 会把下一次输入插到换行前。
+  if (value.endsWith('\n')) {
+    const tail = document.createElement('br')
+    tail.setAttribute('data-editor-tail', '')
+    fragment.appendChild(tail)
   }
   el.replaceChildren(fragment)
   el.scrollTop = scrollTop
@@ -156,7 +173,7 @@ function renderValue(value: string, range?: { start: number; end: number }): voi
 
 function hasRawEmojiText(node: Node): boolean {
   if (node.nodeType === Node.TEXT_NODE) {
-    return splitEmojiText(node.textContent ?? '').some((part) => part.emoji)
+    return splitEmojiText(node.textContent ?? '', 512).some((part) => part.emoji)
   }
   for (const child of Array.from(node.childNodes)) {
     if (hasRawEmojiText(child)) return true
@@ -174,7 +191,7 @@ function syncFromDom(): void {
     renderValue('', { start: 0, end: 0 })
     return
   }
-  if (!composing && hasRawEmojiText(el)) renderValue(value, range)
+  if (!composing && (el.querySelector('div,p') || hasRawEmojiText(el))) renderValue(value, range)
 }
 
 function replaceSelection(text: string): void {
@@ -280,7 +297,7 @@ onMounted(() => renderValue(props.modelValue))
   outline: none;
   padding: var(--composer-pad) 0;
   font-family: 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
-  font-size: 16px;
+  font-size: var(--chat-font-size, 15px);
   line-height: var(--composer-line);
   color: var(--text-1);
   background: transparent;

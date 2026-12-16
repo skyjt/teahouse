@@ -8,7 +8,7 @@ import { EventEmitter } from 'node:events'
 import {
   MSG_TYPES,
   RECALL_WINDOW_MS,
-  TEXT_TCP_LIMIT,
+  type TextCheckResult,
   type Envelope,
   type MsgPayload
 } from '../../shared/protocol'
@@ -20,10 +20,11 @@ import type {
   NudgeResult
 } from '../../shared/ipc'
 import { makeEnvelope } from '../net/codec'
+import { planTextDelivery, type PeerCaps, type TextPayload } from '../net/text-delivery'
 import type { AfterCommit, Messenger } from '../net/messenger'
 import { ConvRepo, convRowToView, type ConvRow } from '../store/conv-repo'
 import { GroupRepo } from '../store/group-repo'
-import { MsgRepo, msgRowToView, type MsgRow } from '../store/msg-repo'
+import { MsgRepo, msgRowToView, textMetadata, type MsgRow } from '../store/msg-repo'
 import type { PeerClock } from '../net/peer-clock'
 import {
   isPkGame,
@@ -50,6 +51,7 @@ export interface ChatDeps {
   peerClock?: PeerClock
   /** 在线即时能力（PK）：发送前确认对端仍在线 */
   isOnline?: (peerId: string) => boolean
+  peerCaps?: PeerCaps
   /** 媒体撤回由文件服务判断 transfer 状态并取消未完成传输。 */
   mediaRecall?: {
     canRecall: (row: MsgRow) => boolean
@@ -75,8 +77,8 @@ export class ChatService extends EventEmitter {
 
     deps.messenger.on('incoming', (env: Envelope, _source, afterCommit?: AfterCommit) =>
       this.onIncoming(env, afterCommit))
-    deps.messenger.on('status', (msgId: string, status: 'sent') => {
-      // 补发成功（queued → sent）
+    deps.messenger.on('status', (msgId: string, status: 'sent' | 'failed') => {
+      // 补发成功，或排队期间对端换成不再支持长文本的版本。
       this.applyStatus(msgId, status)
     })
 
@@ -157,24 +159,34 @@ export class ChatService extends EventEmitter {
     this.emitConvs()
   }
 
-  /** 发文本：入库（sending）→ 立即回显 → 异步走网络，结果经 status 事件回推 */
-  sendText(peerId: string, text: string, replyTo?: string): MessageView | null {
-    const trimmed = text.trim()
-    if (!trimmed || Buffer.byteLength(trimmed, 'utf8') > TEXT_TCP_LIMIT) return null
-
-    const convId = this.deps.convRepo.ensureSingle(peerId)
-    const env = makeEnvelope<MsgPayload>(MSG_TYPES.msg, this.deps.selfId, {
+  private prepareText(peerId: string, text: string, replyTo?: string, format?: 'markdown') {
+    const env = makeEnvelope<TextPayload>(MSG_TYPES.msg, this.deps.selfId, {
       kind: 'text',
-      text: trimmed,
+      text: format ? text : text.trim(),
+      ...(format ? { format } : {}),
       ...(replyTo ? { replyTo } : {})
     })
+    return planTextDelivery(env, [peerId], this.deps.peerCaps)
+  }
+
+  checkText(peerId: string, text: string, replyTo?: string, format?: 'markdown'): TextCheckResult {
+    return this.prepareText(peerId, text, replyTo, format).result
+  }
+
+  /** 发文本：入库（sending）→ 立即回显 → 异步走网络，结果经 status 事件回推 */
+  sendText(peerId: string, text: string, replyTo?: string, format?: 'markdown'): MessageView | null {
+    const plan = this.prepareText(peerId, text, replyTo, format)
+    if (plan.result !== 'ok') return null
+    const { env } = plan.deliveries[0]
+    const convId = this.deps.convRepo.ensureSingle(peerId)
     this.deps.msgRepo.insert({
       id: env.id,
       convId,
       senderId: this.deps.selfId,
       isMine: true,
       kind: 'text',
-      content: trimmed,
+      content: env.payload.text,
+      fileRef: textMetadata(format),
       ts: env.ts,
       status: 'sending',
       replyTo
@@ -265,7 +277,8 @@ export class ChatService extends EventEmitter {
     }
 
     if (row.kind !== 'text') return false
-    const env: Envelope<MsgPayload> = {
+    const { format } = toMsgView(row)
+    const plan = planTextDelivery({
       v: 1,
       type: MSG_TYPES.msg,
       id: row.id,
@@ -275,9 +288,12 @@ export class ChatService extends EventEmitter {
         kind: 'text',
         text: row.content,
         resend: true,
+        ...(format ? { format } : {}),
         ...(row.reply_to ? { replyTo: row.reply_to } : {})
       }
-    }
+    }, [peerId], this.deps.peerCaps)
+    if (plan.result !== 'ok') return false
+    const { env } = plan.deliveries[0]
     this.applyStatus(msgId, 'sending')
     void this.deps.messenger.sendUserMessage(peerId, env).then((outcome) => {
       this.applyStatus(msgId, outcome)
@@ -296,7 +312,7 @@ export class ChatService extends EventEmitter {
 
     if (row.conv_id.startsWith('single:')) {
       const peerId = row.conv_id.slice(7)
-      this.deps.messenger.dropQueuedMessage(row.id, [peerId])
+      this.deps.messenger.dropQueuedMessage(row.id)
       this.applyRecall(row, env.id, 'recall.self', env.ts, false)
       void this.deps.messenger.sendUserMessage(peerId, env)
       return true
@@ -305,8 +321,7 @@ export class ChatService extends EventEmitter {
     const groupId = row.conv_id.startsWith('group:') ? row.conv_id.slice(6) : ''
     const meta = groupId ? this.deps.groupRepo?.get(groupId) : null
     if (!meta || !meta.members.includes(this.deps.selfId)) return false
-    const recipients = meta.members.filter((member) => member !== this.deps.selfId)
-    this.deps.messenger.dropQueuedMessage(row.id, recipients)
+    this.deps.messenger.dropQueuedMessage(row.id)
     this.applyRecall(row, env.id, 'recall.self', env.ts, false)
     for (const member of meta.members) {
       if (member !== this.deps.selfId) void this.deps.messenger.sendUserMessage(member, env)
@@ -354,6 +369,7 @@ export class ChatService extends EventEmitter {
       isMine: false,
       kind: 'text',
       content: payload.text,
+      fileRef: textMetadata(payload.format),
       ts,
       status: 'sent',
       replyTo: payload.replyTo

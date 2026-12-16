@@ -1,6 +1,9 @@
 import { messagePreview } from './msg-repo'
+import { textPreview } from '../util/text-preview'
 import type DatabaseT from 'better-sqlite3'
 import type { ConversationView } from '../../shared/ipc'
+
+const PREVIEW_CHARS = 120
 
 export interface ConvRow {
   id: string
@@ -29,9 +32,10 @@ export function groupConvId(groupId: string): string {
 
 /** 行 → 渲染层视图（chat / files / groups 服务共用） */
 export function convRowToView(row: ConvRow): ConversationView {
+  const content = row.preview_kind === 'text' ? textPreview(row.preview ?? '', PREVIEW_CHARS) : row.preview ?? ''
   // 会话摘要只携带展示必需字段，避免把图片表格文本等大字段广播给每个会话。
   const preview = row.preview_kind ? messagePreview({
-    kind: row.preview_kind, content: row.preview ?? '',
+    kind: row.preview_kind, content,
     file_ref: ['file', 'pk', 'system'].includes(row.preview_kind) ? row.preview_ref ?? null : null
   }) : undefined
   if (preview?.fileRef && preview.kind !== 'file') preview.fileRef = undefined
@@ -45,7 +49,7 @@ export function convRowToView(row: ConvRow): ConversationView {
     pinned: row.pinned !== 0,
     muted: row.muted !== 0,
     mentioned: row.mentioned !== 0,
-    preview: row.preview ?? '',
+    preview: content,
     ...(preview ? { previewMessage: { ...preview, fileRef: preview.fileRef ? { name: preview.fileRef.name, dir: preview.fileRef.dir } : undefined } } : {})
   }
 }
@@ -84,9 +88,12 @@ export class ConvRepo {
     this.pinStmt = db.prepare('UPDATE conversations SET pinned = ? WHERE id = ?')
     this.muteStmt = db.prepare('UPDATE conversations SET muted = ? WHERE id = ?')
     this.removeStmt = db.prepare('DELETE FROM conversations WHERE id = ?')
-    // 会话列表与打开单个会话使用同一条尾消息的序号、摘要。
+    // 列表和单会话只取纯文本摘要，多取一个码点判断省略号。原文与格式由消息页单独读取。
     const withPreview = `
-      SELECT c.*, m.seq AS last_seq, m.content AS preview, m.kind AS preview_kind, m.file_ref AS preview_ref
+      SELECT c.*, m.seq AS last_seq,
+        CASE WHEN m.kind = 'text' THEN substr(m.content, 1, ${PREVIEW_CHARS + 1}) ELSE m.content END AS preview,
+        m.kind AS preview_kind,
+        CASE WHEN m.kind IN ('file', 'pk', 'system') THEN m.file_ref END AS preview_ref
       FROM conversations c LEFT JOIN messages m ON m.id = (
         SELECT latest.id FROM messages latest WHERE latest.conv_id = c.id ORDER BY latest.seq DESC LIMIT 1
       )

@@ -73,7 +73,7 @@ export function normalizeClipboardText(text: string): string {
  * 纯文本侧口径：表格软件复制矩形区域时每行列数必然一致，
  * 而随手输入的制表符几乎不可能对齐，Tab 缩进的代码首列必然全空。
  */
-function isTsvTableText(text: string): boolean {
+export function isTsvTableText(text: string): boolean {
   if (!text.includes('\t')) return false
   const rows = text
     .split('\n')

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { messageText } from '../utils/message-text'
 import { tr } from '../utils/i18n'
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import type { MessageView, ReplyMeta } from '../../../shared/ipc'
 import type { PkGame } from '../../../shared/pk'
 import { splitEmojiText } from '../utils/compat-emoji'
+import { messagePreviewEnd } from '../utils/long-message'
+import { chatVisibleHeight } from '../utils/chat-viewport'
 import { continuesText, messageStatusHint, shouldShowSeparator, textParts } from '../utils/message-row'
 import { separatorTime } from '../utils/time'
 import AvatarMark from './AvatarMark.vue'
@@ -17,6 +19,8 @@ import PkBubble from './PkBubble.vue'
 import ScreenHistoryCard from './ScreenHistoryCard.vue'
 import { useChatStore } from '../stores/chat'
 import { usePeersStore } from '../stores/peers'
+
+const MarkdownBubble = defineAsyncComponent(() => import('./MarkdownBubble.vue'))
 
 const props = defineProps<{
   msg: MessageView
@@ -55,7 +59,20 @@ const continues = computed(() => continuesText(props.msg, props.nextMsg))
 const showReceipt = computed(() => props.msg.isMine && props.msg.status === 'sent' &&
   (props.msg.kind === 'text' || props.msg.kind === 'pk'))
 const receiptLabel = computed(() => props.isGroupConv ? tr('已发送') : tr('已送达'))
-const parts = computed(() => textParts(props.msg.text, props.isGroupConv ? props.msg.mentionLinks : undefined))
+const expanded = ref(false)
+const mentions = computed(() => props.isGroupConv ? props.msg.mentionLinks : undefined)
+const previewEnd = computed(() => props.msg.kind === 'text'
+  ? messagePreviewEnd(props.msg.text, mentions.value, props.msg.format === 'markdown') : props.msg.text.length)
+const foldable = computed(() => previewEnd.value < props.msg.text.length)
+const visibleText = computed(() => expanded.value ? props.msg.text : props.msg.text.slice(0, previewEnd.value))
+const parts = computed(() => {
+  const text = visibleText.value
+  const clipped = text.length < props.msg.text.length
+  const links = clipped ? mentions.value?.filter(item => item.end <= text.length) : mentions.value
+  const segments = textParts(text, links)
+  if (clipped && segments.length === 1 && segments[0].url) segments[0].url = ''
+  return segments
+})
 const statusHint = computed(() => messageStatusHint(props.msg.kind, props.msg.status, props.isGroupConv))
 
 function openMessageMenu(event: MouseEvent): void {
@@ -64,6 +81,20 @@ function openMessageMenu(event: MouseEvent): void {
 
 function openTextLink(url: string): void {
   void window.pantry.openUrl(url)
+}
+
+async function toggleFullText(event: MouseEvent): Promise<void> {
+  const bubble = (event.currentTarget as HTMLElement).closest('.bubble')
+  const area = bubble?.closest<HTMLElement>('.msgs')
+  expanded.value = !expanded.value
+  if (!bubble || !area) return
+  await nextTick()
+  // 等聊天视口处理完跟随底部和内容高度变化，再将超出视口的开头带回读者眼前。
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!bubble.isConnected) return
+    const top = bubble.getBoundingClientRect().top - area.getBoundingClientRect().top
+    if (top < 0 || top >= chatVisibleHeight(area)) area.scrollTop += top - 12
+  }))
 }
 
 /** 文件柜上传提示：点一下直接打开本机落盘目录（决议 #274） */
@@ -178,7 +209,9 @@ const replyMeta = computed((): ReplyMeta => {
         class="bubble message-surface"
         @contextmenu.prevent.stop="openMessageMenu"
       >
-        <template v-for="(part, partIndex) in parts" :key="partIndex">
+        <MarkdownBubble v-if="props.msg.kind === 'text' && props.msg.format === 'markdown'"
+          :text="visibleText" :truncated="!expanded && foldable" />
+        <template v-else v-for="(part, partIndex) in parts" :key="partIndex">
           <button
             v-if="part.url"
             class="text-link"
@@ -192,7 +225,7 @@ const replyMeta = computed((): ReplyMeta => {
             @click.stop="emit('chat', part.memberId)">{{ part.text }}</button>
           <span v-else>
             <template
-              v-for="(emojiPart, emojiPartIndex) in splitEmojiText(part.text)"
+              v-for="(emojiPart, emojiPartIndex) in splitEmojiText(part.text, 512)"
               :key="emojiPartIndex"
             >
               <CompatEmoji v-if="emojiPart.emoji" :emoji="emojiPart.text" />
@@ -200,6 +233,10 @@ const replyMeta = computed((): ReplyMeta => {
             </template>
           </span>
         </template>
+        <button v-if="foldable" type="button" class="fold-toggle" :aria-expanded="expanded" @click.stop="toggleFullText">
+          {{ expanded ? tr('收起') : tr('展开全文') }}
+          <PantryIcon :name="expanded ? 'chevron-up' : 'chevron-down'" :size="16" />
+        </button>
       </div>
       <button v-if="props.msg.replyTo" type="button" class="reply-quote"
         :title="replySource && replySource.status !== 'recalled' ? tr('定位原消息') : undefined"
@@ -251,6 +288,27 @@ const replyMeta = computed((): ReplyMeta => {
 </template>
 
 <style scoped>
+/* 大字号下给表格留出一列，仍为群头像和外置回执保留独立空间。 */
+.row .message-stack:has(.table-scroll),
+.row.peer.continues + .row.peer .msg-avatar + .message-stack .bubble:has(.table-scroll) {
+  max-width: min(86%, calc(100% - 52px));
+}
+.bubble .fold-toggle {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 6px;
+  min-height: 24px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--primary);
+  font-size: var(--font-sm);
+  cursor: pointer;
+  user-select: none;
+}
+.mine .bubble .fold-toggle { color: inherit; outline-color: currentColor; }
+.bubble .fold-toggle:hover { text-decoration: underline; text-underline-offset: 3px; }
 .system-action {
   display: block;
   width: 100%;

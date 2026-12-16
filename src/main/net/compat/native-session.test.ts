@@ -17,14 +17,16 @@ const md5 = (data: Buffer) => createHash('md5').update(data).digest('hex')
 let cleanup: (() => void) | undefined
 afterEach(() => cleanup?.())
 
-async function start(history?: NwtHistory, directReceiveDir?: () => { path: string; useDefault: boolean } | undefined) {
+async function start(history?: NwtHistory, directReceiveDir?: () => { path: string; useDefault: boolean } | undefined,
+  adapter?: { address: string; interfaces: () => { address: string; netmask: string }[] }) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough()
   })
   vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>)
   const session = new NativeSession({
     history: () => history, root: '.', groupFile: 'groups', identity: () => ({ uid: 'a'.repeat(32), nick: 'Test' }),
-    interfaces: () => [], changed: vi.fn(), onNudge: vi.fn(), directReceiveDir
+    interfaces: adapter?.interfaces ?? (() => []), adapterAddress: () => adapter?.address,
+    changed: vi.fn(), onNudge: vi.fn(), directReceiveDir
   })
   const commands: Record<string, unknown>[] = []
   child.stdin.on('data', chunk => commands.push(JSON.parse(chunk.toString())))
@@ -45,6 +47,44 @@ async function start(history?: NwtHistory, directReceiveDir?: () => { path: stri
 }
 
 describe('native presence', () => {
+  it('pins the native endpoint and refreshes only the selected subnet', async () => {
+    const selected = { address: '192.0.2.10', netmask: '255.255.255.0' }
+    const other = { address: '198.51.100.10', netmask: '255.255.255.0' }
+    const interfaces = [other, selected]
+    const { session, commands } = await start(undefined, undefined, { address: selected.address, interfaces: () => interfaces })
+    expect(commands[0]).toMatchObject({ bind: selected.address, listenBroadcast: true, interfaces: [selected] })
+    expect(session.changeTarget(other.address, true)).toBe('invalid-target')
+    session.refresh()
+    expect(commands.at(-2)).toMatchObject({ op: 'configure', interfaces: [selected] })
+    interfaces.pop()
+    session.refresh()
+    expect(commands.at(-1)).toEqual({ op: 'stop' })
+    expect(session.snapshot()).toMatchObject({ running: false, error: 'network' })
+  })
+
+  it('stops a pinned native endpoint if only its broadcast subnet changes', async () => {
+    const selected = { address: '192.0.2.10', netmask: '255.255.255.0' }
+    const { session, commands } = await start(undefined, undefined, { address: selected.address, interfaces: () => [selected] })
+    selected.netmask = '255.255.255.128'
+    session.configure()
+    expect(commands.at(-1)).toEqual({ op: 'stop' })
+    expect(session.enableIssue()).toBe('compat-start-failed')
+  })
+
+  it('never starts a wildcard helper when the selected address is unavailable', async () => {
+    const calls = vi.mocked(spawn).mock.calls.length
+    for (const address of ['', '192.0.2.99']) {
+      const session = new NativeSession({
+        root: '.', groupFile: 'groups', identity: () => ({ uid, nick: 'Test' }), changed: vi.fn(), onNudge: vi.fn(),
+        interfaces: () => [{ address: '192.0.2.1', netmask: '255.255.255.0' }], adapterAddress: () => address
+      })
+      await session.setEnabled(true)
+      expect(session.isRunning()).toBe(false)
+      expect(session.enableIssue()).toBe('compat-start-failed')
+    }
+    expect(vi.mocked(spawn).mock.calls).toHaveLength(calls)
+  })
+
   it('hydrates old contacts in batches and publishes only changed identities during a warm refresh', async () => {
     const profiles = Array.from({ length: 1000 }, (_, i) => ({
       uid: (i + 1).toString(16).padStart(32, '0'), ip: `198.18.${i >> 8}.${i & 255}`, name: `同事 ${i}`,

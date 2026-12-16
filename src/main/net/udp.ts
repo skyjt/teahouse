@@ -1,13 +1,17 @@
 import { createSocket, type Socket, type RemoteInfo } from 'node:dgram'
-import { networkInterfaces } from 'node:os'
 import { EventEmitter } from 'node:events'
 import { UDP_MAX_PAYLOAD, type Envelope } from '../../shared/protocol'
 import { decode, encode } from './codec'
+import { lanSubnets, type LanInterface } from './compat/lan'
+import { listenAdapterBroadcast } from './adapter-broadcast'
+import { listLocalAdapters } from '../util/local-network'
 
 export interface UdpChannelOptions {
   port: number
-  /** 测试用：绑定 127.0.0.1 可避免触发系统防火墙询问 */
+  /** 单播绑定地址。空串表示所选网卡不可用，禁止退回所有网卡。 */
   bindAddress?: string
+  /** 固定网卡时只在该网段收发广播。 */
+  adapter?: LanInterface
   /** 测试用：覆盖广播目标（默认按网卡枚举 + 255.255.255.255） */
   broadcastTargets?: string[]
   /** 每源 IP 限速（protocol §1 入站校验 + tech-design §9 防泛洪） */
@@ -29,6 +33,8 @@ const BUCKET_TTL_MS = 10 * 60_000
  */
 export class UdpChannel extends EventEmitter {
   private socket: Socket | null = null
+  private broadcastSocket?: Socket
+  private paused = false
   private readonly buckets = new Map<string, Bucket>()
   private readonly rate: { perSecond: number; burst: number }
 
@@ -41,33 +47,49 @@ export class UdpChannel extends EventEmitter {
     return this.socket?.address().port ?? this.opts.port
   }
 
-  start(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const socket = createSocket({ type: 'udp4', reuseAddr: true })
-      const onBindError = (err: Error): void => reject(err)
-      socket.once('error', onBindError)
-      socket.on('message', (buf, rinfo) => this.onMessage(buf, rinfo))
-      socket.bind(this.opts.port, this.opts.bindAddress, () => {
-        socket.removeListener('error', onBindError)
-        // bind 之后的运行期错误（如发广播被网卡拒绝）不致命，记录即可
-        socket.on('error', () => this.emit('drop', 'socket-error'))
-        try {
-          socket.setBroadcast(true)
-        } catch {
-          // 个别受限环境不允许广播，仅单播仍可用（手动节点/扫描兜底）
-        }
-        this.socket = socket
-        resolve()
-      })
-    })
+  get localAddress(): string | undefined {
+    return this.paused ? '' : this.opts.adapter?.address ?? this.opts.bindAddress
   }
 
-  stop(): Promise<void> {
-    return new Promise((resolve) => {
-      if (!this.socket) return resolve()
-      this.socket.close(() => resolve())
-      this.socket = null
-    })
+  /** 固定地址暂时离线时保留原绑定，不允许通配广播监听继续接收消息。 */
+  setAdapterAvailable(available: boolean): void {
+    this.paused = !available
+  }
+
+  async start(): Promise<void> {
+    if (this.localAddress === '') throw new Error('adapter-unavailable')
+    const socket = createSocket({ type: 'udp4', reuseAddr: !this.opts.adapter || process.platform !== 'linux' })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.once('error', reject)
+        socket.bind(this.opts.port, this.localAddress, () => {
+          socket.removeListener('error', reject)
+          socket.on('error', () => this.emit('drop', 'socket-error'))
+          resolve()
+        })
+      })
+      if (this.opts.adapter) {
+        this.broadcastSocket = await listenAdapterBroadcast(socket.address().port, this.opts.adapter,
+          (buf, rinfo) => this.onMessage(buf, rinfo))
+      }
+      socket.on('message', (buf, rinfo) => this.onMessage(buf, rinfo))
+      try {
+        socket.setBroadcast(true)
+      } catch {
+        // 个别受限环境不允许广播，仅单播仍可用（手动节点/扫描兜底）
+      }
+      this.socket = socket
+    } catch (error) {
+      socket.close()
+      throw error
+    }
+  }
+
+  async stop(): Promise<void> {
+    const sockets = [this.socket, this.broadcastSocket]
+    this.socket = null
+    this.broadcastSocket = undefined
+    await Promise.all(sockets.map(socket => socket && new Promise<void>(resolve => socket.close(resolve))))
   }
 
   send(env: Envelope, address: string, port: number): void {
@@ -75,7 +97,7 @@ export class UdpChannel extends EventEmitter {
   }
 
   sendBuffer(buf: Buffer, address: string, port: number): void {
-    if (!this.socket) return
+    if (!this.socket || this.paused) return
     if (buf.length > UDP_MAX_PAYLOAD) {
       this.emit('drop', 'outbound-oversize')
       return
@@ -86,6 +108,7 @@ export class UdpChannel extends EventEmitter {
 
   /** 向所有目标地址广播（同端口） */
   broadcast(env: Envelope): void {
+    if (this.paused) return
     for (const addr of this.broadcastAddrs()) {
       this.send(env, addr, this.port)
     }
@@ -93,6 +116,10 @@ export class UdpChannel extends EventEmitter {
 
   private broadcastAddrs(): string[] {
     if (this.opts.broadcastTargets) return this.opts.broadcastTargets
+    if (this.opts.adapter) {
+      const target = lanSubnets([this.opts.adapter])[0]?.broadcast
+      return target ? [target] : []
+    }
     return computeBroadcastTargets()
   }
 
@@ -111,6 +138,7 @@ export class UdpChannel extends EventEmitter {
   }
 
   private onMessage(buf: Buffer, rinfo: RemoteInfo): void {
+    if (this.paused) return
     this.cleanupBuckets()
     if (!this.allow(rinfo.address)) {
       this.emit('drop', 'rate-limit', rinfo)
@@ -136,16 +164,6 @@ export class UdpChannel extends EventEmitter {
 /** 枚举所有非回环 IPv4 网卡的子网定向广播地址 + 受限广播（protocol §6.1） */
 export function computeBroadcastTargets(): string[] {
   const targets = new Set<string>(['255.255.255.255'])
-  const ifaces = networkInterfaces()
-  for (const list of Object.values(ifaces)) {
-    for (const addr of list ?? []) {
-      if (addr.family !== 'IPv4' || addr.internal) continue
-      const ip = addr.address.split('.').map(Number)
-      const mask = addr.netmask.split('.').map(Number)
-      if (ip.length !== 4 || mask.length !== 4) continue
-      const bcast = ip.map((octet, i) => (octet & mask[i]) | (~mask[i] & 0xff))
-      targets.add(bcast.join('.'))
-    }
-  }
+  for (const { broadcast } of lanSubnets(listLocalAdapters())) if (broadcast) targets.add(broadcast)
   return [...targets]
 }

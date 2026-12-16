@@ -152,7 +152,7 @@ export function createEmojiTextSplitter(symbols: Iterable<string>) {
     else byFirst.set(first, [symbol])
   }
 
-  return (text: string): EmojiTextPart[] => {
+  return (text: string, maxImages = Infinity): EmojiTextPart[] => {
     const parts: EmojiTextPart[] = []
     let plain = 0
     for (let i = 0; i < text.length;) {
@@ -161,6 +161,8 @@ export function createEmojiTextSplitter(symbols: Iterable<string>) {
         i++
         continue
       }
+      // 大段粘贴和展开全文时限制 DOM 图片数，超出后直接用系统字体呈现原文。
+      if (maxImages-- <= 0) return [{ text, emoji: false }]
       if (plain < i) parts.push({ text: text.slice(plain, i), emoji: false })
       parts.push({ text: match, emoji: true })
       i += match.length

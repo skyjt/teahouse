@@ -52,7 +52,8 @@ async function mountEditor(initial = '', height = 36, win7 = false) {
   const scope = effectScope()
   scopes.push(scope)
   const draft = ref(initial)
-  const h = scope.run(() => useChatInputResize(draft))!
+  const fontSize = ref(15)
+  const h = scope.run(() => useChatInputResize(draft, fontSize))!
   h.inputShell.value = shell as unknown as HTMLElement
   await nextTick()
   async function paint() {
@@ -62,8 +63,24 @@ async function mountEditor(initial = '', height = 36, win7 = false) {
     pending.forEach(run => run())
     return h.inputShellHeight.value
   }
-  return { ...h, draft, scope, shell, resize, disconnect, measure, paint, style }
+  return { ...h, draft, fontSize, scope, shell, resize, disconnect, measure, paint, style }
 }
+
+it.each([false, true])('字号改变时重测已有草稿，单行仍高 36px，Win7 %s', async win7 => {
+  const h = await mountEditor('接近行尾的草稿', 36, win7)
+  expect(await h.paint()).toBe(36)
+  // 15 和 16 的行高相同，字号变化依然可能多折一行。
+  h.measure.mockReturnValue(60)
+  h.fontSize.value = 16
+  expect(await h.paint()).toBe(60)
+  h.measure.mockReturnValue(800)
+  h.fontSize.value = 20
+  expect(await h.paint()).toBe(36 + 5 * 30)
+  h.measure.mockReturnValue(36)
+  h.fontSize.value = 13
+  expect(await h.paint()).toBe(36)
+  expect(h.lineHeight.value).toBe(20)
+})
 
 it('草稿切换、换行和粘贴按实际排版增高，最多六行，清空不读残留内容', async () => {
   const h = await mountEditor('换行\n继续', 60)

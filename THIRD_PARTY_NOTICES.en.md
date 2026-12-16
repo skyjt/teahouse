@@ -12,6 +12,10 @@ Teahouse uses Naive UI for standard forms, search controls, and common renderer 
 - License: MIT License
 - Copyright: Copyright (c) 2021 TuSimple
 
+## Markdown-it
+
+Formatted messages load [markdown-it 14.3.4](https://github.com/markdown-it/markdown-it) (MIT) on demand to parse Markdown locally. The app bundles [copyright and license notices](build/licenses/markdown-it.txt) for the parser and its runtime dependencies in `licenses/markdown-it.txt`.
+
 ## Twemoji
 
 Teahouse bundles a subset of Twemoji SVG artwork for built-in avatars and cross-platform emoji rendering. The assets remain local at runtime.

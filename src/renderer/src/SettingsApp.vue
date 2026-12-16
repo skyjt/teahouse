@@ -3,7 +3,7 @@ import './styles/choices.css'
 import { tr, language, applyLanguage } from './utils/i18n'
 import { chatEnterHint } from './utils/chat-enter'
 import { shortcutLabel } from './utils/shortcut-label'
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, type ShallowRef } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, watch, type ShallowRef } from 'vue'
 import {
   darkTheme,
   dateZhCN,
@@ -31,6 +31,7 @@ import {
 import { LANGUAGE_OPTIONS } from '../../shared/i18n'
 import { DEFAULT_TCP_PORT, DEFAULT_UDP_PORT } from '../../shared/protocol'
 import { applyAppearance } from './utils/appearance'
+import { adapterLabelParts, adapterOptions } from './utils/adapter-options'
 import { DEFAULT_APPEARANCE } from '../../shared/appearance'
 import { isImeCompositionKey } from './utils/ime'
 import { formatBytes } from './utils/format'
@@ -239,6 +240,14 @@ const avatarSaving = ref(false)
 const avatarError = ref('')
 const fileDir = ref('')
 // 网络表单
+const adapters = computed(() => settings.value && adapterOptions(settings.value))
+const adapterBusy = ref(false)
+function AdapterLabel({ label }: { label: string }) {
+  const [start, end] = adapterLabelParts(label)
+  return h('span', { class: 'adapter-label', title: label }, [
+    h('span', { class: 'truncate' }, start), h('span', end)
+  ])
+}
 const newPeer = ref('')
 const newCidr = ref('')
 const scanTip = ref('')
@@ -365,12 +374,13 @@ function syncForm(s: SettingsView): void {
 }
 
 // 「设置已保存」浮层 toast（决议 #151）：失焦 / 调整即时保存后，底部居中胶囊淡入，停留约 1.8s 后淡出
-const toast = ref('')
+type FeedbackTarget = 'window' | 'adapter' | 'adapter-error'
+const toast = ref<{ text: string; target: FeedbackTarget }>()
 let toastTimer: ReturnType<typeof setTimeout> | null = null
-function flashSaved(text = tr('设置已保存')): void {
-  toast.value = text
+function flashSaved(text = tr('设置已保存'), target: FeedbackTarget = 'window'): void {
+  toast.value = { text, target }
   if (toastTimer) clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => (toast.value = ''), 1800)
+  toastTimer = setTimeout(() => (toast.value = undefined), 1800)
 }
 
 // 关于页源码链接（决议 #90）：交系统浏览器打开，非 app 内加载远程内容，不违反纯内网红线
@@ -536,11 +546,43 @@ async function changeSendKey(value: 'enter' | 'ctrlEnter'): Promise<void> {
   await saveApp({ sendKey: value })
 }
 
+async function changeAdapter(value: string): Promise<void> {
+  const selected = adapters.value?.options.find(option => option.value === value)
+  if (!selected || selected.disabled) return
+  const { preferredAdapter, preferredLocalIp } = selected
+  await updateNetwork({ preferredAdapter, preferredLocalIp })
+}
+
+async function updateNetwork(patch?: Pick<AppSettingsPatch, 'preferredAdapter' | 'preferredLocalIp' | 'shareMac'>): Promise<void> {
+  if (adapterBusy.value) return
+  adapterBusy.value = true
+  try {
+    const next = patch ? await window.pantry.saveAppSettings(patch) : await window.pantry.getSettings()
+    settings.value = next
+    if (!patch) return
+    if (patch.preferredAdapter !== undefined &&
+        (patch.preferredAdapter !== next.preferredAdapter || patch.preferredLocalIp !== next.preferredLocalIp)) {
+      flashSaved(tr('网卡已变化，请重新选择。'), 'adapter-error')
+    } else if (patch.shareMac !== undefined && patch.shareMac !== next.shareMac) {
+      flashSaved(tr('设置保存失败，请重试。'), 'adapter-error')
+    } else {
+      flashSaved(tr('设置已保存'), 'adapter')
+    }
+  } catch {
+    flashSaved(tr('网络设置更新失败，请重试。'), 'adapter-error')
+  } finally {
+    adapterBusy.value = false
+  }
+}
+
 async function resetAppSettings(): Promise<void> {
   resetDialog.value?.close()
   await saveApp(
     {
       notifications: true,
+      preferredAdapter: '',
+      preferredLocalIp: '',
+      shareMac: false,
       manualPeers: [],
       scanRanges: [],
       udpPort: DEFAULT_UDP_PORT,
@@ -1045,7 +1087,7 @@ async function confirmRemove(cidr: string): Promise<void> {
             <NButton secondary @click="resetDialog?.showModal()">{{ tr('恢复默认设置…') }}</NButton>
             <dialog ref="resetDialog" class="reset-dialog" :aria-label="tr('重置应用设置')">
               <h2>{{ tr('重置应用设置') }}</h2>
-              <p>{{ tr('将清除 {0} 个手动节点和 {1} 个扫描网段，恢复默认端口，并重新允许同事直接发送文件。', { 0: settings.manualPeers.length, 1: settings.scanRangeItems.length }) }}</p>
+              <p>{{ tr('将清除 {0} 个手动节点和 {1} 个扫描网段，恢复自动选择网卡和默认端口，关闭 MAC 公开，并重新允许同事直接发送文件。', { 0: settings.manualPeers.length, 1: settings.scanRangeItems.length }) }}</p>
               <p>{{ tr('外观、通知、启动与关闭行为、发送键和快捷键也会恢复默认。') }}</p>
               <div class="button-row">
                 <button type="button" autofocus @click="resetDialog?.close()">{{ tr('取消') }}</button>
@@ -1222,6 +1264,44 @@ async function confirmRemove(cidr: string): Promise<void> {
               <h2 id="compat-settings-title" ref="compatHeading" tabindex="-1">{{ tr('客户端互通') }}</h2>
             </div>
             <NwtCompatibilitySwitch surface="settings" />
+          </section>
+
+          <section v-if="adapters" class="panel adapter-panel" aria-labelledby="adapter-title">
+            <div class="panel-head button-row">
+              <h2 id="adapter-title">{{ tr('本机网卡') }}</h2>
+              <span v-if="toast?.target === 'adapter'" class="adapter-pending" role="status">{{ toast.text }}</span>
+              <NButton quaternary circle size="small" :disabled="adapterBusy" :aria-label="tr('刷新网卡列表')" :title="tr('刷新网卡列表')"
+                @click="updateNetwork()"><PantryIcon name="refresh" size="compact" /></NButton>
+            </div>
+            <NSelect size="small" :value="adapters.selected.value" :options="adapters.options" :disabled="adapterBusy"
+              :render-label="AdapterLabel" :title="adapters.selected.label"
+              :menu-props="{ class: 'adapter-menu', style: { '--n-height': 'min(212px, calc(50vh - 24px))' } }"
+              :virtual-scroll="false" :aria-label="tr('本机网卡')" aria-describedby="adapter-status" @update:value="changeAdapter" />
+            <div id="adapter-status" class="adapter-status" role="status">
+              <p v-if="settings.activeAdapter" class="adapter-detail">
+                <span>{{ tr('当前网卡') }}</span>
+                <AdapterLabel :label="settings.localIp + ' · ' + settings.activeAdapter" />
+              </p>
+              <p v-if="settings.localMac" class="adapter-detail"><span>MAC</span>{{ settings.localMac }}</p>
+              <p v-else-if="settings.activeAdapter">{{ tr('当前网卡没有可用的 MAC 地址。') }}</p>
+              <p v-if="toast?.target === 'adapter-error'" class="adapter-warning">{{ toast.text }}</p>
+              <p v-else-if="adapters.selected.disabled" class="adapter-warning">
+                {{ settings.adapterUnavailable ? tr('局域网通信已暂停，请重选网卡并重启。') : tr('所选网卡不可用，请选择其他网卡或自动选择。') }}
+              </p>
+              <template v-else>
+                <p v-if="settings.adapterUnavailable" class="adapter-warning">{{ tr('当前网卡不可用，局域网通信已暂停。') }}</p>
+                <p v-else-if="!settings.activeAdapter">{{ tr('未检测到可用的 IPv4 网卡。') }}</p>
+                <p v-if="settings.adapterRestartRequired || settings.adapterUnavailable" class="adapter-pending">
+                  {{ tr('重启茶话间后启用所选网卡。') }}
+                </p>
+              </template>
+            </div>
+            <div class="setting-line">
+              <strong>{{ tr('向同事公开本机 MAC 地址') }}</strong>
+              <NSwitch :aria-label="tr('向同事公开本机 MAC 地址')" :value="settings.shareMac"
+                :disabled="adapterBusy || (!settings.localMac && !settings.shareMac)"
+                @update:value="value => updateNetwork({ shareMac: value })" />
+            </div>
           </section>
 
           <div class="panel">
@@ -1525,9 +1605,9 @@ async function confirmRemove(cidr: string): Promise<void> {
       </div>
     </Transition>
     <Transition name="notice">
-      <div v-if="toast" class="toast" role="status" aria-live="polite">
+      <div v-if="toast?.target === 'window'" class="toast" role="status" aria-live="polite">
         <PantryIcon name="check" :size="15" />
-        <span>{{ toast }}</span>
+        <span>{{ toast.text }}</span>
       </div>
     </Transition>
     <AvatarCropDialog
@@ -1720,6 +1800,24 @@ async function confirmRemove(cidr: string): Promise<void> {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
+
+.adapter-panel h2 { margin: 0 auto 0 0; }
+/* 125% 缩放时，向上展开的菜单首项可能落在窗口拖拽区。 */
+:global(.adapter-menu) { -webkit-app-region: no-drag; }
+/* 下拉菜单挂到 body；仅压缩长名称的前半段，保留末尾的网卡编号。 */
+:global(.adapter-label) { display: flex; }
+:global(.adapter-label span) { white-space: pre; }
+.adapter-status {
+  margin: var(--sp-2) 0;
+  color: var(--text-2);
+  font-size: var(--fs-body);
+  line-height: 20px;
+  user-select: text;
+}
+.adapter-warning { color: var(--danger); }
+.adapter-pending { color: var(--primary); }
+.adapter-detail { display: grid; grid-template-columns: 5em minmax(0, 1fr); }
+.adapter-panel .setting-line { min-height: 38px; flex-wrap: nowrap; }
 
 .setting-line {
   min-height: 56px;

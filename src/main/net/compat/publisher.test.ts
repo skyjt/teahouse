@@ -1,5 +1,5 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { createConnection } from 'node:net'
+import { createConnection, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -28,8 +28,8 @@ async function fileFixture() {
   return { root, port, peer, session, packets }
 }
 
-async function pull(port: number, ip: string, number: string, offset = 0): Promise<Buffer> {
-  const socket = createConnection({ port, host: '127.0.0.1', localAddress: ip })
+async function pull(port: number, ip: string, number: string, offset = 0, host = '127.0.0.1'): Promise<Buffer> {
+  const socket = createConnection({ port, host, localAddress: ip })
   const request = writeIpmsg('341', 'user', 'host', IPMSG.getFile, BigInt(number).toString(16) + ':0:' + offset.toString(16) + ':')
   socket.write(request.subarray(0, 5))
   socket.write(request.subarray(5))
@@ -45,6 +45,45 @@ async function expectRefused(port: number, ip: string, number: string) {
     if (!['ECONNRESET', 'ECONNABORTED', 'EPIPE'].includes((err as NodeJS.ErrnoException).code || '')) throw err
   }
 }
+
+it.runIf(process.platform === 'linux')('sends and receives files through the same pinned address as discovery', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nwt-pin-'))
+  close.push(() => rm(root, { recursive: true, force: true }))
+  const peer = await bindLoopbackPeer()
+  close.push(() => new Promise<void>(resolve => peer.close(() => resolve())))
+  const { port, address: remote } = peer.address()
+  const local = '127.0.0.3' // not the loopback route's default source (127.0.0.1)
+  let source: string | undefined
+  const server = createServer(socket => {
+    source = socket.remoteAddress
+    socket.once('data', () => socket.end(png))
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, remote, () => resolve())
+  })
+  close.push(() => new Promise<void>(resolve => server.close(() => resolve())))
+  const session = new NwtSession({
+    identity: () => ({ nick: '茶馆', host: 'tea' }), changed: vi.fn(), port, nativePort: 0,
+    adapterAddress: () => local, interfaces: () => [{ address: local, netmask: '255.0.0.0' }]
+  })
+  close.push(() => session.setEnabled(false))
+  await session.setEnabled(true)
+  expect(session.isRunning(), session.enableIssue()).toBe(true)
+  const send = (packet: Buffer) => peer.send(Buffer.concat([Buffer.from('1@shiyeline'), packet.subarray(1)]), port, local)
+  send(writeIpmsg('71', 'user', 'pc', IPMSG.entry, '同事'))
+  await expect.poll(() => session.canSendImage(remote)).toBe(true)
+  send(writeIpmsg('72', 'user', 'pc', IPMSG.message | IPMSG.file, '', '0:test.png:' + png.length.toString(16) + ':1:1:\x07'))
+  await expect.poll(() => session.snapshot().messages[0]?.file?.state).toBe('offered')
+  const path = join(root, 'test.png')
+  expect(await session.saveFile(session.snapshot().messages[0].id, async () => path)).toBe('ok')
+  expect(source).toBe(local)
+  expect(await readFile(path)).toEqual(png)
+  expect(await session.offerFile(remote, path)).toBe('ok')
+  const packet = session.snapshot().messages[1].id.split('/')[2]
+  expect(await pull(port, remote, packet, 0, local)).toEqual(png)
+  await expect.poll(() => session.snapshot().messages[1].file?.state).toBe('served')
+})
 
 it('serves the exact binary to the intended peer once, only for the advertised packet', async () => {
   const { root, port, session, packets } = await fileFixture()

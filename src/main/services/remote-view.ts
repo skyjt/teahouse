@@ -13,6 +13,7 @@ import { createScreenSender, ScreenReceiver, type ScreenSender } from '../net/sc
 export interface ScreenPeer { ip: string; tcpPort: number; online: boolean; name: string; caps: string[] }
 export interface RemoteViewDeps {
   selfId: string
+  localAddress?: string
   peer: (id: string) => ScreenPeer | null
   available: () => ScreenAvailability
   send: (id: string, payload: ScreenPayload, bestEffort: boolean, signal?: AbortSignal) => Promise<boolean>
@@ -99,6 +100,7 @@ export class RemoteViewService extends EventEmitter {
     if (!this.deps.available().view || !this.peerValid()) { this.stop(sessionId, 'disconnected'); return }
     this.phase('connecting', SCREEN_CONNECT_TIMEOUT_MS)
     this.receiver = new ScreenReceiver({
+      localAddress: this.deps.localAddress,
       host: peer.ip, port: this.tcpPort, selfId: this.deps.selfId, sessionId, token: payload.token,
       display: (seq, bytes, width, height) => this.deps.display(sessionId, seq, bytes, width, height),
       onReady: () => { if (this.matches(sessionId)) this.phase('active') },

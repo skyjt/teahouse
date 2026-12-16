@@ -6,6 +6,7 @@ import {
   SCREEN_REJECT_REASONS,
   SCREEN_END_REASONS,
   isAvatarPresetValue,
+  isMacAddress,
   GROUP_IMG_AUTO_ACCEPT,
   GROUP_MAX_MEMBERS,
   LIMITS,
@@ -104,6 +105,7 @@ export function validateProfile(p: unknown): p is Profile {
   if (p.avatarHash !== undefined && !isAvatarHash(p.avatarHash)) return false
   if (!isInt(p.profileRev) || p.profileRev < 0) return false
   if (!isStr(p.host, LIMITS.host)) return false
+  if (p.mac !== undefined && !isMacAddress(p.mac)) return false
   if (p.platform !== 'win' && p.platform !== 'mac' && p.platform !== 'linux') return false
   if (!isInt(p.tcpPort) || p.tcpPort < 1 || p.tcpPort > 65535) return false
   if (!isStrAllowEmpty(p.ver, LIMITS.ver)) return false
@@ -148,6 +150,8 @@ function validatePayload(type: string, payload: unknown, textLimit = TEXT_UDP_LI
       }
       const resend = (m as { resend?: unknown }).resend
       if (resend !== undefined && typeof resend !== 'boolean') return false
+      if (payload.format !== undefined &&
+          (payload.format !== 'markdown' || (m.kind !== 'text' && m.kind !== 'group-text'))) return false
       if (m.kind === 'nudge') return resend === undefined
       if (m.kind === 'pk') {
         if (resend !== undefined) return false
@@ -184,7 +188,7 @@ function validatePayload(type: string, payload: unknown, textLimit = TEXT_UDP_LI
         }
         return Object.keys(payload).every((key) =>
           key === 'kind' || key === 'text' || key === 'groupId' || key === 'groupRev' ||
-          key === 'mentions' || key === 'resend' || key === 'replyTo'
+          key === 'mentions' || key === 'resend' || key === 'replyTo' || key === 'format'
         )
       }
       // 单聊不接受群聊专属字段；其他未知扩展沿用 v1 兼容规则。

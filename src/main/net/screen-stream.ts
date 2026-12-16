@@ -157,12 +157,13 @@ export class ScreenReceiver {
 
   constructor(private readonly opts: {
     host: string; port: number; selfId: string; sessionId: string; token: string
+    localAddress?: string
     display: (seq: number, bytes: Uint8Array, width: number, height: number) => Promise<void>
     onReady: () => void
     onTarget: (fps: number) => void
     onEnd: (reason: ScreenEndReason) => void
   }) {
-    this.socket = createConnection({ host: opts.host, port: opts.port })
+    this.socket = createConnection({ host: opts.host, port: opts.port, localAddress: opts.localAddress })
     this.socket.setNoDelay(true)
     this.deadline(SCREEN_CONNECT_TIMEOUT_MS)
     const reader = new FrameReader((frame) => {

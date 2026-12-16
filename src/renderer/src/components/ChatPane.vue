@@ -4,6 +4,7 @@ import ChatNudgeButton from './ChatNudgeButton.vue'
 import { chatTextSurface, selectedChatText } from '../utils/chat-selection'
 import PresenceDot from './PresenceDot.vue'
 import { tr } from '../utils/i18n'
+import { chatFontSize } from '../utils/appearance'
 import type { ScreenState, ScreenAvailability } from '../../../shared/remote-view'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { usePeersStore } from '../stores/peers'
@@ -45,10 +46,9 @@ import AvatarMark from './AvatarMark.vue'
 import MessageRow from './MessageRow.vue'
 import MessageTimeline from './MessageTimeline.vue'
 import EmojiPicker from './EmojiPicker.vue'
-import GroupPanel from './GroupPanel.vue'
 import FileCabinetPanel from './FileCabinetPanel.vue'
 import GroupAvatar from './GroupAvatar.vue'
-import ForwardDialog from './ForwardDialog.vue'
+import { textSizeHint, useTextDelivery } from '../utils/text-delivery'
 import PantryIcon from './PantryIcon.vue'
 import ChatNavigation from './ChatNavigation.vue'
 import { usePendingAttachments, type PendingAttachment } from '../utils/pending-attachments'
@@ -68,13 +68,17 @@ import { IMAGE_FILE_EXTENSIONS } from '../../../shared/media'
 import type { PkGame } from '../../../shared/pk'
 import {
   CAPS,
+  LEGACY_TEXT_LIMIT,
   MENTION_ALL,
   RECALL_WINDOW_MS,
-  TEXT_TCP_LIMIT,
-  TEXT_UDP_LIMIT
+  TEXT_TCP_LIMIT
 } from '../../../shared/protocol'
 
 const ScreenRequestDialog = defineAsyncComponent(() => import('./ScreenRequestDialog.vue'))
+const GroupPanel = defineAsyncComponent(() => import('./GroupPanel.vue'))
+const ForwardDialog = defineAsyncComponent(() => import('./ForwardDialog.vue'))
+const FormattedEditor = defineAsyncComponent(() => import('./FormattedEditor.vue'))
+const TextMessageDialog = defineAsyncComponent(() => import('./TextMessageDialog.vue'))
 
 const props = withDefaults(defineProps<{ win7ImeCompat?: boolean; historyOpen?: boolean }>(), {
   win7ImeCompat: false
@@ -97,9 +101,27 @@ const transfersStore = useTransfersStore()
 transfersStore.init()
 
 const draft = ref('')
+const { checking, notice: textNotice, choose, answer } = useTextDelivery(() => chatStore.activeConvId)
+const formattedOpen = ref(false)
+const formattedBusy = ref(false)
+const formattedError = ref('')
+const sourceMessage = ref<MessageView | null>(null)
+const formattedDraft = computed({
+  get: () => chatStore.activeConvId ? chatStore.drafts.getFormatted(chatStore.activeConvId) : '',
+  set: (text: string) => {
+    if (chatStore.activeConvId) chatStore.drafts.setFormatted(chatStore.activeConvId, text)
+    formattedError.value = ''
+  }
+})
+watch(() => chatStore.activeConvId, () => {
+  formattedOpen.value = false
+  formattedError.value = ''
+  sourceMessage.value = null
+  msgMenu.value = null
+}, { flush: 'sync' })
 const attachments = usePendingAttachments()
 const { items: pendingAttachments, busy: attachmentsSending } = attachments
-const sendDisabled = computed(() => attachments.selecting.value || attachmentsSending.value || overLimit.value || !canSend.value ||
+const sendDisabled = computed(() => attachments.selecting.value || attachmentsSending.value || checking.value || formattedOpen.value || !canSend.value ||
   (!draft.value.trim() && !pendingAttachments.value.length) ||
   (pendingAttachments.value.length > 0 && !canSendMedia.value))
 function cancelAttachments(): void { attachments.clear(); markClipboardPasteHandled(); focusInput() }
@@ -165,6 +187,12 @@ const inputScrollTop = ref(0)
 const textActions = ref<InstanceType<typeof ChatTextActions> | null>(null)
 const msgMenu = ref<{ x: number; y: number; msg: MessageView; selectedText: string } | null>(null)
 const forwardMsg = ref<MessageView | null>(null)
+watch(() => sourceMessage.value?.status, status => {
+  if (status === 'recalled') sourceMessage.value = null
+})
+watch(() => msgMenu.value?.msg.status, status => {
+  if (status === 'recalled') msgMenu.value = null
+})
 const replyToId = ref<string | null>(null)
 const replyToMeta = ref({id: '', senderName: '', text: ''})
 
@@ -302,7 +330,7 @@ const inputPlaceholder = computed(() => {
   return tr('输入消息…')
 })
 const sendKeyHint = computed(() => chatEnterHint(settings.value?.sendKey, isMac))
-const draftEmojiParts = computed(() => splitEmojiText(draft.value))
+const draftEmojiParts = computed(() => splitEmojiText(draft.value, 512))
 // Win7 由系统字体 contenteditable 直接承载 Twemoji 原子节点，不再启用 textarea 镜像（决议 #262）。
 const draftUsesEmojiMirror = computed(() =>
   !props.win7ImeCompat && draftEmojiParts.value.some((part) => part.emoji)
@@ -335,6 +363,8 @@ function refreshInputFont(): void {
   const ta = inputEl.value
   inputFont.value = ta ? fontOfStyle(getComputedStyle(ta)) : ''
 }
+watch([inputEl, chatFontSize, draftUsesEmojiMirror], refreshInputFont, { flush: 'post' })
+
 function onDocumentPointerDown(event: MouseEvent): void {
   const target = event.target
   if (!(target instanceof Node)) return
@@ -360,7 +390,6 @@ onMounted(async () => {
   document.addEventListener('keydown', onEscape)
   document.addEventListener('mousedown', onDocumentPointerDown)
   document.addEventListener('selectionchange', syncMentionQuery)
-  refreshInputFont()
   // 空白字形字体就绪前测得的是系统字符宽——就绪后清缓存重测，镜像槽宽收敛到 1.3em
   void document.fonts
     ?.load('14px PantryEmojiBlank')
@@ -372,9 +401,9 @@ onMounted(async () => {
   settings.value = await window.pantry.getSettings()
   stopSettings = window.pantry.onSettingsUpdated((next) => {
     settings.value = next
-    void nextTick(refreshInputFont)
   })
   stopClipboardPaste = window.pantry.onClipboardPasteImage(() => {
+    if (formattedOpen.value || textNotice.value || sourceMessage.value) return
     // 任一 input/textarea 有焦点时由 onPaste 独占（决议 #207）；IPC 兜底仅服务
     // 焦点不在可编辑输入时（如点在消息区按 Ctrl+V）。
     if (!shouldScheduleIpcClipboardImageFallback(document.activeElement)) return
@@ -461,7 +490,7 @@ function senderAvatarHash(msg: MessageView): string {
 }
 
 const draftBytes = computed(() => new TextEncoder().encode(draft.value.trim()).length)
-const overUdpLimit = computed(() => draftBytes.value > TEXT_UDP_LIMIT)
+const sizeHint = computed(() => textSizeHint(draftBytes.value))
 const overLimit = computed(() => draftBytes.value > TEXT_TCP_LIMIT)
 
 function closePeerProfile(): void {
@@ -631,6 +660,9 @@ async function send(): Promise<void> {
       )
     : []
   const id = replyToId.value || undefined
+  const delivery = draftBytes.value > LEGACY_TEXT_LIMIT ? await choose(originalDraft, mentions, id) : 'text'
+  if (delivery === 'cancel' || chatStore.activeConvId !== convId || draft.value !== originalDraft ||
+      (replyToId.value || undefined) !== id || !canSend.value || (delivery === 'file' && !canSendMedia.value)) return
   await attachments.send(submitAttachment, text ? () => {
     // 同步摘下本次文字，发送期间继续输入不会带着已发正文再发一次。
     draft.value = ''
@@ -638,8 +670,48 @@ async function send(): Promise<void> {
     closeMentionPicker()
     replyToId.value = null
     return chatStore.drafts.sendText(convId, { text: originalDraft, mentionIds: mentions, replyToId: id },
-      () => chatStore.send(text, mentions, id))
+      () => delivery === 'file' ? chatStore.sendTextFile(convId, originalDraft) : chatStore.send(text, mentions, id))
   } : undefined)
+  if (attachments.failed.value && !pendingAttachments.value.length && draft.value && chatStore.activeConvId === convId) textNotice.value = 'failed'
+}
+
+function openFormatted(): void {
+  closeMentionPicker()
+  toggleEmoji(false)
+  markClipboardPasteHandled()
+  formattedError.value = ''
+  formattedOpen.value = true
+}
+
+function closeFormatted(): void {
+  formattedOpen.value = false
+  void nextTick(focusInput)
+}
+
+async function sendFormatted(): Promise<void> {
+  const convId = chatStore.activeConvId
+  const text = formattedDraft.value
+  if (!convId || !canSend.value || formattedBusy.value || !text.trim()) return
+  formattedBusy.value = true
+  formattedError.value = ''
+  try {
+    const delivery = await choose(text, [], undefined, 'markdown')
+    if (delivery === 'cancel' || !formattedOpen.value || chatStore.activeConvId !== convId ||
+        formattedDraft.value !== text || !canSend.value) return
+    const sent = delivery === 'file'
+      ? canSendMedia.value && await chatStore.sendTextFile(convId, text)
+      : await chatStore.send(text, [], undefined, 'markdown')
+    if (!sent) {
+      if (chatStore.activeConvId === convId) formattedError.value = tr('草稿已保留，请检查会话状态后重试。')
+      return
+    }
+    if (chatStore.drafts.getFormatted(convId) === text) chatStore.drafts.setFormatted(convId, '')
+    if (chatStore.activeConvId === convId) closeFormatted()
+  } catch {
+    if (chatStore.activeConvId === convId) formattedError.value = tr('草稿已保留，请检查会话状态后重试。')
+  } finally {
+    formattedBusy.value = false
+  }
 }
 
 async function sendClipboardImageFallback(event?: Event): Promise<boolean> {
@@ -923,6 +995,7 @@ function quoteSelectedMessage(): void {
 function messageMenuItemCount(msg: MessageView): number {
   return (
     Number(canCopyMessage(msg)) +
+    (canCopyMessage(msg) && msg.format === 'markdown' ? 2 : 0) +
     Number(canForwardMessage(msg)) +
     Number(isRecallableKind(msg)) +
     Number(canQuoteMessage(msg) && !msg.isMine)
@@ -955,12 +1028,18 @@ function openMessageMenu(event: MouseEvent, msg: MessageView): void {
   msgMenu.value = { ...pos, msg, selectedText: surface ? selectedChatText(surface) : '' }
 }
 
-async function copySelectedMessage(): Promise<void> {
+async function copySelectedMessage(source = false): Promise<void> {
   const menu = msgMenu.value
   msgMenu.value = null
   if (!menu || !canCopyMessage(menu.msg)) return
   try {
-    await navigator.clipboard.writeText(menu.selectedText || menu.msg.text)
+    let text = menu.msg.text
+    if (!source && menu.selectedText) text = menu.selectedText
+    else if (!source && menu.msg.format === 'markdown') {
+      const { markdownPlainText } = await import('../utils/markdown-message')
+      text = markdownPlainText(text)
+    }
+    await navigator.clipboard.writeText(text)
   } catch {
     // 浏览器剪贴板不可用时静默失败；不影响撤回等核心流程。
   }
@@ -1133,7 +1212,7 @@ async function prepareTablePaste(data: DataTransfer, meta: ClipboardTableText): 
   }
   tablePasteHint.value = { start, text: rawText, draft: draft.value, oversize: overLimit.value }
   if (tablePasteHintTimer) clearTimeout(tablePasteHintTimer)
-  // 超限草稿本来就发不出去，提示条再自动消失就等于把唯一出路也关掉
+  // 超限时长期保留转图片入口，也可在发送时选择转文本文件。
   tablePasteHintTimer = overLimit.value
     ? null
     : setTimeout(() => {
@@ -1219,6 +1298,15 @@ async function sendDropped(paths: string[]): Promise<void> {
     <ScreenRequestDialog v-if="screenConfirmation" :name="screenConfirmation.name" :ip="screenConfirmation.ip"
       :busy="screenRequestBusy" @close="screenConfirmation = null" @confirm="sendScreenRequest(screenConfirmation.nodeId)" />
     <ForwardDialog v-if="forwardMsg" :msg="forwardMsg" @close="forwardMsg = null" />
+    <FormattedEditor v-if="formattedOpen" v-model="formattedDraft" :busy="formattedBusy" :sending="formattedBusy && !checking"
+      :recipient="peerName" :group="isGroup" :can-send="canSend"
+      :error="formattedError" @send="sendFormatted" @close="closeFormatted" />
+    <TextMessageDialog v-if="textNotice" :mode="textNotice" :name="peerName" :group="isGroup"
+      :disabled-reason="mediaDisabledReason" :with-attachments="!formattedOpen && pendingAttachments.length > 0"
+      :with-reference="!formattedOpen && (!!replyToId || mentionIds.length > 0)"
+      @close="answer()" @confirm="answer(true)" />
+    <TextMessageDialog v-if="sourceMessage" mode="source" :name="peerName" :group="isGroup"
+      :source="sourceMessage.text" @close="sourceMessage = null" />
     <div v-if="dragging" class="drop-mask">{{ tr('松手发送给 {0}', { 0: peerName }) }}</div>
     <header class="head" data-window-drag>
       <div v-if="!isGroup && peer" ref="peerProfileScope" class="peer-profile-scope" data-window-drag>
@@ -1271,6 +1359,7 @@ async function sendDropped(paths: string[]): Promise<void> {
           <div class="profile-rows">
             <div class="profile-row"><span>{{ tr('组织') }}</span><strong>{{ peerOrgPath(peer) }}</strong></div>
             <div class="profile-row"><span>IP</span><strong>{{ peer.ip || tr('未知') }}</strong></div>
+            <div v-if="peer.mac" class="profile-row"><span>MAC</span><strong>{{ peer.mac }}</strong></div>
             <div class="profile-row"><span>{{ tr('主机') }}</span><strong>{{ peer.host || tr('未知') }}</strong></div>
             <div class="profile-row">
               <span>{{ tr('平台') }}</span><strong>{{ peerPlatformLabel(peer.platform) }}</strong>
@@ -1403,7 +1492,12 @@ async function sendDropped(paths: string[]): Promise<void> {
       :style="{ left: `${msgMenu.x}px`, top: `${msgMenu.y}px` }"
       @click.stop
     >
-      <button v-if="canCopyMessage(msgMenu.msg)" @click="copySelectedMessage">{{ tr('复制') }}</button>
+      <template v-if="canCopyMessage(msgMenu.msg) && msgMenu.msg.format === 'markdown'">
+        <button @click="copySelectedMessage()">{{ msgMenu.selectedText ? tr('复制') : tr('复制内容') }}</button>
+        <button @click="copySelectedMessage(true)">{{ tr('复制原文') }}</button>
+        <button @click="sourceMessage = msgMenu.msg; msgMenu = null">{{ tr('查看原文') }}</button>
+      </template>
+      <button v-else-if="canCopyMessage(msgMenu.msg)" @click="copySelectedMessage()">{{ tr('复制') }}</button>
       <button v-if="canForwardMessage(msgMenu.msg)" @click="forwardSelectedMessage">{{ tr('转发') }}</button>
       <button v-if="canQuoteMessage(msgMenu.msg) && !msgMenu.msg.isMine" @click="quoteSelectedMessage">{{ tr('引用回复') }}</button>
       <button
@@ -1475,9 +1569,11 @@ async function sendDropped(paths: string[]): Promise<void> {
           <PantryIcon name="x" :size="12" />
         </button>
       </div>
-      <span v-if="draftBytes > 600" class="counter" :class="{ over: overLimit }">
-        {{ tr('{0} / {1} 字节{2}', { 0: draftBytes, 1: TEXT_TCP_LIMIT, 2: overLimit ? tr('（文本过长）') : overUdpLimit ? tr('（将通过 TCP 发送）') : '' }) }}
-      </span>
+      <button v-if="!formattedOpen && formattedDraft.trim()" type="button" class="tool-hint resume-format"
+        :disabled="!canSend || checking || attachmentsSending || formattedBusy" @click="openFormatted">
+        <PantryIcon name="edit" :size="14" />{{ tr('继续编辑格式化草稿') }}
+      </button>
+      <span v-if="sizeHint" class="counter" :class="{ over: overLimit }">{{ sizeHint }}</span>
       <ChatComposer :key="chatStore.activeConvId ?? ''" :draft="draft" :composing="inputComposing"
         :disabled="sendDisabled" :attachments="attachments" @cancel-attachments="cancelAttachments"
         :hint="canSend && !attachments.selecting.value ? sendKeyHint : undefined"
@@ -1493,6 +1589,10 @@ async function sendDropped(paths: string[]): Promise<void> {
             <PantryIcon name="folder" />{{ tr('发送文件夹') }}
           </button>
           <ChatCaptureButton :conv-id="chatStore.activeConvId" :settings="settings" />
+          <button type="button" :disabled="!canSend || checking || attachmentsSending || formattedBusy"
+            @click="openFormatted">
+            <PantryIcon name="edit" />{{ tr('格式化消息') }}
+          </button>
           <button type="button" :title="canSendPk ? undefined : pkDisabledReason" :disabled="!canSendPk" @click="sendPk('rps')">
             <PantryIcon name="pk-rps" />{{ tr('猜拳') }}
           </button>
@@ -1995,10 +2095,9 @@ async function sendDropped(paths: string[]): Promise<void> {
 .msg-menu button:disabled:hover {
   background: transparent;
 }
-.input,
+.input-mirror + .input,
 .input-mirror {
-  /* PantryEmojiBlank 在首位（决议 #56）：内置 emoji 恒占 1.3em 空白槽，
-     文字不在其 cmap 内自动落到系统字体；镜像层必须保持同一字体栈 */
+  /* 仅在镜像存在时给内置 emoji 留出空白槽。超长草稿退回系统字体时不能再使用空白字形。 */
   font-family:
     'PantryEmojiBlank',
     'PingFang SC',
@@ -2042,7 +2141,8 @@ async function sendDropped(paths: string[]): Promise<void> {
   pointer-events: none;
 }
 .counter {
-  font-size: 11px;
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--text-3);
   margin-right: auto;
 }

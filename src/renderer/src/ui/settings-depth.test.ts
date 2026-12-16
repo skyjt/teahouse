@@ -53,6 +53,13 @@ describe('窗口边线与设置窗口视觉层级', () => {
     expect(settingsSource).toMatch(/\.has-help:hover > \.help-pop,\s*\.has-help:focus-within > \.help-pop \{[^}]*visibility: visible/)
   })
 
+  it('网卡菜单上翻到拖拽带时仍能选择自动，缺失 MAC 时仍可撤销授权', () => {
+    const panel = settingsSource.slice(settingsSource.indexOf('class="panel adapter-panel"'), settingsSource.indexOf("tr('手动节点')"))
+    expect(panel).toContain(":menu-props=\"{ class: 'adapter-menu'")
+    expect(settingsSource).toMatch(/:global\(\.adapter-menu\)\s*\{[^}]*-webkit-app-region:\s*no-drag/)
+    expect(panel).toContain('!settings.localMac && !settings.shareMac')
+  })
+
   it('开关保留无障碍名称，隐私、文件接收和备份范围始终显示', () => {
     for (const [toggle] of settingsSource.matchAll(/<NSwitch\b[^>]*>/g)) {
       expect(toggle).toContain(':aria-label=')

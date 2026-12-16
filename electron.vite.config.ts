@@ -53,7 +53,9 @@ export default defineConfig({
         if (id.endsWith('/src/renderer/src/stores/stickers.ts')) return 'sticker-library'
         if (id.endsWith('/src/renderer/src/utils/clipboard.ts')) return 'clipboard'
         if (id.includes('/components/CompatEmoji.vue') || id.endsWith('/src/shared/compat-emoji.ts')) return 'emoji-view'
-        if (id.endsWith('/src/renderer/src/utils/chat-file-drop.ts') || id.endsWith('/src/renderer/src/utils/pending-attachments.ts') || id.endsWith('/src/renderer/src/utils/chat-input-resize.ts') || id.endsWith('/utils/chat-enter.ts') || id.endsWith('/utils/chat-viewport.ts')) return 'chat-composer'
+        if (id.endsWith('/src/renderer/src/utils/chat-file-drop.ts') || id.endsWith('/src/renderer/src/utils/pending-attachments.ts') ||
+            id.endsWith('/src/renderer/src/utils/chat-input-resize.ts') || id.endsWith('/utils/chat-enter.ts') ||
+            id.endsWith('/utils/chat-viewport.ts') || id.endsWith('/utils/text-delivery.ts')) return 'chat-composer'
         if (id.endsWith('/src/shared/chat-url.ts') || id.endsWith('/src/renderer/src/utils/message-row.ts') ||
             id.endsWith('/src/renderer/src/utils/recall.ts') || id.endsWith('/src/renderer/src/utils/time.ts') ||
             id.includes('/components/FileTypeIcon.vue') || id.includes('/components/MessageTimeline.vue') ||

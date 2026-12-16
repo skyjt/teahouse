@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   CAPS,
   MSG_TYPES,
+  TEXT_TCP_LIMIT,
   UDP_MAX_PAYLOAD,
   type AckPayload,
   type Envelope,
@@ -42,6 +43,9 @@ class MemQueue implements QueueStore {
   }
   remove(msgId: string, peerId: string): void {
     this.items = this.items.filter((i) => !(i.msgId === msgId && i.peerId === peerId))
+  }
+  removeMessage(msgId: string): void {
+    this.items = this.items.filter((i) => i.msgId !== msgId)
   }
   prune(ttlMs: number, maxPerPeer: number): Array<{ msgId: string; peerId: string }> {
     const cutoff = Date.now() - ttlMs
@@ -81,6 +85,9 @@ class ClosedQueue implements QueueStore {
     throw new Error('The database connection is not open')
   }
   remove(): void {
+    throw new Error('The database connection is not open')
+  }
+  removeMessage(): void {
     throw new Error('The database connection is not open')
   }
   prune(): Array<{ msgId: string; peerId: string }> {
@@ -310,7 +317,7 @@ describe('messenger 回环集成', () => {
     a.messenger.on('status', (id: string) => statuses.push(id))
     vi.spyOn(a.udp, 'sendBuffer').mockImplementationOnce(() => undefined)
     a.registry.touch(peerId, '127.0.0.1', b.port, b.profile)
-    a.messenger.dropQueuedMessage(first.id, [peerId])
+    a.messenger.dropQueuedMessage(first.id)
     await waitFor(() => a.queue.items.length === 0)
     expect(statuses).toEqual([next.id])
     expect(b.incoming.map(msg => msg.id)).toEqual([next.id])
@@ -436,6 +443,26 @@ describe('messenger 回环集成', () => {
     await expect(sending).resolves.toBe(false)
   })
 
+  it.runIf(process.platform === 'linux')('TCP 选用与 UDP 相同的本机地址，指定网卡不可用时不尝试默认路由', async () => {
+    const received: string[] = []
+    const server = new TransferServer(0, {
+      resolve: () => null,
+      receiveMessage: (_, ip) => { received.push(ip); return true }
+    }, '127.0.0.1')
+    tcpServers.push(server)
+    await server.start()
+    const registry = new PeerRegistry('node-local')
+    const peer = makeProfile('target', server.port)
+    registry.touch(peer.nodeId, '127.0.0.1', 17878, peer)
+    for (const bindAddress of ['127.0.0.2', '']) {
+      const udp = new UdpChannel({ port: 0, bindAddress, broadcastTargets: [] })
+      const messenger = new Messenger({ udp, registry, selfId: 'node-local', queue: new MemQueue(), dedup: new MemDedup() })
+      const outcome = await messenger.sendUserMessage(peer.nodeId, textEnv('node-local', '回环'.repeat(250)))
+      expect(outcome).toBe(bindAddress ? 'sent' : 'queued')
+    }
+    expect(received).toEqual(['127.0.0.2'])
+  })
+
   it('超长文本通过 TCP 控制帧直达', async () => {
     const a = await makeStack('alice')
     const b = await makeStack('bob', [{ host: '127.0.0.1', port: a.port }])
@@ -455,6 +482,53 @@ describe('messenger 回环集成', () => {
     expect(payload.kind).toBe('text')
     if (payload.kind === 'text') expect(payload.text).toBe(longText)
     expect(a.queue.items).toHaveLength(0)
+  })
+
+  it('等待 UDP 确认期间网卡失效，禁止 TCP 兜底切换到系统默认出口', async () => {
+    const a = await makeStack('alice')
+    const b = await makeStack('bob')
+    const silent = await silentUdp()
+    await startTcpReceiver(b)
+    a.registry.touch(b.profile.nodeId, '127.0.0.1', silent.port, b.profile)
+    const sending = a.messenger.sendUserMessage(b.profile.nodeId, textEnv(a.profile.nodeId, '暂时断线'))
+    a.udp.setAdapterAvailable(false)
+    expect(await sending).toBe('queued')
+    expect(b.incoming).toHaveLength(0)
+  })
+
+  it('801 字节至 56 KiB 正文都直接经 TCP 送达，不等待 UDP 超时', async () => {
+    const a = await makeStack('alice')
+    const b = await makeStack('bob')
+    await startTcpReceiver(b)
+    b.profile.caps.push(CAPS.longText, CAPS.markdown)
+    a.registry.touch(b.profile.nodeId, '127.0.0.1', b.port, b.profile)
+    const udpSend = vi.spyOn(a.udp, 'sendBuffer')
+    for (const bytes of [801, TEXT_TCP_LIMIT]) {
+      const env = makeEnvelope<MsgPayload>(MSG_TYPES.msg, a.profile.nodeId,
+        { kind: 'text', text: 'a'.repeat(bytes), format: 'markdown' })
+      expect(await a.messenger.sendUserMessage(b.profile.nodeId, env)).toBe('sent')
+      expect(b.incoming.at(-1)).toEqual(env)
+    }
+    expect(udpSend).not.toHaveBeenCalled()
+  })
+
+  it('补发时对端降级，超限文本不堵后续短消息，不误判离线，短消息按原文送达', async () => {
+    const a = await makeStack('alice')
+    const b = await makeStack('bob')
+    const peer = b.profile.nodeId
+    a.registry.touch(peer, '127.0.0.1', b.port, b.profile)
+    const long = textEnv(a.profile.nodeId, 'a'.repeat(4097))
+    const short = makeEnvelope<MsgPayload>(MSG_TYPES.msg, a.profile.nodeId,
+      { kind: 'text', text: '**原文**', format: 'markdown', replyTo: 'source' })
+    for (const env of [long, short]) a.queue.enqueue(env.id, peer, JSON.stringify(env), Date.now())
+    const status = vi.fn()
+    a.messenger.on('status', status)
+    await a.messenger.flushQueue(peer)
+    expect(status.mock.calls).toEqual([[long.id, 'failed'], [short.id, 'sent']])
+    expect(b.incoming).toHaveLength(1)
+    expect(b.incoming[0].payload).toEqual({ kind: 'text', text: '**原文**', replyTo: 'source', resend: true })
+    expect(a.queue.items).toHaveLength(0)
+    expect(a.registry.get(peer)?.online).toBe(true)
   })
 
   it('共享文件柜列表超过 UDP 上限时经 TCP 控制帧直达（§8.2）', async () => {
@@ -741,7 +815,7 @@ describe('messenger 回环集成', () => {
     const env = textEnv(a.profile.nodeId, '这条会立刻撤回')
 
     const sending = a.messenger.sendUserMessage('node-missing', env)
-    a.messenger.dropQueuedMessage(env.id, ['node-missing'])
+    a.messenger.dropQueuedMessage(env.id)
 
     await expect(sending).resolves.toBe('queued')
     expect(a.queue.items).toHaveLength(0)
@@ -763,7 +837,7 @@ describe('messenger 回环集成', () => {
   it('撤回非发送或补发中的消息不影响后续投递', async () => {
     const a = await makeStack('alice')
     const env = textEnv(a.profile.nodeId, '后续投递')
-    a.messenger.dropQueuedMessage(env.id, ['node-bob'])
+    a.messenger.dropQueuedMessage(env.id)
     expect(await a.messenger.sendUserMessage('node-bob', env)).toBe('queued')
     expect(a.queue.items.map(item => item.msgId)).toEqual([env.id])
   })

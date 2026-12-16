@@ -1,4 +1,4 @@
-import { markRaw, reactive, watch, type Ref } from 'vue'
+import { markRaw, reactive, shallowReactive, watch, type Ref } from 'vue'
 import type { DraftAttachment, usePendingAttachments } from './pending-attachments'
 
 interface DraftText {
@@ -38,6 +38,9 @@ function readText(editor: Editor): DraftText {
 export function createConversationDrafts() {
   const ids = reactive(new Set<string>())
   const slots = new Map<string, DraftSlot>()
+  // 独立的格式化编辑器不占用输入栏草稿，也不随切换会话清空。
+  const formatted = shallowReactive(new Map<string, string>())
+  const formattedIds = reactive(new Set<string>())
 
   function update(key: string, present: boolean): void {
     if (present) ids.add(key)
@@ -118,7 +121,21 @@ export function createConversationDrafts() {
   function remove(key: string): void {
     slots.delete(key)
     ids.delete(key)
+    formatted.delete(key)
+    formattedIds.delete(key)
   }
 
-  return markRaw({ has: (key: string) => ids.has(key), bind, sendText, remove })
+  function setFormatted(key: string, text: string): void {
+    // 空白缩进留给下一次输入，但不显示一个无法继续编辑的空草稿。
+    if (text.trim()) formattedIds.add(key)
+    else formattedIds.delete(key)
+    if (!text) formatted.delete(key)
+    else formatted.set(key, text)
+  }
+
+  return markRaw({
+    has: (key: string) => ids.has(key) || formattedIds.has(key),
+    getFormatted: (key: string) => formatted.get(key) ?? '',
+    setFormatted, bind, sendText, remove
+  })
 }

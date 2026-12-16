@@ -73,6 +73,27 @@ describe('屏幕控制与帧边界', () => {
 })
 
 describe('真实 TCP 回环屏幕流', () => {
+  it.runIf(process.platform === 'linux')('屏幕和文件拉取都使用指定源 IP', async () => {
+    const localAddress = '127.0.0.2'
+    let viewerAddress: string | undefined
+    let pullAddress: string | undefined
+    const port = await listen({
+      resolve: () => null,
+      openScreen: socket => { viewerAddress = socket.remoteAddress; return null }
+    })
+    receivers.push(new ScreenReceiver({
+      host: '127.0.0.1', localAddress, port, selfId: 'viewer', sessionId: id, token,
+      display: async () => {}, onReady: () => {}, onTarget: () => {}, onEnd: () => {}
+    }))
+    await expect.poll(() => viewerAddress).toBe(localAddress)
+    await pullTransfer({
+      host: '127.0.0.1', localAddress, port, selfId: 'viewer', transferId: 'file', saveDir: tmpdir(),
+      files: [], onProgress: () => {}, cancelRef: { canceled: false, socket: null },
+      onPhase: (phase, address) => { if (phase === 'connected') pullAddress = address }
+    })
+    expect(pullAddress).toBe(localAddress)
+  })
+
   it('消费前只采集一帧，文件拉取可共用监听端口', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'pantry-screen-')); dirs.push(dir)
     const path = join(dir, 'source.txt'); writeFileSync(path, '共享期间文件正常传输')

@@ -1,4 +1,4 @@
-/** The Win7 editor represents each emoji as one image and line breaks as <br>. */
+/** The Win7 editor represents each emoji as one image. */
 export function editorEmoji(node: Node): string {
   return node instanceof HTMLImageElement ? (node.dataset.editorEmoji ?? '') : ''
 }
@@ -7,8 +7,13 @@ export function editorPlainText(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? '').replace(/\u00a0/g, ' ')
   const emoji = editorEmoji(node)
   if (emoji) return emoji
-  if (node instanceof HTMLBRElement) return '\n'
-  return Array.from(node.childNodes, editorPlainText).join('')
+  if (node instanceof HTMLBRElement) return node.hasAttribute('data-editor-tail') ? '' : '\n'
+  // Chromium 原生多行插入会为每一行生成 div，空行里的唯一 br 只是占位。
+  return Array.from(node.childNodes, (child, index) => {
+    if (!(child instanceof HTMLDivElement || child instanceof HTMLParagraphElement)) return editorPlainText(child)
+    const empty = child.childNodes.length === 1 && child.firstChild instanceof HTMLBRElement
+    return (index ? '\n' : '') + (empty ? '' : editorPlainText(child))
+  }).join('')
 }
 
 export function chatTextSurface(target: EventTarget | null): HTMLElement | null {

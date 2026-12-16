@@ -153,6 +153,10 @@ function platformLabel(platform: PeerView['platform']): string {
             <span>IP</span>
             <strong>{{ peer.ip }}</strong>
           </div>
+          <div v-if="peer.mac" class="info-row">
+            <span>MAC</span>
+            <strong>{{ peer.mac }}</strong>
+          </div>
           <div class="info-row">
             <span>{{ tr('主机') }}</span>
             <strong>{{ peer.host }}</strong>
@@ -308,6 +312,7 @@ h2 {
 }
 .info-row strong {
   min-width: 0;
+  user-select: text;
   color: var(--text-1);
   font-size: 13px;
   font-weight: 500;

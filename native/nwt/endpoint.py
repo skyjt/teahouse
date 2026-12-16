@@ -14,6 +14,7 @@ import sys
 import time
 import uuid
 from collections import OrderedDict
+from contextlib import ExitStack
 from pathlib import Path
 from itertools import chain
 
@@ -54,6 +55,22 @@ CACHED_PRESENCE_TTL = 150
 CHAT_CONNECT_TIMEOUT = 16
 
 
+def discovery_socket(address, port, reuse):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        if reuse:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        # A whole routed office can answer the same refresh before the next tick.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 512 * 1024)
+        sock.bind((address, port))
+        sock.setblocking(False)
+        return sock
+    except OSError:
+        sock.close()
+        raise
+
+
 class Endpoint:
     def __init__(self, conf):
         self.uid, self.nick = conf["uid"], conf["nick"][:128]
@@ -73,23 +90,39 @@ class Endpoint:
         self.last_manual_refresh = -10
         self.configure(conf)
         bind = conf.get("bind", "0.0.0.0")
-        self.discovery = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.discovery.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        # A whole routed office can answer the same refresh before the next tick.
-        self.discovery.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 512 * 1024)
-        self.discovery.bind((bind, self.local_port))
-        self.discovery.setblocking(False)
-        self.net = Transport(bind, self.net_port)
+        # Unicast and all outbound traffic stay on the selected IP. Linux
+        # delivers directed broadcasts to a distinct local address.
+        broadcast = None
+        if conf.get("listenBroadcast"):
+            nic = next((n for n in self.networks if str(n.ip) == bind), None)
+            if not nic:
+                raise ValueError("adapter-unavailable")
+            if nic.network.prefixlen < 31:
+                broadcast = str(nic.network.broadcast_address) if sys.platform == "linux" else "0.0.0.0"
+        reuse = broadcast == "0.0.0.0"
         self.slots, self.by_uid, self.announced = {}, {}, {}
         self.pending_dials, self.retry_at = {}, {}
         self.awaiting_profiles = set()
         self.next_dial = 0
         self.seen, self.feedback_at = OrderedDict(), {}
         self.receipts = OrderedDict()
-        self.groups = Groups(self.uid, conf.get("stateFile"), emit, self.send_to)
-        self.files = Files(bind, emit, self.send_to)
-        self.files.direct_dir = configured_directory(conf)
-        self.images = Images(bind, self.image_complete, self.request_image_reverse, self.avatar_complete)
+        # Release every acquired port on partial startup, including a busy ENet
+        # port after both discovery sockets have been opened.
+        with ExitStack() as startup:
+            self.discovery = startup.enter_context(discovery_socket(bind, self.local_port, reuse))
+            self.broadcast_listener = None
+            if broadcast:
+                self.broadcast_listener = startup.enter_context(
+                    discovery_socket(broadcast, self.discovery.getsockname()[1], reuse)
+                )
+            self.net = Transport(bind, self.net_port)
+            startup.callback(self.net.close)
+            self.groups = Groups(self.uid, conf.get("stateFile"), emit, self.send_to)
+            self.files = Files(bind, emit, self.send_to)
+            startup.callback(self.files.close)
+            self.files.direct_dir = configured_directory(conf)
+            self.images = Images(bind, self.image_complete, self.request_image_reverse, self.avatar_complete)
+            startup.pop_all()
         self.next_announce = 0
         self.cold_retries = 2
         self.next_heartbeat = 0
@@ -194,16 +227,27 @@ class Endpoint:
         if uid not in self.by_uid:
             emit("offline", uid=uid)
 
+    def discovery_packets(self):
+        for sock in (self.discovery, self.broadcast_listener):
+            if sock is None:
+                continue
+            for _ in range(128):
+                try:
+                    data, (ip, port) = sock.recvfrom(1024)
+                except BlockingIOError:
+                    break
+                except ConnectionResetError:
+                    # Winsock reports a probe to an offline UDP peer on the next receive.
+                    continue
+                if sock is self.broadcast_listener and not any(
+                    ipaddress.IPv4Address(ip) in n.network for n in self.networks
+                ):
+                    continue
+                yield data, ip, port
+
     def discover(self):
         announced_ips = set()
-        for _ in range(128):
-            try:
-                data, (ip, port) = self.discovery.recvfrom(1024)
-            except BlockingIOError:
-                break
-            except ConnectionResetError:
-                # Winsock reports a probe to an offline UDP peer on the next receive.
-                continue
+        for data, ip, port in self.discovery_packets():
             if not self.allowed(ip):
                 continue
             card = read_probe(data)
@@ -897,6 +941,8 @@ class Endpoint:
         self.images.close()
         self.net.close()
         self.discovery.close()
+        if self.broadcast_listener is not None:
+            self.broadcast_listener.close()
 
 
 def secrets_number():

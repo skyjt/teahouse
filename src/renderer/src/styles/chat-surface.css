@@ -118,6 +118,8 @@
   background: var(--material-strong);
 }
 .tool-hint { color: var(--text-2); font-size: var(--font-xs); }
+.resume-format { display: inline-flex; align-items: center; gap: 5px; border: 0; color: var(--primary); cursor: pointer; }
+.resume-format:hover { text-decoration: underline; }
 @media (max-height: 550px) {
   .input-area { margin: 0 10px 10px; }
 }
@@ -137,7 +139,7 @@
 .input, .input-mirror {
   padding: var(--composer-pad) 0;
   color: var(--text-1);
-  font-size: 16px;
+  font-size: var(--chat-font-size, 15px);
   line-height: var(--composer-line);
 }
 

@@ -236,8 +236,26 @@ async function runElectron(directory) {
     await evaluate(`inputTest.setEditor(${JSON.stringify(text)}, 3, 7)`)
     await copyFromMenu('.win7-chat-editor', '😄❤️')
     assert.equal(await evaluate('inputTest.editorValue()'), text, '复制保留输入草稿')
+    // 原生文本插入走 Chromium 段落节点，常规粘贴则由组件接管，两条路径都须保留换行。
+    for (const lines of ['首行\n第二行\n\n末行\n', '\n第一行\n😀\n\n', '甲乙丙\n'.repeat(275)]) {
+      await evaluate("inputTest.setEditor('')")
+      await window.webContents.insertText(lines)
+      assert.equal(await evaluate('inputTest.editorValue()'), lines, '原生多行插入完整保留空行和行尾')
+      await window.webContents.insertText('尾')
+      assert.equal(await evaluate('inputTest.editorValue()'), lines + '尾', '多行插入后光标位于末尾')
+      await evaluate("inputTest.setEditor('')")
+      clipboard.writeText(lines)
+      await paste()
+      assert.equal(await evaluate('inputTest.editorValue()'), lines, '剪贴板多行粘贴保留空行和行尾')
+      await window.webContents.insertText('尾')
+      assert.equal(await evaluate('inputTest.editorValue()'), lines + '尾', '粘贴后继续输入不会跳回上一行')
+    }
+    await evaluate("inputTest.setEditor('前后', 1)")
+    await window.webContents.insertText('中\n😀\n行')
+    await window.webContents.insertText('末')
+    assert.equal(await evaluate('inputTest.editorValue()'), '前中\n😀\n行末后', '中间多行插入保留后缀及光标')
     const numpadChecks = await evaluate('inputTest.numpad()')
-    console.log(`输入自测通过：Electron ${process.versions.electron}，emoji 原生复制/粘贴/剪切/撤销，${numpadChecks} 项小键盘检查。`)
+    console.log(`输入自测通过：Electron ${process.versions.electron}，多行插入和光标，emoji 原生复制/粘贴/剪切/撤销，${numpadChecks} 项小键盘检查。`)
   } finally {
     if (Object.keys(saved).length > 0) clipboard.write(saved)
     else clipboard.clear()

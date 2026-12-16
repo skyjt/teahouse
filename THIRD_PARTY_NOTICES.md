@@ -12,6 +12,10 @@
 - 许可：MIT License
 - 版权：Copyright (c) 2021 TuSimple
 
+## Markdown-it
+
+格式化消息按需加载 [markdown-it 14.3.4](https://github.com/markdown-it/markdown-it)（MIT），仅在本地解析 Markdown。解析器及其运行时依赖的[版权和许可](build/licenses/markdown-it.txt)随应用打包到 `licenses/markdown-it.txt`。
+
 ## Twemoji
 
 茶话间内置头像与 emoji 兼容渲染使用 Twemoji SVG 图形子集，并随应用本地打包，不在运行时访问外网。

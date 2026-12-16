@@ -162,6 +162,56 @@ class NativeBuildTest(unittest.TestCase):
 
 
 class NativeTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux", "Linux directed loopback broadcast")
+    def test_pinned_adapter_receives_discovery_and_binds_media(self):
+        local, other, broadcast = "127.0.0.1", "127.0.0.2", "127.255.255.255"
+        ep = Endpoint(dict(uid="a" * 32, nick="local", bind=local, listenBroadcast=True,
+                           discoveryPort=0, enetPort=0,
+                           interfaces=[dict(address=local, netmask="255.0.0.0")]))
+        self.addCleanup(ep.close)
+        self.assertEqual(ep.files.server.getsockname()[0], local)
+        self.assertEqual(ep.images.listener.getsockname()[0], local)
+        addr, port = ep.discovery.getsockname()
+        self.assertEqual(addr, local)
+        self.assertEqual(ep.broadcast_listener.getsockname(), (broadcast, port))
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender, patch("endpoint.emit") as events:
+            sender.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sender.bind((other, 0))
+            uid = "b" * 32
+            packet = probe(1, uid, "0123456789abcdef", broadcast, sender.getsockname()[1])
+            sender.sendto(packet, (broadcast, port))
+            self.assertTrue(select.select([ep.broadcast_listener], [], [], 1)[0])
+            ep.discover()
+            events.assert_called_with("discovered", uid=uid, ip=other)
+            sender.settimeout(1)
+            self.assertEqual(sender.recvfrom(1024)[1], (local, port))
+
+    def test_pinned_adapter_never_opens_sockets_on_an_unlisted_address(self):
+        with patch("endpoint.socket.socket") as create, self.assertRaisesRegex(ValueError, "adapter-unavailable"):
+            Endpoint(dict(uid="a" * 32, nick="local", bind="127.0.0.2", listenBroadcast=True,
+                          interfaces=[dict(address="127.0.0.1", netmask="255.0.0.0")]))
+        create.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux directed loopback broadcast")
+    def test_failed_enet_start_releases_both_discovery_sockets(self):
+        local = "127.0.0.1"
+        with socket.socket(type=socket.SOCK_DGRAM) as reserve:
+            reserve.bind((local, 0))
+            port = reserve.getsockname()[1]
+        with patch("endpoint.Transport", side_effect=OSError("enet-bind")):
+            try:
+                Endpoint(dict(uid="a" * 32, nick="local", bind=local, listenBroadcast=True,
+                              discoveryPort=port, enetPort=0,
+                              interfaces=[dict(address=local, netmask="255.0.0.0")]))
+            except OSError as exc:
+                self.assertEqual(str(exc), "enet-bind")
+                # Rebind before the failed endpoint's traceback is discarded.
+                for address in (local, "127.255.255.255"):
+                    with socket.socket(type=socket.SOCK_DGRAM) as retry:
+                        retry.bind((address, port))
+            else:
+                self.fail("ENet startup must fail")
+
     def test_cardless_handshake_registers_in_any_packet_order(self):
         uid, ip = "b" * 32, "127.0.0.2"
         beacon = probe(2, uid, "0123456789abcdef", "127.255.255.255")
@@ -419,7 +469,7 @@ class NativeTest(unittest.TestCase):
                 t.bind(("127.0.0.1", 0))
                 enet = t.getsockname()[1]
             s.close()
-            a = Client("127.0.0.1", "127.0.0.2", discovery, enet, folder)
+            a = Client("127.0.0.1", "127.0.0.2", discovery, enet, folder, listenBroadcast=sys.platform == "linux")
             self.addCleanup(a.close)
             b = Client("127.0.0.2", "127.0.0.1", discovery, enet, folder)
             self.addCleanup(b.close)
@@ -751,6 +801,7 @@ class NativeTest(unittest.TestCase):
             if case == "close":
                 ep = Endpoint.__new__(Endpoint)
                 ep.files, ep.images, ep.net, ep.discovery = target, Mock(), Mock(), Mock()
+                ep.broadcast_listener = None
                 ep.by_uid = {uid: 0}
                 ep.send_slot = lambda slot, cmd, body: recv(uid, cmd, body)
                 target.signal = ep.send_to

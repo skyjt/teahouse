@@ -25,6 +25,8 @@ interface Options {
   onNudge: () => void
   scanScope?: () => { scanRanges: string[]; manualPeers: string[] }
   interfaces?: () => LanInterface[]
+  /** undefined = automatic, '' = configured adapter unavailable. */
+  adapterAddress?: () => string | undefined
 }
 type FileState = NonNullable<NwtMessage['file']>['state']
 const maxImageBytes = NWT_MAX_INLINE_IMAGE_BYTES
@@ -36,6 +38,8 @@ const identityKey = (uid: string): string => 'nwt:' + uid
 /** Supervises the bundled ENet endpoint. Only selected paths cross this private pipe. */
 export class NativeSession {
   private child?: ChildProcessWithoutNullStreams
+  private boundAddress?: string
+  private boundNetmask?: string
   private groupStorageError = false
   private running = false
   private error: NwtView['error'] = ''
@@ -118,9 +122,12 @@ export class NativeSession {
 
   private config() {
     const destination = this.opts.directReceiveDir?.()
+    const interfaces = (this.opts.interfaces ?? activeLanInterfaces)()
+      .filter(nic => this.boundAddress === undefined || nic.address === this.boundAddress)
+      .map(({ address, netmask }) => ({ address, netmask }))
     return { ...this.opts.identity(), ...this.opts.scanScope?.(),
       directReceiveDir: destination?.path ?? '', createDirectDir: destination?.useDefault === true,
-      targets: [...this.targets], interfaces: (this.opts.interfaces ?? activeLanInterfaces)() }
+      targets: [...this.targets], interfaces }
   }
 
   private cachedAddresses(): [string, string][] {
@@ -153,6 +160,16 @@ export class NativeSession {
   private start(): Promise<void> {
     if (this.child) return Promise.resolve()
     this.error = ''
+    // Discovery, ENet and the two file/image channels must use the same address
+    // until the helper exits. Never fall back to wildcard on a stale selection.
+    this.boundAddress = this.opts.adapterAddress?.()
+    const config = this.config()
+    if (this.boundAddress !== undefined && (!this.boundAddress || !config.interfaces.length)) {
+      this.error = 'network'
+      this.opts.changed()
+      return Promise.resolve()
+    }
+    this.boundNetmask = this.boundAddress ? config.interfaces[0].netmask : undefined
     const python = this.opts.python ?? (process.platform === 'win32' ? 'python' : 'python3')
     const child = spawn(python, ['-I', '-B', '-u', join(this.opts.root, 'endpoint.py')], { stdio: 'pipe', windowsHide: true })
     this.child = child
@@ -175,9 +192,9 @@ export class NativeSession {
           }
           if (e.event === 'ready') {
             this.running = true
-            this.configure() // Settings may have changed while the helper was starting.
             this.refreshTimer = setInterval(() => this.configure(), 45000)
             this.refreshTimer.unref()
+            this.configure() // Settings may have changed while the helper was starting.
             settled()
           } else if (e.event === 'error') {
             this.error = e.reason === 'port-busy' ? 'port-busy' : 'network'
@@ -222,18 +239,23 @@ export class NativeSession {
       child.once('error', closed)
       child.once('close', closed)
       const addresses = this.cachedAddresses()
-      child.stdin.write(JSON.stringify({ ...this.config(), stateFile: this.opts.groupFile, cacheBatches: Math.ceil(addresses.length / 256) }) + '\n')
+      const binding = this.boundAddress ? { bind: this.boundAddress, listenBroadcast: true } : {}
+      child.stdin.write(JSON.stringify({ ...config, ...binding, stateFile: this.opts.groupFile, cacheBatches: Math.ceil(addresses.length / 256) }) + '\n')
       this.sendCachedAddresses(addresses)
     })
   }
 
-  private async stop(): Promise<void> {
+  private async closeHelper(): Promise<void> {
     const child = this.child
     if (child) await new Promise<void>(resolve => {
       const timer = setTimeout(() => child.kill('SIGKILL'), 1500)
       child.once('close', () => { clearTimeout(timer); resolve() })
-      child.stdin.end('{"op":"stop"}\n')
+      if (child.stdin.writable) child.stdin.end('{"op":"stop"}\n')
     })
+  }
+
+  private async stop(): Promise<void> {
+    await this.closeHelper()
     this.error = ''
     this.opts.changed()
   }
@@ -551,7 +573,23 @@ export class NativeSession {
     }
   }
 
-  configure(): void { this.write('configure', this.config()) }
+  configure(): void {
+    if (!this.running) return
+    const config = this.config()
+    if (this.boundAddress && (config.interfaces[0]?.netmask !== this.boundNetmask ||
+        this.opts.adapterAddress?.() !== this.boundAddress)) {
+      // A new address or broadcast subnet requires fresh sockets. Stop accepting
+      // work immediately, but wait for port release before allowing a restart.
+      this.running = false
+      this.error = 'network'
+      clearInterval(this.refreshTimer)
+      const closed = this.closeHelper()
+      this.lifecycle = this.lifecycle.then(() => closed)
+      this.opts.changed()
+      return
+    }
+    this.write('configure', config)
+  }
   refresh(): void { this.configure(); this.write('refreshPresence', {}) }
   openContact(key: string): void {
     const uid = key.startsWith('group:') ? this.groups.get(key.slice(6))?.owner : this.contact(key)?.uid
@@ -565,7 +603,7 @@ export class NativeSession {
     this.opts.changed()
   }
   changeTarget(ip: unknown, add: boolean): NwtResult {
-    if (!validNwtTarget(ip) || ip.startsWith('127.') || this.config().interfaces.some(n => n.address === ip)) return 'invalid-target'
+    if (!validNwtTarget(ip) || ip.startsWith('127.') || (this.opts.interfaces ?? activeLanInterfaces)().some(n => n.address === ip)) return 'invalid-target'
     if (add && !this.targets.has(ip) && this.targets.size >= 32) return 'too-many'
     if (add) this.targets.add(ip)
     else this.targets.delete(ip)

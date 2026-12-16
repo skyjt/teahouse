@@ -22,8 +22,9 @@ export function verifyTextDelivery(dir: string): void {
   try {
     const selfId = 'receiver'
     const dedup = new DedupRepo(db)
+    const queue = new QueueRepo(db)
     const messenger = new Messenger({
-      selfId, dedup, queue: new QueueRepo(db), registry: new PeerRegistry(selfId),
+      selfId, dedup, queue, registry: new PeerRegistry(selfId),
       udp: new UdpChannel({ port: 0, bindAddress: '127.0.0.1', broadcastTargets: [] })
     })
     const msgRepo = new MsgRepo(db)
@@ -35,7 +36,8 @@ export function verifyTextDelivery(dir: string): void {
     })
     const deps = { selfId, messenger, convRepo, msgRepo, groupRepo }
     const events: Array<{ id: string; committed: boolean }> = []
-    for (const service of [new ChatService(deps), new GroupsService(deps)]) {
+    const chat = new ChatService(deps)
+    for (const service of [chat, new GroupsService(deps)]) {
       service.on('message', (msg: MessageView) => {
         events.push({ id: msg.id, committed: !db.inTransaction && dedup.has(msg.id) })
       })
@@ -70,7 +72,19 @@ export function verifyTextDelivery(dir: string): void {
       assert.equal(convRepo.get(convId)?.unread, 1)
       assert.equal(convRepo.get(convId)?.mentioned, Number(payload.kind === 'group-text'))
     }
-    console.log('[db-selftest] 私聊和群聊文本写入回滚、重试去重与提交后通知 PASS')
+    // 长消息发出后两位成员都退群了。撤回仍需移除他们的原文副本，并保留其他排队消息。
+    const text = '离线群消息'.repeat(800)
+    const sent = makeEnvelope(MSG_TYPES.msg, selfId, { kind: 'group-text', text, groupId: 'team', groupRev: 1 })
+    msgRepo.insert({ id: sent.id, convId: 'group:team', senderId: selfId, isMine: true,
+      kind: 'text', content: text, ts: sent.ts, status: 'sent' })
+    for (const peerId of ['sender', 'former']) queue.enqueue(sent.id, peerId, JSON.stringify(sent), sent.ts)
+    queue.enqueue('other', 'former', '{}', sent.ts)
+    groupRepo.save({ ...groupRepo.get('team')!, members: [selfId], rev: 2 })
+    assert.equal(chat.recall(sent.id), true)
+    assert.equal(msgRepo.get(sent.id)?.status, 'recalled')
+    assert.deepEqual(queue.listByPeer('sender'), [])
+    assert.deepEqual(queue.listByPeer('former').map(item => item.msgId), ['other'])
+    console.log('[db-selftest] 私聊和群聊文本写入回滚、重试去重、提交后通知与撤回清队 PASS')
   } finally {
     // 会话列表刷新由微任务合并，避免同步自测收尾后再查询已关闭的数据库。
     convRepo.list = () => []

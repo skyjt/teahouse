@@ -32,6 +32,16 @@ function profile(nodeId: string, nick: string, overrides: Partial<Profile> = {})
 }
 
 describe('SearchService 全局联系人搜索', () => {
+  it('联系人结果只展示当前资料公开的 MAC，撤销后不再返回地址', () => {
+    const mac = '02:11:22:33:44:55'
+    const registry = new PeerRegistry('node-self')
+    const search = new SearchService(emptyDb(), registry)
+    registry.touch('user', '10.0.0.2', 10001, profile('user', '张三', { mac }))
+    expect(search.query('zs').peers[0].mac).toBe(mac)
+    registry.touch('user', '10.0.0.2', 10001, profile('user', '张三', { profileRev: 2 }))
+    expect(search.query('zs').peers[0].mac).toBeUndefined()
+  })
+
   it('主窗口只请求历史时跳过通讯录，默认查询仍返回联系人', () => {
     const registry = new PeerRegistry('node-self')
     registry.touch('nick', '127.0.0.1', 10001, profile('nick', '张三'))

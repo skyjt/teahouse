@@ -45,11 +45,11 @@ async function publishUnused(temp: string, destination: string): Promise<string>
 }
 
 /** Commit a complete stream and return the actual local filename. */
-export async function downloadOfferedFile(ip: string, port: number, request: Buffer, size: number, destination: string, signal: AbortSignal, keepBoth = false): Promise<string> {
+export async function downloadOfferedFile(ip: string, port: number, request: Buffer, size: number, destination: string, signal: AbortSignal, keepBoth = false, localAddress?: string): Promise<string> {
   if (signal.aborted) throw new Error('cancelled')
   const tmp = join(dirname(destination), `.nwt-${randomUUID()}.part`)
   const file = await open(tmp, 'wx', 0o600)
-  const socket = createConnection({ host: ip, port })
+  const socket = createConnection({ host: ip, port, localAddress })
   const abort = (): void => { socket.destroy(new Error('cancelled')) }
   signal.addEventListener('abort', abort, { once: true })
   try {

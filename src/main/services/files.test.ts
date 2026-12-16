@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,7 +16,7 @@ import {
   type FileCtlPayload,
   type GroupMeta
 } from '../../shared/protocol'
-import type { ConversationView, MessageView, TransferView } from '../../shared/ipc'
+import { TEXT_FILE_MAX_BYTES, type ConversationView, type MessageView, type TransferView } from '../../shared/ipc'
 import type { Messenger } from '../net/messenger'
 import type { PeerRegistry } from '../net/peer-registry'
 import type { ConvRepo } from '../store/conv-repo'
@@ -263,6 +263,109 @@ function waitTick(): Promise<void> {
 function waitFor(predicate: () => boolean, timeout = 1000) {
   return vi.waitUntil(predicate, { timeout, interval: 10 })
 }
+
+describe('FilesService 长文本转普通附件', () => {
+  function setup() {
+    const root = mkdtempSync(join(tmpdir(), 'teahouse-text-'))
+    tmpDirs.push(root)
+    const dir = join(root, 'text-attachments')
+    const messenger = new FakeMessenger()
+    const transferRepo = new FakeTransferRepo()
+    const msgRepo = new FakeMsgRepo()
+    const group = new FakeGroupRepo({
+      groupId: 'team', name: '项目组', members: ['node-self', 'node-bob', 'node-offline'],
+      rev: 2, updatedBy: 'node-self', updatedTs: 1, creatorIp: '127.0.0.1', creatorId: 'node-self',
+      ownerId: 'node-self', adminIds: [], adminSecretHash: '', adminHint: '', description: '', announce: ''
+    })
+    function start() {
+      const service = createFilesService(root, {
+        messenger: messenger as unknown as Messenger,
+        transferRepo: transferRepo as unknown as TransferRepo,
+        msgRepo: msgRepo as unknown as MsgRepo,
+        groupRepo: group as unknown as GroupRepo,
+        getTextFilesDir: () => dir
+      })
+      reliabilityServices.push(service)
+      return service
+    }
+    return { service: start(), start, dir, root, messenger, transferRepo, msgRepo }
+  }
+
+  it('单聊按原文写 UTF-8，普通文件不自动接收，重启后仍可定位并转发同一原件', async () => {
+    const { service, start, root, dir, messenger, transferRepo } = setup()
+    const text = '  ../要点\r\n' + '消息📝'.repeat(7000) + '\n'
+    const msg = await service.sendTextFile('node-bob', false, text)
+    const ref = msg!.fileRef!
+    expect(msg).toMatchObject({ kind: 'file', convId: 'single:node-bob' })
+    expect(ref.name).toMatch(/^(文字|Text)-\d{4}-\d{2}-\d{2}-[a-f\d]{8}\.txt$/)
+    expect(ref.size).toBe(Buffer.byteLength(text))
+    const path = join(dir, ref.name)
+    expect(readdirSync(root)).toEqual(['text-attachments'])
+    expect(readFileSync(path, 'utf8')).toBe(text)
+    const offer = messenger.sent[0].env.payload as FileCtlOffer
+    expect(offer).toMatchObject({ op: 'offer', rootName: ref.name, files: [{ path: ref.name }], expiresAt: expect.any(Number) })
+    expect(offer.purpose).toBeUndefined()
+    expect(messenger.sent).toHaveLength(1)
+    expect(transferRepo.getOutgoingManifest(msg!.id)).toBeDefined()
+    await service.stop()
+    messenger.removeAllListeners()
+    const next = start()
+    const view = next.transferView(ref.transferId)!
+    expect(view).toMatchObject({ savedPath: path, direct: false, status: 'offering' })
+    await next.start()
+    messenger.emit('incoming', makeEnvelope<FileCtlPayload>(MSG_TYPES.fileCtl, 'node-bob',
+      { op: 'accept', transferId: ref.transferId }))
+    const saveDir = join(root, 'received')
+    await transferNet.pullTransfer({
+      host: '127.0.0.1', port: next.availability().port, selfId: 'node-bob', transferId: ref.transferId, saveDir,
+      files: [{ fileId: offer.files[0].fileId, relPath: ref.name, size: ref.size }],
+      cancelRef: { canceled: false, socket: null }, onProgress: () => undefined
+    })
+    expect(readFileSync(join(saveDir, ref.name), 'utf8')).toBe(text)
+    const forwarded = await next.offerGroupPaths('team', [view.savedPath])
+    expect(forwarded?.fileRef?.name).toBe(ref.name)
+    expect(readFileSync(path, 'utf8')).toBe(text)
+  })
+
+  it('恰好 1 MiB 可发给群内在线成员，单聊与群内附件互不覆盖', async () => {
+    const { service, dir, messenger } = setup()
+    const text = '中'.repeat(Math.floor(TEXT_FILE_MAX_BYTES / 3)) + 'a'
+    expect(Buffer.byteLength(text)).toBe(TEXT_FILE_MAX_BYTES)
+    const msg = await service.sendTextFile('team', true, text)
+    expect(msg).toMatchObject({ convId: 'group:team', kind: 'file' })
+    expect(messenger.sent).toHaveLength(1)
+    expect(messenger.sent[0]).toMatchObject({ peerId: 'node-bob', env: { payload: {
+      op: 'offer', groupId: 'team', groupRev: 2, totalSize: TEXT_FILE_MAX_BYTES
+    } } })
+    const other = await service.sendTextFile('node-bob', false, '另一份附件')
+    expect(other?.fileRef?.name).not.toBe(msg!.fileRef!.name)
+    expect(readFileSync(join(dir, msg!.fileRef!.name), 'utf8')).toBe(text)
+    expect(readFileSync(join(dir, other!.fileRef!.name), 'utf8')).toBe('另一份附件')
+  })
+
+  it('空白或按字节超限不落盘，离线与无效群不留原文或传输记录', async () => {
+    const { service, root, dir, messenger, msgRepo, transferRepo } = setup()
+    expect(await service.sendTextFile('node-bob', false, '\t \n')).toBeNull()
+    const over = '人'.repeat(Math.floor(TEXT_FILE_MAX_BYTES / 3)) + 'ab'
+    expect(await service.sendTextFile('node-bob', false, over)).toBeNull()
+    expect(readdirSync(root)).toEqual([])
+    expect(await service.sendTextFile('node-offline', false, '内容')).toBeNull()
+    expect(await service.sendTextFile('unknown', true, '内容')).toBeNull()
+    expect(readdirSync(dir)).toEqual([])
+    expect(messenger.sent).toHaveLength(0)
+    expect(msgRepo.rows.size).toBe(0)
+    expect(transferRepo.rows.size).toBe(0)
+  })
+
+  it('不将文本写入符号链接指向的目录', async () => {
+    const { service, root, dir, messenger } = setup()
+    const other = mkdtempSync(join(root, 'other-'))
+    symlinkSync(other, dir, 'junction')
+    expect(await service.sendTextFile('node-bob', false, '正文')).toBeNull()
+    expect(readdirSync(other)).toEqual([])
+    expect(messenger.sent).toHaveLength(0)
+  })
+})
 
 describe('issue #48 传输结果与监听失败', () => {
   function setup(caps: string[] = [CAPS.transferAck, CAPS.transferWait], overrides: Partial<FilesDeps> = {}) {

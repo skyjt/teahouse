@@ -100,6 +100,21 @@ export function verifyGlobalSearch(): void {
     repo.recall('named-image')
     assert.deepEqual(search.conversation(scoped), [])
     assert.deepEqual(search.query('班清').files, [])
+
+    // 命中位于长正文深处，摘要两端都落在 emoji 的两个 UTF-16 单元之间。
+    const middle = '🧪' + 'b'.repeat(11) + '终点' + 'c'.repeat(81) + '🧪'
+    insert('long-unicode', 'a'.repeat(9000) + middle + 'İ'.repeat(256) + 'TailKey')
+    for (const query of ['终点', 'tailkey']) {
+      const group = search.query(query).messageGroups[0]
+      const hits = search.conversation({ convId: 'single:cursor', kind: 'message', query })
+      assert.equal(group.latestMsgId, 'long-unicode')
+      assert.equal(hits[0]?.snippet, group.snippet)
+      if (query === '终点') assert.equal(group.snippet, '…' + middle + '…')
+      else assert.ok(group.snippet.endsWith('TailKey'), '大小写匹配不能导致摘要偏离命中位置')
+    }
+    repo.recall('long-unicode')
+    assert.deepEqual(search.query('终点').messageGroups, [])
+    assert.deepEqual(search.conversation({ convId: 'single:cursor', kind: 'message', query: 'tailkey' }), [])
     console.log('[db-selftest] 搜索范围、摘要、文件名、分页与 v9 迁移 PASS')
   } finally {
     db.close()

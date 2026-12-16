@@ -41,6 +41,61 @@ async function fixture(options: { manual?: boolean; onLink?: boolean; nativePort
 }
 
 describe('IP Messenger text session over loopback', () => {
+  it('does not bind all interfaces for a missing selection', async () => {
+    for (const address of ['', '127.0.0.3']) {
+      const session = new NwtSession({
+        identity: () => ({ nick: '茶馆', host: 'tea' }), changed: vi.fn(), port: 0, nativePort: 0,
+        adapterAddress: () => address, interfaces: () => [{ address: '127.0.0.1', netmask: '255.0.0.0' }]
+      })
+      close.push(() => session.setEnabled(false))
+      await session.setEnabled(true)
+      expect(session.enableIssue()).toBe('compat-start-failed')
+      expect(session.snapshot()).toMatchObject({ running: false, error: 'network' })
+    }
+  })
+
+  it.runIf(process.platform === 'linux')('receives a directed broadcast and replies from the pinned IP', async () => {
+    const peer = await bindLoopbackPeer()
+    close.push(() => new Promise<void>(resolve => peer.close(() => resolve())))
+    const native = await bindLoopbackPeer()
+    close.push(() => new Promise<void>(resolve => native.close(() => resolve())))
+    const nativePort = native.address().port
+    const port = peer.address().port
+    const interfaces = [
+      { address: '127.0.1.1', netmask: '255.255.255.0' },
+      { address: '127.0.0.1', netmask: '255.0.0.0' }
+    ]
+    const session = new NwtSession({
+      identity: () => ({ nick: '茶馆', host: 'tea' }), changed: vi.fn(), port, nativePort,
+      adapterAddress: () => '127.0.0.1', interfaces: () => interfaces
+    })
+    close.push(() => session.setEnabled(false))
+    await session.setEnabled(true)
+    expect(session.isRunning(), session.enableIssue()).toBe(true)
+    native.setBroadcast(true)
+    native.send(beacon(), nativePort, '127.255.255.255')
+    await expect.poll(() => session.isNativeOnly('127.0.0.2')).toBe(true)
+    const replies: string[] = []
+    peer.on('message', (bytes, info) => {
+      if (readIpmsg(bytes)?.command === IPMSG.answer) replies.push(info.address)
+    })
+    peer.setBroadcast(true)
+    const packet = writeIpmsg('7', 'test', 'pc', IPMSG.entry, '同事')
+    peer.send(Buffer.concat([Buffer.from('1@shiyeline'), packet.subarray(1)]), port, '127.255.255.255')
+    await expect.poll(() => replies).toEqual(['127.0.0.1'])
+    const selected = interfaces.pop()!
+    session.refresh()
+    expect(session.isRunning()).toBe(false)
+    expect(session.enableIssue()).toBe('compat-start-failed')
+    interfaces.push(selected)
+    // Both UDP port pairs and the TCP listener must be reusable after failure.
+    await session.setEnabled(true)
+    expect(session.isRunning(), session.enableIssue()).toBe(true)
+    await session.setEnabled(false)
+    await session.setEnabled(true)
+    expect(session.isRunning(), session.enableIssue()).toBe(true)
+  })
+
   it('announces without capability flags, processes the peer, matches receipts to the original packet', async () => {
     const { session, packets, emit } = await fixture()
     await expect.poll(() => packets[0]?.command).toBe(IPMSG.entry)

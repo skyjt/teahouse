@@ -6,6 +6,7 @@ export class QueueRepo implements QueueStore {
   private readonly enqueueStmt: DatabaseT.Statement
   private readonly listStmt: DatabaseT.Statement
   private readonly removeStmt: DatabaseT.Statement
+  private readonly removeMessageStmt: DatabaseT.Statement
   private readonly pruneTtlStmt: DatabaseT.Statement
   private readonly overflowPeersStmt: DatabaseT.Statement
   private readonly pruneOverflowStmt: DatabaseT.Statement
@@ -19,6 +20,7 @@ export class QueueRepo implements QueueStore {
       'SELECT msg_id, envelope FROM send_queue WHERE peer_id = ? ORDER BY created'
     )
     this.removeStmt = db.prepare('DELETE FROM send_queue WHERE msg_id = ? AND peer_id = ?')
+    this.removeMessageStmt = db.prepare('DELETE FROM send_queue WHERE msg_id = ?')
     this.pruneTtlStmt = db.prepare(
       'DELETE FROM send_queue WHERE created < ? RETURNING msg_id, peer_id'
     )
@@ -44,6 +46,10 @@ export class QueueRepo implements QueueStore {
 
   remove(msgId: string, peerId: string): void {
     this.removeStmt.run(msgId, peerId)
+  }
+
+  removeMessage(msgId: string): void {
+    this.removeMessageStmt.run(msgId)
   }
 
   prune(ttlMs: number, maxPerPeer: number): Array<{ msgId: string; peerId: string }> {

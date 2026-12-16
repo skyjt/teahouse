@@ -290,6 +290,7 @@ const transferWarning = computed(() => {
   if (state.reason === 'database-unavailable') {
     return tr('本地数据库未能打开，聊天和文件传输不可用。请在设置中导出诊断包。')
   }
+  if (settings.value?.adapterUnavailable) return tr('当前网卡不可用，局域网通信已暂停。')
   return tr('文件传输端口 {0} 不可用，无法发送文件、图片或文件夹。请检查端口占用或在设置中更换端口后重启。文字消息仍可使用。', { 0: state.port })
 })
 let scanProgressHideTimer: ReturnType<typeof setTimeout> | null = null
@@ -356,7 +357,9 @@ const selfOrgPath = computed(() => {
     .filter((item): item is string => Boolean(item))
   return parts.length > 0 ? parts.join(' / ') : tr('未设置组织信息')
 })
-const selfIpText = computed(() => info.value?.localIp || tr('正在获取'))
+const selfIpText = computed(() => (settings.value?.localIp ?? info.value?.localIp) ||
+  (info.value ? tr('不可用') : tr('正在获取')))
+const selfMac = computed(() => settings.value?.localMac ?? info.value?.localMac)
 const selfHostText = computed(() => settings.value?.host.trim() || tr('主机名未加载'))
 const selfNodeShort = computed(() => info.value?.nodeId.slice(0, 8) ?? tr('加载中'))
 const activeRailHint = ref<string | null>(null)
@@ -693,6 +696,10 @@ onUnmounted(() => {
               <span class="self-card-ip">{{ selfIpText }}</span>
             </div>
             <dl class="self-card-details">
+              <div v-if="selfMac" class="self-card-detail">
+                <dt>MAC</dt>
+                <dd>{{ selfMac }}</dd>
+              </div>
               <div class="self-card-detail">
                 <dt>{{ tr('组织') }}</dt>
                 <dd>{{ selfOrgPath }}</dd>
@@ -928,7 +935,7 @@ onUnmounted(() => {
       </NwtChatPane>
       <NwtCompatPanel v-else-if="showNwt" :view="nwt.view" :peers="directory.compatPeers" :online="directory.compatOnline"
         @create="showNwtCreator = true" @changed="nwt.reload" :can-scan-ranges="hasScanRanges" @find-new="askRefreshAllUsers()" />
-      <ContactDiscovery v-else-if="showContactDiscovery" :local-ip="info?.localIp" />
+      <ContactDiscovery v-else-if="showContactDiscovery" :local-ip="settings?.localIp ?? info?.localIp" />
       <ProfileCard
         v-else-if="tab === 'contacts' && selectedPeer"
         :peer="selectedPeer"

@@ -1,5 +1,6 @@
 import { RangeScanScheduler } from './services/range-scan'
-import { DEFAULT_APPEARANCE, isAccentColor, isMessageDensity } from '../shared/appearance'
+import { checkAdapter, refreshSharedMac } from './services/adapter-monitor'
+import { DEFAULT_APPEARANCE, isAccentColor, isChatFontSize, isMessageDensity } from '../shared/appearance'
 import { accessReceivedFile } from './services/received-file-actions'
 import { sanitizeDirName, sanitizeRelPath } from './util/sanitize'
 import type { ReceivedFileResult } from '../shared/ipc'
@@ -24,7 +25,8 @@ import {
   type Tray,
   type WebContents
 } from 'electron'
-import { hostname, networkInterfaces } from 'node:os'
+import { hostname } from 'node:os'
+import { adapterSettings, adapterStatus, selectAdapter, validAdapterSelection, type AdapterBinding } from './util/local-network'
 import { NwtSession } from './net/compat/nwt'
 import { NativeSession } from './net/compat/native-session'
 import { checkNwtAvailability as inspectNwtAvailability } from './net/compat/availability'
@@ -51,6 +53,7 @@ import {
   DEFAULT_SHOWHIDE_SHORTCUT,
   IpcChannels,
   MAX_FORWARD_TARGETS,
+  TEXT_FILE_MAX_BYTES,
   IpcEvents,
   type AvatarSourcePick,
   type AppInfo,
@@ -99,6 +102,7 @@ import {
   LIMITS,
   MSG_TYPES,
   TABLE_TEXT_LIMIT_BYTES,
+  TEXT_TCP_LIMIT,
   SHARE_GET_AUTH_TTL,
   SHARE_GET_MAX_PATHS,
   SHARE_PATH_MAX,
@@ -301,6 +305,11 @@ if (!gotLock) {
   const envTcpPort = parsePort(process.env['PANTRY_TCP_PORT'])
   let udpPort = envUdpPort ?? DEFAULT_UDP_PORT
   let tcpPort = envTcpPort ?? DEFAULT_TCP_PORT
+  let adapterBinding: AdapterBinding = { preferredAdapter: '', preferredLocalIp: '' }
+  // undefined = 自动；空串 = 指定的网卡不可用，禁止退回自动。
+  function adapterAddress(): string | undefined {
+    return adapterBinding.preferredAdapter ? adapterStatus(adapterBinding).localIp : undefined
+  }
   const manualPeers: ManualPeer[] = (process.env['PANTRY_PEERS'] ?? '')
     .split(',')
     .map((item) => item.trim())
@@ -387,12 +396,14 @@ if (!gotLock) {
   let nativeHistory: NwtHistory | undefined
   let legacyHistory: NwtHistory | undefined
   const legacyNwt = new NwtSession({
+    adapterAddress,
     history: () => legacyHistory,
     onNudge: shakeMainWindowForNudge, changed: nwtChanged,
     identity: () => ({ nick: appState?.config.nick || 'Teahouse', host: hostname() })
   })
   const nwtRoot = app.isPackaged ? join(process.resourcesPath, 'nwt') : join(app.getAppPath(), 'build/nwt-runtime')
   const nativeNwt = new NativeSession({
+    adapterAddress,
     history: () => nativeHistory,
     root: nwtRoot,
     python: app.isPackaged ? join(nwtRoot, 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3.11') : undefined,
@@ -493,6 +504,11 @@ if (!gotLock) {
       return 'ok'
     }
     if (!nwt.isRunning()) {
+      if (adapterAddress() === '') {
+        // 暂时找不到网卡时不改写用户的兼容开关，下次启动可以恢复。
+        setNwtIssue('compat-start-failed')
+        return 'compat-start-failed'
+      }
       let issue: NwtEnableIssue | null
       try {
         issue = await inspectNwtAvailability(currentNwtMode())
@@ -895,12 +911,7 @@ if (!gotLock) {
   }
 
   function currentLocalIpv4(): string {
-    for (const list of Object.values(networkInterfaces())) {
-      for (const addr of list ?? []) {
-        if (addr.family === 'IPv4' && !addr.internal) return addr.address
-      }
-    }
-    return '127.0.0.1'
+    return adapterStatus(adapterBinding).localIp || '127.0.0.1'
   }
 
   function toggleMainWindow(): void {
@@ -1090,6 +1101,7 @@ if (!gotLock) {
       host: record.profile.host,
       platform: record.profile.platform,
       ip: record.ip,
+      mac: record.profile.mac,
       online: record.online,
       lastSeen: record.lastSeen,
       ver: record.profile.ver,
@@ -1431,11 +1443,38 @@ if (!gotLock) {
         return { host, port: Number(port) || udpPort }
       })
     ]
-    const udp = new UdpChannel({ port: udpPort, ...(process.env['PANTRY_SMOKE'] ? { bindAddress: '127.0.0.1', broadcastTargets: [] } : {}) })
+    const selected = adapterAddress()
+    const udp = new UdpChannel({
+      port: udpPort,
+      ...(process.env['PANTRY_SMOKE']
+        ? { bindAddress: '127.0.0.1', broadcastTargets: [] }
+        : { bindAddress: selected, adapter: selected ? adapterBinding.adapter : undefined })
+    })
     registry = new PeerRegistry(state.nodeId)
     // 时钟偏移矫正（决议 #65）：发现层观测各节点时钟差，chat/groups 显示时矫正到本机钟
     const peerClock = new PeerClock()
-    discovery = new Discovery({ udp, registry, profile: state.profile, manualPeers: allManual, peerClock })
+    const onSweep = () => {
+      if (isQuitting || process.env['PANTRY_SMOKE']) return
+      const change = checkAdapter(state, adapterBinding, udp)
+      if (!change) return
+      if (change.availabilityChanged) {
+        const { available } = change
+        files?.setAdapterAvailable(available)
+        if (!available) registry?.sweep(0)
+        netState.ok = available
+        netState.error = available ? '' : 'adapter-unavailable'
+        if (tcpReady) {
+          tcpStatus = available ? 'ready' : 'failed'
+          // 能力变化会保存资料版本。磁盘暂时不可写也要继续完成网络状态通知和重新发现。
+          try { remoteView.setNetworkReady(available) }
+          catch (error) { console.warn('[net] 屏幕协助状态未能同步', (error as NodeJS.ErrnoException).code) }
+        }
+        if (available) discovery?.announceEntry()
+        mainWindow?.webContents.send(IpcEvents.netState, currentNetState())
+      } else if (change.macChanged) discovery?.announceProfile()
+      broadcastSettings()
+    }
+    discovery = new Discovery({ udp, registry, profile: state.profile, manualPeers: allManual, peerClock, onSweep })
     rangeSync = new RangeSync({
       udp,
       registry,
@@ -1487,6 +1526,7 @@ if (!gotLock) {
       })
       remoteView.attach({
         selfId: state.nodeId,
+        localAddress: udp.localAddress,
         peer: id => {
           const peer = registry?.get(id)
           return peer ? { ip: peer.ip, tcpPort: peer.profile.tcpPort, online: peer.online,
@@ -1502,6 +1542,7 @@ if (!gotLock) {
       chatMessages.interruptScreenRecords()
       chat = new ChatService({
         selfId: state.nodeId,
+        peerCaps: id => registry?.get(id)?.profile.caps,
         convRepo: new ConvRepo(db),
         msgRepo: chatMessages,
         groupRepo,
@@ -1561,10 +1602,11 @@ if (!gotLock) {
         transferRepo: new TransferRepo(db),
         groupRepo,
         tcpPort,
-        ...(process.env['PANTRY_SMOKE'] ? { bindAddress: '127.0.0.1' } : {}),
+        bindAddress: udp.localAddress,
         getSaveDir: () =>
           appState?.config.fileDir || defaultFileDir(),
         getImagesDir: imagesDir,
+        getTextFilesDir: () => join(dataRoot(), 'text-attachments'),
         validateReceivedImage: async (path) => Boolean(await imagePreview.inspectInlinePath(path)),
         getUpdateDir: updatesDir,
         authorizeUpdateOffer: (peerId, name, totalSize) =>
@@ -1598,6 +1640,7 @@ if (!gotLock) {
 
       groups = new GroupsService({
         selfId: state.nodeId,
+        peerCaps: id => registry?.get(id)?.profile.caps,
         messenger,
         convRepo: new ConvRepo(db),
         msgRepo: new MsgRepo(db),
@@ -2012,6 +2055,7 @@ if (!gotLock) {
   })
 
   ipcMain.handle(IpcChannels.appInfo, (): AppInfo => {
+    const { localIp, localMac } = adapterStatus(adapterBinding)
     return {
       version: app.getVersion(),
       electron: process.versions.electron,
@@ -2021,7 +2065,8 @@ if (!gotLock) {
       windows7: WINDOWS7,
       softwareRendering: SOFTWARE_RENDERING,
       nodeId: appState?.nodeId ?? '',
-      localIp: currentLocalIpv4()
+      localIp,
+      localMac
     }
   })
 
@@ -2384,15 +2429,47 @@ if (!gotLock) {
     return chat.pageMessages(convId, before, lim)
   })
 
-  ipcMain.handle(IpcChannels.msgSend, (_event, peerId: unknown, text: unknown, replyTo: unknown) => {
-    if (typeof peerId !== 'string' || peerId.length === 0 || peerId.length > 64) return null
-    if (typeof text !== 'string' || text.length === 0 || text.length > 4096) return null
-    // IPC 只允许携带源消息 ID；显示时在所属单聊内查找原文和发送者（决议 #321）
-    const replyMeta: string | undefined =
-      typeof replyTo === 'string' && replyTo.length > 0 && replyTo.length <= LIMITS.id
-        ? replyTo
-        : undefined
-    return chat?.sendText(peerId, text, replyMeta) ?? null
+  // 预检与发送共用同一份参数校验。引用只传 ID，原文在所属会话内查找。
+  function textArgs(id: unknown, text: unknown, mentions: unknown, replyTo: unknown, format: unknown) {
+    if (typeof id !== 'string' || !id || id.length > LIMITS.id ||
+        typeof text !== 'string' || !text || text.length > TEXT_TCP_LIMIT ||
+        (format !== undefined && format !== 'markdown')) return null
+    const memberIds = Array.isArray(mentions) && mentions.every(m => typeof m === 'string' && m.length <= LIMITS.from)
+      ? mentions.slice(0, GROUP_MAX_MEMBERS) as string[] : []
+    const quote = typeof replyTo === 'string' && replyTo.length > 0 && replyTo.length <= LIMITS.id ? replyTo : undefined
+    return { id, text, memberIds, quote, format: format as 'markdown' | undefined }
+  }
+
+  function textTarget(convId: unknown): ForwardTarget | null {
+    if (typeof convId !== 'string') return null
+    const type = convId.startsWith('single:') ? 'single' : convId.startsWith('group:') ? 'group' : null
+    if (!type) return null
+    const id = convId.slice(type.length + 1)
+    return id && id.length <= LIMITS.id ? { type, id } : null
+  }
+
+  ipcMain.handle(IpcChannels.msgCheckText, (event, convId: unknown, text: unknown, mentions: unknown, replyTo: unknown, format: unknown) => {
+    const target = textTarget(convId)
+    if (!target || event.sender !== mainWindow?.webContents) return 'invalid'
+    if (typeof text === 'string' && text.length > TEXT_TCP_LIMIT) return 'oversize'
+    const args = textArgs(target.id, text, mentions, replyTo, format)
+    if (!args) return 'invalid'
+    return target.type === 'group'
+      ? groups?.checkText(args.id, args.text, args.memberIds, args.quote, args.format) ?? 'invalid'
+      : chat?.checkText(args.id, args.text, args.quote, args.format) ?? 'invalid'
+  })
+
+  ipcMain.handle(IpcChannels.msgTextFile, (event, convId: unknown, text: unknown) => {
+    const target = textTarget(convId)
+    if (event.sender !== mainWindow?.webContents || !target || !files?.canSend() ||
+        typeof text !== 'string' || text.length > TEXT_FILE_MAX_BYTES || !text.trim() ||
+        Buffer.byteLength(text, 'utf8') > TEXT_FILE_MAX_BYTES) return null
+    return files.sendTextFile(target.id, target.type === 'group', text)
+  })
+
+  ipcMain.handle(IpcChannels.msgSend, (_event, peerId: unknown, text: unknown, replyTo: unknown, format: unknown) => {
+    const args = textArgs(peerId, text, undefined, replyTo, format)
+    return args ? chat?.sendText(args.id, args.text, args.quote, args.format) ?? null : null
   })
 
   ipcMain.handle(IpcChannels.msgResend, (_event, msgId: unknown): boolean => {
@@ -2466,6 +2543,8 @@ if (!gotLock) {
       defaultFileDir: defaultFileDir(),
       notifications: c?.notifications !== false,
       manualPeers: c?.manualPeers ?? [],
+      ...adapterSettings(adapterBinding, c ?? adapterBinding),
+      shareMac: c?.shareMac === true,
       scanRanges: c?.scanRanges ?? [],
       scanRangeItems: scanRangeItems(),
       udpPort: c?.udpPort ?? udpPort,
@@ -2477,6 +2556,7 @@ if (!gotLock) {
       ...settingsWindowAppearance(),
       accentColor: c?.accentColor ?? DEFAULT_APPEARANCE.accentColor,
       messageDensity: c?.messageDensity ?? DEFAULT_APPEARANCE.messageDensity,
+      chatFontSize: c?.chatFontSize ?? DEFAULT_APPEARANCE.chatFontSize,
       showMessagePreview: c?.showMessagePreview !== false,
       allowDirectFileSend: c?.allowDirectFileSend !== false,
       fileCabinet: {
@@ -3245,6 +3325,12 @@ if (!gotLock) {
       if (nextUdpPort !== null) clean.udpPort = nextUdpPort
       const nextTcpPort = parsePortValue(p.tcpPort)
       if (nextTcpPort !== null) clean.tcpPort = nextTcpPort
+      if (typeof p.preferredAdapter === 'string' && typeof p.preferredLocalIp === 'string' &&
+          validAdapterSelection(p.preferredAdapter, p.preferredLocalIp)) {
+        clean.preferredAdapter = p.preferredAdapter
+        clean.preferredLocalIp = p.preferredLocalIp
+      }
+      if (typeof p.shareMac === 'boolean') clean.shareMac = p.shareMac
       if (typeof p.hideOnCapture === 'boolean') clean.hideOnCapture = p.hideOnCapture
       if (typeof p.autoLaunch === 'boolean') clean.autoLaunch = p.autoLaunch
       if (typeof p.closeToTray === 'boolean') clean.closeToTray = p.closeToTray
@@ -3252,6 +3338,7 @@ if (!gotLock) {
       if (p.theme === 'light' || p.theme === 'dark') clean.theme = p.theme
       if (isAccentColor(p.accentColor)) clean.accentColor = p.accentColor
       if (isMessageDensity(p.messageDensity)) clean.messageDensity = p.messageDensity
+      if (isChatFontSize(p.chatFontSize)) clean.chatFontSize = p.chatFontSize
       if (p.fontScale === 100 || p.fontScale === 110 || p.fontScale === 125) {
         clean.fontScale = p.fontScale
       }
@@ -3271,6 +3358,9 @@ if (!gotLock) {
       if (showHideShortcut !== null) clean.showHideShortcut = showHideShortcut
       if (clean.language !== undefined && !await setLanguage(clean.language)) delete clean.language
       saveAppSettings(appState, clean)
+      if (clean.shareMac !== undefined && refreshSharedMac(appState, adapterStatus(adapterBinding).localMac)) {
+        discovery?.announceProfile()
+      }
       if (clean.language !== undefined) {
         refreshTrayLanguage(tray, mainWindow)
         syncSettingsWindowLanguage()
@@ -3612,19 +3702,9 @@ if (!gotLock) {
 
   ipcMain.handle(IpcChannels.groupList, () => groups?.list() ?? [])
 
-  ipcMain.handle(IpcChannels.groupSend, (_event, groupId: unknown, text: unknown, mentions: unknown, replyTo: unknown) => {
-    if (typeof groupId !== 'string' || groupId.length > 64) return null
-    if (typeof text !== 'string' || text.length === 0 || text.length > 4096) return null
-    const cleanMentions =
-      Array.isArray(mentions) && mentions.every((m) => typeof m === 'string' && m.length <= 64)
-        ? (mentions as string[]).slice(0, GROUP_MAX_MEMBERS)
-        : []
-    // IPC 只允许携带源消息 ID；显示时在所属群聊内查找原文和发送者
-    const replyMeta: string | undefined =
-        replyTo && typeof replyTo === 'string' && replyTo.length > 0 && replyTo.length <= LIMITS.id
-        ? replyTo
-        : undefined
-    return groups?.sendText(groupId, text, cleanMentions, replyMeta) ?? null
+  ipcMain.handle(IpcChannels.groupSend, (_event, groupId: unknown, text: unknown, mentions: unknown, replyTo: unknown, format: unknown) => {
+    const args = textArgs(groupId, text, mentions, replyTo, format)
+    return args ? groups?.sendText(args.id, args.text, args.memberIds, args.quote, args.format) ?? null : null
   })
 
   ipcMain.handle(IpcChannels.captureStart, (event, convId: unknown) => {
@@ -3891,6 +3971,8 @@ if (!gotLock) {
       CAPS.mediaRecall,
       CAPS.fileDirect,
       CAPS.tableText,
+      CAPS.longText,
+      CAPS.markdown,
       CAPS.transferWait,
       CAPS.transferAck,
       CAPS.groupRoles,
@@ -3898,6 +3980,8 @@ if (!gotLock) {
       CAPS.fileCabinet,
       CAPS.fileCabinetSort
     ], app.getPreferredSystemLanguages()[0] || app.getLocale())
+    adapterBinding = selectAdapter(appState.config)
+    if (appState.config.shareMac) refreshSharedMac(appState, adapterStatus(adapterBinding).localMac)
     nwt = nativeAvailable && appState.config.nwtMode !== 'ipmsg' ? nativeNwt : legacyNwt
     nwt.replaceTargets(Array.isArray(appState.config.nwtTargets) ? appState.config.nwtTargets : [])
     diagnostics.checkpoint('profile', 'ready')

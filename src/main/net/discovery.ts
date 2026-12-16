@@ -30,6 +30,8 @@ export interface DiscoveryOptions {
   profile: Profile
   /** 跨网段/本机联调的手动节点（protocol §6.3 第一板斧） */
   manualPeers?: ManualPeer[]
+  /** 复用在线状态检查周期检查本机网卡，不为每个 UDP 包查询系统接口。 */
+  onSweep?: () => void
   /** 测试注入：缩短时序 */
   timings?: Partial<Timings>
   /** 时钟偏移矫正（决议 #65）：收到实时发现报文时观测各节点与本机的时钟差 */
@@ -71,6 +73,7 @@ export class Discovery {
   private readonly registry: PeerRegistry
   private readonly profile: Profile
   private readonly manualPeers: ManualPeer[]
+  private readonly onSweep?: () => void
   private readonly t: Timings
   private readonly peerClock?: PeerClock
 
@@ -98,6 +101,7 @@ export class Discovery {
     this.registry = opts.registry
     this.profile = opts.profile
     this.manualPeers = opts.manualPeers ?? []
+    this.onSweep = opts.onSweep
     this.t = { ...TIMINGS, ...opts.timings }
     this.peerClock = opts.peerClock
     this.udp.on('envelope', (env: Envelope, known: boolean, rinfo: RemoteInfo) => {
@@ -116,15 +120,21 @@ export class Discovery {
     return this.profile.nodeId
   }
 
-  start(): void {
-    this.stopped = false
+  announceEntry(): void {
     this.udp.broadcast(this.envEntry())
     for (const peer of this.manualPeers) {
       this.udp.send(this.envEntry(), peer.host, peer.port)
     }
+  }
 
+  start(): void {
+    this.stopped = false
+    this.announceEntry()
     this.presenceTimer = setInterval(() => this.sendPresence(), this.t.presenceInterval)
-    this.sweepTimer = setInterval(() => this.registry.sweep(this.t.offlineAfter), this.t.sweepInterval)
+    this.sweepTimer = setInterval(() => {
+      this.onSweep?.()
+      this.registry.sweep(this.t.offlineAfter)
+    }, this.t.sweepInterval)
     this.gossipTimer = setInterval(() => this.gossipRound(), this.t.gossipInterval)
     this.presenceTimer.unref?.()
     this.sweepTimer.unref?.()

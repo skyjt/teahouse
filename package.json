@@ -2,7 +2,7 @@
   "name": "pantry",
   "productName": "茶话间",
   "desktopName": "pantry.desktop",
-  "version": "1.0.0",
+  "version": "1.1.0-beta.1",
   "description": "茶话间（Teahouse）—— 纯内网、基于 IP 的局域网即时通讯与文件传输工具",
   "license": "GPL-3.0-only",
   "private": true,
@@ -154,6 +154,10 @@
       {
         "from": "build/licenses/navigation-icons.txt",
         "to": "licenses/navigation-icons.txt"
+      },
+      {
+        "from": "build/licenses/markdown-it.txt",
+        "to": "licenses/markdown-it.txt"
       }
     ],
     "extraMetadata": {
@@ -164,12 +168,14 @@
   "devDependencies": {
     "@electron/rebuild": "3.6.0",
     "@types/better-sqlite3": "7.6.11",
+    "@types/markdown-it": "14.2.0",
     "@types/node": "16.18.119",
     "@vitejs/plugin-vue": "5.2.1",
     "cross-env": "7.0.3",
     "electron": "22.3.27",
     "electron-builder": "24.13.3",
     "electron-vite": "2.3.0",
+    "markdown-it": "14.3.4",
     "naive-ui": "2.43.2",
     "onnxruntime-web": "1.20.1",
     "opentype.js": "2.0.0",

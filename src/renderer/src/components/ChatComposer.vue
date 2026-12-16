@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, ref, toRef } from 'vue'
 import type { usePendingAttachments } from '../utils/pending-attachments'
-import { INPUT_LINE_HEIGHT, INPUT_MIN_H, useChatInputResize } from '../utils/chat-input-resize'
+import { chatFontSize } from '../utils/appearance'
+import { INPUT_MIN_H, useChatInputResize } from '../utils/chat-input-resize'
 import { isPlainEscape } from '../utils/escape'
 import { useMenuDismiss } from '../utils/use-menu-dismiss'
 import { tr } from '../utils/i18n'
@@ -16,7 +17,7 @@ const props = defineProps<{
   hint?: string
 }>()
 const emit = defineEmits<{ send: []; tools: []; cancelAttachments: [] }>()
-const { inputShell, inputShellHeight, multiline, focusEditor } = useChatInputResize(toRef(props, 'draft'))
+const { inputShell, inputShellHeight, lineHeight, multiline, focusEditor } = useChatInputResize(toRef(props, 'draft'), chatFontSize)
 const { items, busy: sending, failed, selecting } = props.attachments
 const showSend = computed(() => sending.value || items.value.length > 0 || !!props.draft.trim())
 const sendLabel = computed(() => {
@@ -67,7 +68,7 @@ function navigate(event: KeyboardEvent): void {
 
 <template>
   <div class="input-bar" :class="{ multiline: multiline || items.length }"
-    :style="{ '--composer-row': INPUT_MIN_H + 'px', '--composer-line': INPUT_LINE_HEIGHT + 'px' }">
+    :style="{ '--composer-row': INPUT_MIN_H + 'px', '--composer-line': lineHeight + 'px' }">
     <div v-if="$slots.tools" ref="scope" class="tool-scope" @keydown="navigate">
       <button ref="trigger" type="button" class="icon-control composer-action composer-plus"
         :title="tr('消息工具')" :aria-label="tr('消息工具')" :aria-expanded="open"

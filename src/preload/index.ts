@@ -144,8 +144,11 @@ const api: PantryApi = {
     ipcRenderer.invoke(IpcChannels.convRemove, convId),
   pageMessages: (convId: string, beforeSeq: number | null, limit?: number): Promise<MessageView[]> =>
     ipcRenderer.invoke(IpcChannels.msgPage, convId, beforeSeq, limit),
-  sendText: (peerNodeId: string, text: string, replyTo?: string): Promise<MessageView | null> =>
-    ipcRenderer.invoke(IpcChannels.msgSend, peerNodeId, text, replyTo),
+  sendText: (peerNodeId, text, replyTo, format) =>
+    ipcRenderer.invoke(IpcChannels.msgSend, peerNodeId, text, replyTo, format),
+  checkText: (convId, text, mentions, replyTo, format) =>
+    ipcRenderer.invoke(IpcChannels.msgCheckText, convId, text, mentions ? [...mentions] : undefined, replyTo, format),
+  sendTextFile: (convId, text) => ipcRenderer.invoke(IpcChannels.msgTextFile, convId, text),
   resendMessage: (msgId: string): Promise<boolean> =>
     ipcRenderer.invoke(IpcChannels.msgResend, msgId),
   recallMessage: (msgId: string): Promise<boolean> =>
@@ -310,15 +313,9 @@ const api: PantryApi = {
   getGroup: (groupId: string): Promise<GroupView | null> =>
     ipcRenderer.invoke(IpcChannels.groupGet, groupId),
   listGroups: (): Promise<GroupView[]> => ipcRenderer.invoke(IpcChannels.groupList),
-  sendGroupText: (groupId: string, text: string, mentions?: string[], replyTo?: string): Promise<MessageView | null> =>
-    // 剥离 Vue/Pinia 响应式代理：结构化克隆无法克隆 Proxy，会抛 "An object could not be cloned"
-    ipcRenderer.invoke(
-      IpcChannels.groupSend,
-      groupId,
-      text,
-      mentions ? JSON.parse(JSON.stringify(mentions)) : mentions,
-      replyTo
-    ),
+  sendGroupText: (groupId, text, mentions, replyTo, format) =>
+    // 只传成员 ID 的普通数组，不跨进程传递 Vue 响应式代理。
+    ipcRenderer.invoke(IpcChannels.groupSend, groupId, text, mentions ? [...mentions] : undefined, replyTo, format),
   startCapture: (convId?: string): Promise<void> => ipcRenderer.invoke(IpcChannels.captureStart, convId),
   captureReady: (): Promise<void> => ipcRenderer.invoke(IpcChannels.captureReady),
   captureDone: (bytes: ArrayBuffer, convId?: string): Promise<boolean> =>

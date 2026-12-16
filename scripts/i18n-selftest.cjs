@@ -168,8 +168,8 @@ async function run() {
       const style = getComputedStyle(document.querySelector(selector))
       return [style.fontSize, style.lineHeight, style.letterSpacing]
     })`)
-    assert.deepEqual(textStyles[0], ['16px', '24px', 'normal'], '混排消息使用正常字距')
-    assert.deepEqual(textStyles[1], textStyles[0], '输入和发送后的字号、行高与字距一致')
+    assert.deepEqual(textStyles[0], ['15px', '22.5px', 'normal'], '混排消息使用默认聊天字号、1.5 倍行高和正常字距')
+    assert.deepEqual(textStyles[1], ['15px', '24px', 'normal'], '输入框沿用默认聊天字号，行高向上取偶数像素')
     await checkMainHeader(expression => main.webContents.executeJavaScript(expression))
     const content = await main.webContents.executeJavaScript('document.body.innerText')
     assert.ok(content.includes('对方撤回了一条消息') && content.includes('设置、聊天、[图片]，均为用户原文。'))

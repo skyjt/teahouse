@@ -56,6 +56,14 @@ describe('notification helpers', () => {
     expect(messageNotificationPreview(makeMessage({ text: '👍👍' }), false)).toBe('[表情]')
   })
 
+  it('长文本通知只截取原文，保留第 60 个字符的完整代理对', () => {
+    const prefix = '**摘要**' + '茶'.repeat(53) + '𠮷'
+    const msg = makeMessage({ text: prefix + '原文'.repeat(9000), format: 'markdown' })
+    expect(messageNotificationPreview(msg, false)).toBe(prefix + '…')
+    expect(messageNotificationPreview({ ...msg, text: prefix }, false)).toBe(prefix)
+    expect(messageNotificationPreview(msg, true)).toBe('收到一条新消息')
+  })
+
   it('表情包、图片和文件通知使用稳定摘要', () => {
     expect(messageNotificationPreview(makeMessage({ kind: 'sticker', text: '[表情]' }), false)).toBe(
       '[表情]'

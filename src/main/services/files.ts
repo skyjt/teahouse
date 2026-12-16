@@ -1,10 +1,12 @@
 import type { DiagnosticReporter } from './diagnostics'
+import { tr } from '../../i18n'
 import { systemMessage } from '../../i18n/messages'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readdirSync, statSync } from 'node:fs'
+import { lstat, mkdir, open, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import {
   FILE_OFFER_TTL,
   GROUP_IMG_AUTO_ACCEPT,
@@ -27,7 +29,14 @@ import {
   type FileMeta,
   type GroupPayload
 } from '../../shared/protocol'
-import type { FileRefView, MessageView, MsgStatusEvent, TableTextMeta, TransferView } from '../../shared/ipc'
+import {
+  TEXT_FILE_MAX_BYTES,
+  type FileRefView,
+  type MessageView,
+  type MsgStatusEvent,
+  type TableTextMeta,
+  type TransferView
+} from '../../shared/ipc'
 import { makeEnvelope } from '../net/codec'
 import type { Messenger } from '../net/messenger'
 import type { PeerRegistry } from '../net/peer-registry'
@@ -146,6 +155,8 @@ export interface FilesDeps {
   getSaveDir: () => string
   /** 图片缓存目录（免确认接收的落点） */
   getImagesDir: () => string
+  /** 本机生成的文本附件原件，独立于用户的接收目录。 */
+  getTextFilesDir?: () => string
   /** 落盘后、发 delivered 前检查图片格式/像素；装配层注入，原图解码另行反馈。 */
   validateReceivedImage?: (path: string) => Promise<boolean>
   /** 更新包临时目录（决议 #166）：不进聊天接收目录 */
@@ -245,6 +256,12 @@ export class FilesService extends EventEmitter {
     return { available: this.server.listening, port: this.server.port }
   }
 
+  setAdapterAvailable(available: boolean): void {
+    this.server.setAdapterAvailable(available)
+    // 走断线处理，保留可续传的 .part 和原有领取期限，不当成用户取消。
+    if (!available) for (const transfer of this.incoming.values()) transfer.cancelRef.socket?.destroy()
+  }
+
   /** 所有发送入口在读文件、建消息、发 offer 前检查，监听失败不影响文字聊天。 */
   canSend(): boolean {
     if (this.server.listening) return true
@@ -263,6 +280,40 @@ export class FilesService extends EventEmitter {
   }
 
   // ---------- 发送侧 ----------
+
+  /** 仅在用户确认后转成普通文件。保留原文和换行，沿用现有领取期限、重启恢复及转发。 */
+  async sendTextFile(targetId: string, isGroup: boolean, text: string): Promise<MessageView | null> {
+    if (typeof text !== 'string' || text.length > TEXT_FILE_MAX_BYTES ||
+        !text.trim() || Buffer.byteLength(text, 'utf8') > TEXT_FILE_MAX_BYTES) return null
+    const dir = this.deps.getTextFilesDir?.()
+    if (!dir || !isAbsolute(dir) || !this.canSend()) return null
+
+    // 名称不拼接正文或联系人信息，续传和转发都指向这份独立的原件。
+    const name = `${tr('文字')}-${new Date().toISOString().slice(0, 10)}-${randomUUID().slice(0, 8)}.txt`
+    const path = join(dir, name)
+    let cleanup = false
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      if (!(await lstat(dir)).isDirectory()) return null
+      const file = await open(path, 'wx', 0o600)
+      cleanup = true
+      try {
+        await file.writeFile(text, 'utf8')
+      } finally {
+        await file.close()
+      }
+      const message = isGroup
+        ? await this.offerGroupPaths(targetId, [path])
+        : await this.offerPaths(targetId, [path])
+      if (message) cleanup = false
+      return message
+    } catch (error) {
+      this.deps.diagnostic?.('transfer.error', { direction: 'out', kind: 'file', status: 'failed' }, error)
+      return null
+    } finally {
+      if (cleanup) await unlink(path).catch(() => undefined)
+    }
+  }
 
   /** 发起传输；对方离线返回 null（决议 #4：提示不在线，不入队） */
   async offerPaths(
@@ -786,6 +837,7 @@ export class FilesService extends EventEmitter {
     }
 
     void pullTransfer({
+      localAddress: this.deps.bindAddress,
       onPhase: (stage, localAddress, localPort) => this.deps.diagnostic?.('transfer.phase', {
         transferId, peerId: inc.peerId, direction: 'in', host: peer.ip, port: peer.profile.tcpPort, stage, localAddress, localPort
       }),

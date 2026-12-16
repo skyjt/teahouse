@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   AVATAR_MAX_BYTES,
+  CAPS,
   MSG_TYPES,
   type AvatarPayload,
   type TcpFrame
 } from '../../shared/protocol'
 import { makeEnvelope } from './codec'
 import { FrameReader, encodeFrame } from './frame'
+import { planTextDelivery, type TextPayload } from './text-delivery'
 
 const SHA256 = 'a'.repeat(64)
 
@@ -18,6 +20,25 @@ function encodeUnknownFrame(frame: unknown): Buffer {
 }
 
 describe('FrameReader', () => {
+  it('正文转义、引用、格式和补发标记恰好填满 64 KiB 时可读，多 1 字节在发送前拦截', () => {
+    const env = makeEnvelope<TextPayload>(MSG_TYPES.msg, 'self', {
+      kind: 'text', text: '"'.repeat(30000), replyTo: 'source', format: 'markdown'
+    })
+    const frame = () => encodeFrame({ type: 'msg', envelope: { ...env, payload: { ...env.payload, resend: true } } })
+    const plan = () => planTextDelivery(env, ['new', 'legacy-format'],
+      id => id === 'new' ? [CAPS.longText, CAPS.markdown] : [CAPS.longText])
+    env.payload.text += 'a'.repeat(65536 - frame().readUInt32BE(0))
+    expect(frame().readUInt32BE(0)).toBe(65536)
+    expect(plan().result).toBe('ok')
+    const observed: string[] = []
+    new FrameReader(f => observed.push(f.type), () => {}, e => observed.push(e)).feed(frame())
+    expect(observed).toEqual(['msg'])
+    env.payload.text += 'a'
+    expect(encodeFrame({ type: 'msg', envelope: env }).readUInt32BE(0)).toBeLessThan(65536)
+    expect(plan().result).toBe('oversize')
+    expect(planTextDelivery(env, ['legacy-format'], () => [CAPS.longText]).result).toBe('ok')
+  })
+
   it('黏包/半包：多帧一次喂入与逐字节喂入结果一致', () => {
     const frames: TcpFrame[] = [
       { type: 'pull', from: 'n1', transferId: 't1', fileId: 'f1', offset: 0 },

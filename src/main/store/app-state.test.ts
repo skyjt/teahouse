@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { addSharedScanRanges, importScanRanges, loadAppState, saveAppSettings, saveProfile, saveProfileCaps, type ProfilePatch } from './app-state'
+import { DEFAULT_APPEARANCE } from '../../shared/appearance'
+import { addSharedScanRanges, importScanRanges, loadAppState, saveAppSettings, saveProfile, saveProfileCaps, updateProfileMac, type ProfilePatch } from './app-state'
 
 const directories: string[] = []
 
@@ -17,6 +18,33 @@ afterEach(() => {
 })
 
 describe('本机外观偏好', () => {
+  it('聊天字号默认 15，单独保存不改变界面缩放，恢复默认外观时一起重置', () => {
+    const state = makeState()
+    const reload = () => loadAppState(directories[0], '0.0.0-test').config
+    expect(reload().chatFontSize).toBe(15)
+    saveAppSettings(state, { fontScale: 125 })
+    for (const chatFontSize of [13, 16, 20]) {
+      saveAppSettings(state, { chatFontSize })
+      expect(reload()).toMatchObject({ chatFontSize, fontScale: 125 })
+    }
+    saveAppSettings(state, DEFAULT_APPEARANCE)
+    expect(reload()).toMatchObject({ chatFontSize: 15, fontScale: 100 })
+  })
+
+  it('忽略越界和非整数的字号更新，老配置缺失或字号损坏时仅回退该项', () => {
+    const state = makeState()
+    const reload = () => loadAppState(directories[0], '0.0.0-test').config
+    saveAppSettings(state, { chatFontSize: 18, fontScale: 110 })
+    for (const chatFontSize of [12, 21, 15.5, NaN]) {
+      saveAppSettings(state, { chatFontSize })
+      expect(reload().chatFontSize).toBe(18)
+    }
+    for (const chatFontSize of [undefined, '18', null, 12, 21, 15.5]) {
+      writeFileSync(state.configPath, JSON.stringify({ ...state.config, chatFontSize }))
+      expect(reload()).toMatchObject({ chatFontSize: 15, fontScale: 110 })
+    }
+  })
+
   it('颜色与间距可独立保存，旧配置及非法值回退，不影响原有夜间模式和字体倍率', () => {
     const state = makeState()
     expect(state.config).toMatchObject({ theme: 'light', fontScale: 100, accentColor: 'blue', messageDensity: 'standard' })
@@ -29,6 +57,67 @@ describe('本机外观偏好', () => {
     expect(reload()).toMatchObject({ theme: 'dark', fontScale: 125, accentColor: 'blue', messageDensity: 'standard' })
     writeFileSync(state.configPath, JSON.stringify({ ...state.config, accentColor: undefined }))
     expect(reload()).toMatchObject({ theme: 'dark', fontScale: 125, accentColor: 'blue', messageDensity: 'compact' })
+  })
+})
+
+describe('网卡选择与本机地址公开', () => {
+  const defaults = { preferredAdapter: '', preferredLocalIp: '', shareMac: false }
+  const chosen = { preferredAdapter: '以太网 2', preferredLocalIp: '10.1.2.3' }
+  const reload = () => loadAppState(directories[0], '0.0.0-test')
+
+  it('默认自动选择且不公开 MAC，名称和地址必须成对持久化，保留暂时不存在的网卡', () => {
+    const state = makeState()
+    expect(state.config).toMatchObject(defaults)
+    saveAppSettings(state, chosen)
+    saveAppSettings(state, { preferredAdapter: '以太网 3' })
+    saveAppSettings(state, { preferredLocalIp: '10.1.2.4' })
+    saveAppSettings(state, { ...chosen, preferredLocalIp: 'invalid' })
+    saveAppSettings(state, { ...chosen, preferredAdapter: 'bad\nname' })
+    expect(reload().config).toMatchObject({ ...chosen, shareMac: false })
+    saveAppSettings(state, defaults)
+    expect(reload().config).toMatchObject(defaults)
+  })
+
+  it('缺失字段、非法网卡名或地址都回退到自动，不把字符串视为授权', () => {
+    const state = makeState()
+    for (const patch of [
+      { preferredAdapter: undefined, preferredLocalIp: undefined, shareMac: undefined },
+      { ...chosen, preferredAdapter: 'a'.repeat(257) },
+      { ...chosen, preferredLocalIp: '10.0.0.999', shareMac: 'true' },
+      { ...chosen, preferredLocalIp: '', shareMac: 1 }
+    ]) {
+      writeFileSync(state.configPath, JSON.stringify({ ...state.config, ...patch }))
+      expect(reload().config).toMatchObject(defaults)
+    }
+  })
+
+  it('只在授权后更新运行中资料，变更和撤销都递增版本，地址不落盘', () => {
+    const state = makeState()
+    const mac = '02:aa:bb:cc:dd:ee'
+    expect(updateProfileMac(state, mac)).toBe(false)
+    expect(state.profile).not.toHaveProperty('mac')
+    saveAppSettings(state, { shareMac: true })
+    expect(updateProfileMac(state, '00:00:00:00:00:00')).toBe(false)
+    expect(updateProfileMac(state, mac)).toBe(true)
+    expect(updateProfileMac(state, mac)).toBe(false)
+    expect(state.profile).toMatchObject({ profileRev: 2, mac })
+    expect(readFileSync(state.configPath, 'utf8')).not.toContain(mac)
+    const reopened = reload()
+    expect(reopened.config.shareMac).toBe(true)
+    expect(reopened.profile).not.toHaveProperty('mac')
+    expect(updateProfileMac(state, '02:aa:bb:cc:dd:ff')).toBe(true)
+    saveAppSettings(state, { shareMac: false })
+    expect(updateProfileMac(state, mac)).toBe(true)
+    expect(state.profile).not.toHaveProperty('mac')
+    expect(reload().config).toMatchObject({ profileRev: 4, shareMac: false, setupDone: false })
+  })
+
+  it('保存失败时不在内存中授予 MAC 公开权限或切换网卡', () => {
+    const state = makeState()
+    state.configPath = join(directories[0], 'blocked-network-config')
+    mkdirSync(state.configPath)
+    expect(() => saveAppSettings(state, { ...chosen, shareMac: true })).toThrow()
+    expect(state.config).toMatchObject(defaults)
   })
 })
 

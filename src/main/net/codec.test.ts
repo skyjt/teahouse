@@ -7,6 +7,7 @@ import {
   LIMITS,
   MSG_TYPES,
   TABLE_TEXT_LIMIT_BYTES,
+  TEXT_TCP_LIMIT,
   TRANSFER_FAILURE_REASONS,
   UDP_MAX_INBOUND,
   type AvatarPayload,
@@ -78,6 +79,16 @@ describe('codec', () => {
     expect(result.env.type).toBe('entry')
     expect(result.env.from).toBe('node-aaaa')
     expect((result.env.payload as ProfilePayload).profile.nick).toBe('张三')
+  })
+
+  it.each([MSG_TYPES.entry, MSG_TYPES.alive, MSG_TYPES.profile])('%s 兼容未公开 MAC 的旧资料，拒收非法地址', (type) => {
+    const packet = (mac?: unknown) => encode(makeEnvelope(type, 'node-aaaa', { profile: { ...makeProfile(), mac } }))
+    expect(decode(packet()).ok).toBe(true)
+    const mac = '02:AA:bb:cc:DD:ee'
+    expect(decode(packet(mac))).toMatchObject({ ok: true, env: { payload: { profile: { mac } } } })
+    for (const invalid of [null, 123, '', '00:00:00:00:00:00', 'ab:cd', 'gg:00:00:00:00:11', mac + 'x']) {
+      expect(decode(packet(invalid))).toEqual({ ok: false, reason: 'bad-payload:' + type })
+    }
   })
 
   it('资料头像哈希可选，非法哈希拒收', () => {
@@ -251,6 +262,30 @@ describe('codec', () => {
       mentions: ['']
     })
     expect(decode(encode(badId))).toEqual({ ok: false, reason: 'bad-payload:msg' })
+  })
+
+  it('按 UTF-8 字节区分短文本、TCP 长文本和表格图片的独立上限', () => {
+    expect(TEXT_TCP_LIMIT).toBe(56 * 1024)
+    expect(TABLE_TEXT_LIMIT_BYTES).toBe(4096)
+    const text = '茶'.repeat(19114) + 'ab'
+    const msg = (text: string) => makeEnvelope(MSG_TYPES.msg, 'self', { kind: 'text', text })
+    expect(Buffer.byteLength(text)).toBe(TEXT_TCP_LIMIT)
+    expect(decodeTcpEnvelopeObject(msg(text)).ok).toBe(true)
+    expect(decodeTcpEnvelopeObject(msg(text + 'c')).ok).toBe(false)
+    expect(decode(encode(msg('a'.repeat(801)))).ok).toBe(false)
+  })
+
+  it('单聊和群聊支持显式 Markdown，其他消息及未知格式拒收', () => {
+    const valid = [{ kind: 'text', text: '**周会**' }, {
+      kind: 'group-text', text: '**周会**', groupId: 'g', groupRev: 1, replyTo: 'q', mentions: ['a']
+    }]
+    const accepts = (payload: unknown) => decodeTcpEnvelopeObject(makeEnvelope(MSG_TYPES.msg, 'self', payload)).ok
+    for (const payload of valid) {
+      expect(accepts({ ...payload, format: 'markdown' })).toBe(true)
+      for (const format of ['html', '<script>', true, null, {}]) expect(accepts({ ...payload, format })).toBe(false)
+    }
+    expect(accepts({ kind: 'nudge', format: 'markdown' })).toBe(false)
+    expect(accepts({ kind: 'recall', targetId: 'id', format: 'markdown' })).toBe(false)
   })
 
   it('group-text replyTo 只允许 id 字段，拒绝 senderName/text 等不可信字段', () => {

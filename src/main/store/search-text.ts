@@ -24,10 +24,15 @@ function escapeLike(value: string): string {
 }
 
 export function excerpt(text: string, terms: string[]): string {
-  const lower = text.toLowerCase()
-  const positions = terms.map(term => lower.indexOf(term.toLowerCase())).filter(at => at >= 0)
+  // 与 SQLite LIKE 一样只折叠 ASCII 大小写。对整个正文做 Unicode 小写转换会改变 İ 等字符的长度。
+  const fold = (value: string) => value.replace(/[A-Z]+/g, letters => letters.toLowerCase())
+  const source = terms.some(term => /[a-zA-Z]/.test(term)) ? fold(text) : text
+  const positions = terms.map(term => source.indexOf(fold(term))).filter(at => at >= 0)
   const first = positions.length ? Math.min(...positions) : 0
-  const start = first <= 20 || text.length <= 36 ? 0 : first - 12
-  const end = start + Math.max(96, ...terms.map(term => term.length + 24))
+  let start = first <= 20 || text.length <= 36 ? 0 : first - 12
+  let end = start + Math.max(96, ...terms.map(term => term.length + 24))
+  // 切点落在代理对中间时向外扩一位，保留完整字符。
+  if (start > 0 && /[\uDC00-\uDFFF]/.test(text.charAt(start))) start--
+  if (/[\uDC00-\uDFFF]/.test(text.charAt(end))) end++
   return (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '')
 }

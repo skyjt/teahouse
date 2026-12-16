@@ -78,6 +78,7 @@ export type WriteStreamFactory = (
 /** 发送侧 TCP 服务。事件：'progress'、'served'、'disconnected'(transferId) */
 export class TransferServer extends EventEmitter {
   private server: Server | null = null
+  private paused = false
   /** 活跃连接：stop 时强制销毁，避免 server.close 因残留 socket 挂起 */
   private readonly sockets = new Set<Socket>()
   private readonly limits: TransferServerLimits
@@ -114,9 +115,10 @@ export class TransferServer extends EventEmitter {
   }
 
   start(): Promise<void> {
+    if (this.bindAddress === '') return Promise.reject(new Error('adapter-unavailable'))
     return new Promise((resolve, reject) => {
       const server = createServer((socket) => {
-        if (this.sockets.size >= this.limits.maxConnections) {
+        if (this.paused || this.sockets.size >= this.limits.maxConnections) {
           socket.destroy()
           return
         }
@@ -133,7 +135,12 @@ export class TransferServer extends EventEmitter {
   }
 
   get listening(): boolean {
-    return this.server?.listening === true
+    return !this.paused && this.server?.listening === true
+  }
+
+  setAdapterAvailable(available: boolean): void {
+    this.paused = !available
+    if (this.paused) for (const socket of this.sockets) socket.destroy()
   }
 
   /** 监听后返回实际端口（支持传入 0）；停止时返回配置的端口。 */
@@ -450,6 +457,7 @@ export interface IncomingFilePlan {
 export type PullStage = 'connect' | 'connected' | 'prepare' | 'pull' | 'receive' | 'verify' | 'write' | 'complete'
 
 export interface PullOptions {
+  localAddress?: string
   /** 关键阶段元数据；不含文件名、路径或进度。 */
   onPhase?: (stage: PullStage, localAddress?: string, localPort?: number) => void
   host: string
@@ -483,6 +491,7 @@ function streamClosePromise(stream: ReturnType<ReadStreamFactory> | ReturnType<W
 
 /** 接收侧：连接发送方逐文件拉取；保留 .part 时可从 offset 断点续传。 */
 export function pullTransfer(opts: PullOptions): Promise<void> {
+  if (opts.localAddress === '') return Promise.reject(new Error('adapter-unavailable'))
   return new Promise((resolvePromise, reject) => {
     const root = pathResolve(opts.saveDir)
     let socket = new Socket()
@@ -780,7 +789,7 @@ export function pullTransfer(opts: PullOptions): Promise<void> {
       phase('connect')
       socket.setTimeout(positiveLimit(opts.idleTimeoutMs, PULL_IDLE_TIMEOUT))
       const connection = socket
-      connection.connect({ host: opts.host, port: opts.port }, () => {
+      connection.connect({ host: opts.host, port: opts.port, localAddress: opts.localAddress }, () => {
         if (connection !== socket || !canContinue()) return
         phase('connected')
         ready()

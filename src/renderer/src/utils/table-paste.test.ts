@@ -14,7 +14,7 @@ function hintOf(before: string, text: string, oversize = false): TablePasteHint 
 describe('表格粘贴提示条（决议 #270）', () => {
   it('按是否超上限给出不同文案', () => {
     expect(tablePasteHintText(false)).toBe('检测到表格')
-    expect(tablePasteHintText(true)).toBe('表格过大，只能按图片发送')
+    expect(tablePasteHintText(true)).toBe('表格超出消息上限')
   })
 
   it('草稿一被改动就判为过期', () => {

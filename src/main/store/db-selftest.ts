@@ -15,7 +15,7 @@ import { openDatabase } from './db'
 import { MIGRATIONS, applyMigrations } from './migrations'
 import { PeersRepo } from './peers-repo'
 import { ConvRepo, convRowToView } from './conv-repo'
-import { MsgRepo, msgRowToView } from './msg-repo'
+import { MsgRepo, msgRowToView, textMetadata } from './msg-repo'
 import { parseScreenRecord, type ScreenRecord } from '../../shared/remote-view'
 import { QueueRepo } from './queue-repo'
 import { DedupRepo } from './dedup-repo'
@@ -782,6 +782,25 @@ try {
     kind: 'file', content: '[文件] 报价单', ts: 5300, status: 'failed'
   })
 
+  // 列表只展示有界的纯文本摘要，历史、全文检索和换机仍须保留原文和格式。
+  const prefix = '  @小茶 **进度**'.padEnd(119, '字') + '𠮷'
+  const markdown = prefix + '正文'.repeat(9000) + '\n    末尾检索词  \n'
+  const mentionLinks = [{ start: 2, end: 5, memberId: 'node-bob' }]
+  msgRepo.insert({
+    id: 'm-markdown', convId: 'group:g-1', senderId: 'node-self', isMine: true,
+    kind: 'text', content: markdown, fileRef: textMetadata('markdown', mentionLinks),
+    ts: 5400, status: 'sent', replyTo: 'g-source'
+  })
+  for (const row of [convRepo.get('group:g-1'), convRepo.list().find(c => c.id === 'group:g-1')]) {
+    const latest = convRowToView(row!)
+    assert.equal(latest.preview, prefix + '…')
+    assert.equal(latest.previewMessage?.text, latest.preview)
+    assert.equal(latest.previewMessage?.format, undefined)
+    assert.equal(row?.preview_ref, null)
+  }
+  assert.equal(msgRepo.page('group:g-1', null, 1)[0].content, markdown)
+  assert.equal(db.prepare('SELECT msg_id FROM messages_fts WHERE messages_fts MATCH ?').pluck().get(toFtsQuery('末尾检索词')), 'm-markdown')
+
   const backupPath = join(dir, 'pantry.pantry-bak')
   const exportAvatarDir = join(dir, 'avatars-export')
   mkdirSync(exportAvatarDir, { recursive: true })
@@ -903,6 +922,12 @@ try {
     assert.equal(restoredMessages.get('delivery-file')?.status, 'sent', '附件仍以传输状态为准')
     assert.equal(restoredMessages.get('m-2')?.reply_to, 'm-1', '单聊备份保留引用')
     assert.equal(restoredMessages.get('m-reply')?.reply_to, 'g-source', '群聊备份保留引用')
+    const restoredMarkdown = msgRowToView(restoredMessages.get('m-markdown')!)
+    assert.equal(restoredMarkdown.text, markdown)
+    assert.equal(restoredMarkdown.format, 'markdown')
+    assert.equal(restoredMarkdown.replyTo, 'g-source')
+    assert.deepEqual(restoredMarkdown.mentionLinks, mentionLinks)
+    assert.equal(db2.prepare('SELECT msg_id FROM messages_fts WHERE messages_fts MATCH ?').pluck().get(toFtsQuery('末尾检索词')), 'm-markdown')
     const importedMsg = db2.prepare('SELECT * FROM messages WHERE id = ?').get('m-img') as {
       sender_id: string
       is_mine: number

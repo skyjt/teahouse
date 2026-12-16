@@ -113,12 +113,12 @@ export class PeerRegistry extends EventEmitter {
     }
   }
 
-  /** 心跳超时离线判定（protocol §6.2），由 Discovery 周期调用 */
+  /** 心跳超时离线判定（protocol §6.2）。本机网卡失效时传 0，一次通知全部离线。 */
   sweep(offlineAfterMs: number): void {
     const now = Date.now()
     let changed = false
     for (const record of this.peers.values()) {
-      if (record.online && now - record.lastSeen > offlineAfterMs) {
+      if (record.online && (offlineAfterMs === 0 || now - record.lastSeen > offlineAfterMs)) {
         record.online = false
         changed = true
       }

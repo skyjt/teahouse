@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it } from 'vitest'
-import { MSG_TYPES, LIMITS, MENTION_ALL, type Envelope, type GroupMeta, type GroupPayload, type MsgPayload } from '../../shared/protocol'
+import { CAPS, MSG_TYPES, LIMITS, MENTION_ALL, TEXT_TCP_LIMIT, type Envelope, type GroupMeta, type GroupPayload, type MsgPayload } from '../../shared/protocol'
 import type { ConversationView, GroupPatch, MessageView } from '../../shared/ipc'
 import { decode, encode, makeEnvelope } from '../net/codec'
 import type { Messenger, SendOutcome } from '../net/messenger'
@@ -730,7 +730,7 @@ function groupInfos(messenger: FakeMessenger): Envelope[] {
 }
 
 describe('GroupsService @所有人（决议 #318）', () => {
-  function setup(members: string[]) {
+  function setup(members: string[], peerCaps?: (id: string) => readonly string[] | undefined) {
     const messenger = new FakeMessenger()
     const convRepo = new FakeConvRepo()
     const msgRepo = new FakeMsgRepo()
@@ -741,12 +741,52 @@ describe('GroupsService @所有人（决议 #318）', () => {
       convRepo: convRepo as unknown as ConvRepo,
       msgRepo: msgRepo as unknown as MsgRepo,
       groupRepo: groupRepo as unknown as GroupRepo,
+      peerCaps,
       mentionNames: id => id === 'node-a' ? ['林岚', '产品负责人'] : [],
       getSelfIp: () => '10.0.0.1'
     })
     const group = svc.createGroup('全员组', members)!
     return { svc, messenger, convRepo, msgRepo, group }
   }
+
+  it('群聊按成员降级 Markdown，保留相同消息 ID、@、引用、格式元数据', () => {
+    const { svc, messenger, group } = setup(['node-a', 'node-b'], id => id === 'node-a' ? [CAPS.markdown] : [])
+    const text = '  @林岚 **进度**  '
+    const sent = svc.sendText(group.groupId, text, ['node-a'], 'source', 'markdown')!
+    const expected = { text, format: 'markdown', replyTo: 'source', mentionLinks: [{ start: 2, end: 5, memberId: 'node-a' }] }
+    expect(sent).toMatchObject(expected)
+    const deliveries = messenger.sent.filter(item => item.env.id === sent.id)
+    expect(deliveries).toHaveLength(2)
+    for (const { env } of deliveries) expect(env.payload).toMatchObject({ text, mentions: ['node-a'], replyTo: 'source' })
+    expect(deliveries[0].env.payload).toHaveProperty('format', 'markdown')
+    expect(deliveries[1].env.payload).not.toHaveProperty('format')
+    const received: MessageView[] = []
+    svc.on('message', msg => received.push(msg))
+    messenger.emit('incoming', { ...deliveries[0].env, id: 'received', from: 'node-b' })
+    expect(received[0]).toMatchObject(expected)
+  })
+
+  it('遇到能力不明或旧版的成员，长文本在入库、发给任何人前整条拒绝', () => {
+    for (const caps of [undefined, []]) {
+      const { svc, messenger, msgRepo, group } = setup(['node-a', 'node-b'], id => id === 'node-a' ? [CAPS.longText] : caps)
+      const text = '长'.repeat(1366)
+      const count = msgRepo.inserted.length
+      expect(svc.checkText(group.groupId, text)).toBe('legacy')
+      expect(svc.sendText(group.groupId, text)).toBeNull()
+      expect(msgRepo.inserted).toHaveLength(count)
+      expect(messenger.sent.some(item => item.env.type === 'msg')).toBe(false)
+    }
+  })
+
+  it('群消息的 @ 名单计入控制帧上限，所有人支持长文本时也须预检', () => {
+    const members = Array.from({ length: 140 }, (_, i) => String(i).padStart(64, '0'))
+    const { svc, messenger, group } = setup(members, () => [CAPS.longText])
+    const text = 'a'.repeat(TEXT_TCP_LIMIT)
+    expect(svc.checkText(group.groupId, text)).toBe('ok')
+    expect(svc.checkText(group.groupId, text, members, 'source')).toBe('oversize')
+    expect(svc.sendText(group.groupId, text, members, 'source')).toBeNull()
+    expect(messenger.sent.some(item => item.env.type === 'msg')).toBe(false)
+  })
 
   it('发送放行 @all 保留值并剔除自己与未入群 ID', () => {
     const { svc, messenger, group } = setup(['node-a', 'node-b'])

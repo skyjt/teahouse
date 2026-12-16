@@ -52,10 +52,13 @@ function harness() {
     const tr = text => text, syncInputMirrorScroll = () => {}, tablePasteHintIntact = () => true;
     const clearTablePasteHint = () => {}, markClipboardPasteHandled = () => {};
     const attachments = usePendingAttachments(), sendDisabled = computed(() => attachments.busy.value || !draft.value.trim());
+    const LEGACY_TEXT_LIMIT = 4096, draftBytes = computed(() => new TextEncoder().encode(draft.value.trim()).length);
+    const canSendMedia = ref(true), textNotice = ref(null), pendingAttachments = attachments.items;
+    const choice = { choose: async () => 'text' }, choose = (...args) => choice.choose(...args);
     const submitAttachment = async () => true;
     const sent = [], chatStore = reactive({ activeConvId: 'test', drafts: createConversationDrafts(), send: async (...args) => { sent.push(args); return true } });
     ${actual}
-    return { draft, inputEl, showMentionPicker, mentionCandidates, mentionIds, mentionActiveIndex, replyToId,
+    return { draft, inputEl, showMentionPicker, mentionCandidates, mentionIds, mentionActiveIndex, replyToId, choice, textNotice,
       settings, props, sent, chatStore, attachments, onKeydown, insertMention, syncMentionQuery, send,
       onInputCompositionStart, onInputCompositionEnd, setInputSelection };
   `, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText
@@ -239,6 +242,36 @@ describe('提及真实事件函数回归', () => {
 
 
 describe('混合发送的文字草稿保护', () => {
+  it('长文本确认后只将原文转成文件，取消不动引用或草稿', async () => {
+    const h = harness()
+    const text = '  ' + '茶'.repeat(1500) + '\n'
+    await h.edit(text)
+    h.replyToId.value = 'original'
+    h.choice.choose = async () => 'cancel'
+    await h.send()
+    expect(h.draft.value).toBe(text)
+    expect(h.replyToId.value).toBe('original')
+    h.choice.choose = async () => 'file'
+    const files: string[][] = []
+    h.chatStore.sendTextFile = async (...args: string[]) => { files.push(args); return true }
+    await h.send()
+    expect(files).toEqual([['test', text]])
+    expect(h.sent).toEqual([])
+    expect(h.draft.value).toBe('')
+    expect(h.replyToId.value).toBeNull()
+  })
+
+  it('长文本预检过程中编辑草稿，旧结果不能清空新输入', async () => {
+    const h = harness()
+    const text = '茶'.repeat(1500)
+    await h.edit(text)
+    const sending = h.send()
+    h.draft.value = text + '新输入'
+    await sending
+    expect(h.draft.value).toBe(text + '新输入')
+    expect(h.sent).toEqual([])
+  })
+
   it('发送期间继续输入不会把旧正文保留到下一次发送', async () => {
     const h = harness()
     await h.edit('本次正文')

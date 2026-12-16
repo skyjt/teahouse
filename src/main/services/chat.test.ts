@@ -2,7 +2,7 @@ import type { ScreenRecord, ScreenState } from '../../shared/remote-view'
 import { screenRecordText } from '../../i18n/messages'
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
-import type { Envelope, GroupMeta, MsgPayload } from '../../shared/protocol'
+import { CAPS, LEGACY_TEXT_LIMIT, TEXT_TCP_LIMIT, type Envelope, type GroupMeta, type MsgPayload } from '../../shared/protocol'
 import type { ConversationView } from '../../shared/ipc'
 import { ChatService } from './chat'
 import type { Messenger, SendOutcome } from '../net/messenger'
@@ -13,7 +13,7 @@ import type { MsgRepo, MsgRow, NewMessage } from '../store/msg-repo'
 class FakeMessenger extends EventEmitter {
   sent: Array<{ peerId: string; env: Envelope<MsgPayload> }> = []
   reliableSent: Array<{ peerId: string; env: Envelope<MsgPayload> }> = []
-  dropped: Array<{ msgId: string; peerIds: string[] }> = []
+  dropped: string[] = []
   reliableResult = true
 
   async sendUserMessage(peerId: string, env: Envelope<MsgPayload>): Promise<SendOutcome> {
@@ -26,8 +26,8 @@ class FakeMessenger extends EventEmitter {
     return this.reliableResult
   }
 
-  dropQueuedMessage(msgId: string, peerIds: string[]): void {
-    this.dropped.push({ msgId, peerIds })
+  dropQueuedMessage(msgId: string): void {
+    this.dropped.push(msgId)
   }
 
   prune(): Array<{ msgId: string; peerId: string }> {
@@ -250,7 +250,7 @@ describe('ChatService 撤回', () => {
 
     expect(chat.recall('msg-original')).toBe(true)
 
-    expect(messenger.dropped).toEqual([{ msgId: 'msg-original', peerIds: ['node-peer'] }])
+    expect(messenger.dropped).toEqual(['msg-original'])
     expect(messenger.sent).toHaveLength(1)
     expect(messenger.sent[0].peerId).toBe('node-peer')
     expect(messenger.sent[0].env.payload).toMatchObject({
@@ -553,18 +553,88 @@ describe('ChatService PK', () => {
   })
 })
 
-describe('ChatService 单聊引用回复（决议 #321）', () => {
-  function setup(): { chat: ChatService; msgRepo: FakeMsgRepo; messenger: FakeMessenger } {
+describe('ChatService 单聊文本和引用回复', () => {
+  function setup(caps?: string[]): { chat: ChatService; msgRepo: FakeMsgRepo; messenger: FakeMessenger } {
     const msgRepo = new FakeMsgRepo()
     const messenger = new FakeMessenger()
     const chat = new ChatService({
       selfId: 'node-self',
+      peerCaps: () => caps,
       convRepo: new FakeConvRepo() as unknown as ConvRepo,
       msgRepo: msgRepo as unknown as MsgRepo,
       messenger: messenger as unknown as Messenger
     })
     return { chat, msgRepo, messenger }
   }
+
+  it('旧端或未知端最多收 4 KiB，发送前拒绝超限，不插入、不网络投递', () => {
+    for (const caps of [undefined, [], [CAPS.markdown]]) {
+      const { chat, msgRepo, messenger } = setup(caps)
+      const text = '茶'.repeat(1365) + 'ab'
+      expect(Buffer.byteLength(text)).toBe(LEGACY_TEXT_LIMIT + 1)
+      expect(chat.checkText('node-peer', text)).toBe('legacy')
+      expect(chat.sendText('node-peer', text)).toBeNull()
+      expect(msgRepo.inserted).toHaveLength(0)
+      expect(messenger.sent).toHaveLength(0)
+      expect(chat.sendText('node-peer', text.slice(0, -1))).not.toBeNull()
+    }
+  })
+
+  it('新端支持 56 KiB；JSON 转义后超过控制帧上限的原文整条拦截', () => {
+    const { chat, msgRepo, messenger } = setup([CAPS.longText, CAPS.markdown])
+    const text = 'a'.repeat(TEXT_TCP_LIMIT)
+    const json = JSON.stringify(Array(11000).fill('12'))
+    expect(Buffer.byteLength(json)).toBeLessThan(TEXT_TCP_LIMIT)
+    expect(chat.checkText('node-peer', '  ', undefined, 'markdown')).toBe('invalid')
+    for (const input of [text + 'a', json]) {
+      expect(chat.checkText('node-peer', input, 'source', 'markdown')).toBe('oversize')
+      expect(chat.sendText('node-peer', input, 'source', 'markdown')).toBeNull()
+    }
+    expect(msgRepo.inserted).toHaveLength(0)
+    expect(messenger.sent).toHaveLength(0)
+    expect(chat.checkText('node-peer', text)).toBe('ok')
+    const view = chat.sendText('node-peer', text)!
+    expect(view.text).toBe(text)
+    msgRepo.rows.get(view.id)!.status = 'failed'
+    const legacy = setup()
+    legacy.msgRepo.rows.set(view.id, msgRepo.rows.get(view.id)!)
+    expect(legacy.chat.resend(view.id)).toBe(false)
+    expect(legacy.messenger.sent).toHaveLength(0)
+  })
+
+  it('Markdown 保留首尾缩进、引用和历史格式，重发时按当前能力降级', () => {
+    const caps = [CAPS.markdown]
+    const { chat, msgRepo, messenger } = setup(caps)
+    const text = '    代码  \n'
+    const sent = chat.sendText('node-peer', text, 'source', 'markdown')!
+    expect(sent).toMatchObject({ text, format: 'markdown', replyTo: 'source' })
+    expect(messenger.sent[0].env.payload).toEqual({ kind: 'text', text, format: 'markdown', replyTo: 'source' })
+    const row = msgRepo.rows.get(sent.id)!
+    row.status = 'failed'
+    expect(chat.resend(sent.id)).toBe(true)
+    expect(messenger.sent[1].env.payload).toMatchObject({ text, format: 'markdown', resend: true })
+    caps.pop()
+    row.status = 'queued'
+    expect(chat.resend(sent.id)).toBe(true)
+    expect(messenger.sent[2].env.payload).toEqual({ kind: 'text', text, replyTo: 'source', resend: true })
+    expect(chat.sendText('node-peer', text, undefined, 'markdown')).toMatchObject({ format: 'markdown', text })
+    expect(messenger.sent[3].env.payload).toEqual({ kind: 'text', text })
+    expect(chat.sendText('node-peer', text)?.text).toBe('代码')
+  })
+
+  it('仅收到显式标记的消息在历史视图中带上 Markdown 格式', () => {
+    const { chat, messenger } = setup()
+    const messages: unknown[] = []
+    chat.on('message', msg => messages.push(msg))
+    for (const format of ['markdown', undefined]) {
+      messenger.emit('incoming', {
+        v: 1, type: 'msg', id: String(format), from: 'peer', ts: Date.now(),
+        payload: { kind: 'text', text: '**原文**', format }
+      })
+    }
+    expect(messages[0]).toMatchObject({ text: '**原文**', format: 'markdown' })
+    expect(messages[1]).not.toHaveProperty('format')
+  })
 
   it('发送时只在载荷和本地行携带源消息 ID', () => {
     const { chat, msgRepo, messenger } = setup()

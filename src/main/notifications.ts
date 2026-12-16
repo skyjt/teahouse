@@ -4,6 +4,7 @@ import type { MessageView } from '../shared/ipc'
 import { nwtMessageKey, nwtNoticeText, type NwtMessage } from '../shared/nwt'
 import { emojiSafePlainText } from '../shared/compat-emoji'
 import { pkLabel } from '../shared/pk'
+import { textPreview } from './util/text-preview'
 
 export interface NotificationIconPathInput {
   platform: NodeJS.Platform
@@ -42,10 +43,10 @@ export function messageNotificationPreview(msg: MessageView, hidePreview: boolea
 }
 
 function preview(raw: string): string {
-  const clean = emojiSafePlainText(raw.trim(), tr('[表情]')).trim() || tr('收到一条新消息')
-  return clean.length > MAX_NOTIFICATION_BODY_CHARS
-    ? `${clean.slice(0, MAX_NOTIFICATION_BODY_CHARS)}…`
-    : clean
+  // 表情会合并为占位符，多读一小段原文即可，不必遍历整条长消息。
+  const prefix = textPreview(raw.trim(), MAX_NOTIFICATION_BODY_CHARS * 4)
+  const clean = emojiSafePlainText(prefix, tr('[表情]')).trim() || tr('收到一条新消息')
+  return textPreview(clean, MAX_NOTIFICATION_BODY_CHARS)
 }
 
 function nwtPreview(msg: NwtMessage): string {

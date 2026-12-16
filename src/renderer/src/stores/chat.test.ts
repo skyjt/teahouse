@@ -108,9 +108,33 @@ describe('普通会话内存草稿', () => {
     if (!undo) back.draft.value = '重新建立的会话'
     pending.resolve(null)
     await expect(sending).resolves.toBe(false)
-    expect(sendText.mock.calls).toEqual([['node-bob', '原文', undefined]])
+    expect(sendText.mock.calls).toEqual([['node-bob', '原文', undefined, undefined]])
     expect(back.draft.value).toBe(undo ? '原文\n补充' : '重新建立的会话')
     back.close()
+  })
+
+  it('格式化草稿连续编辑只更新一次列表标记，发送给原会话并保留普通草稿', async () => {
+    const store = useChatStore()
+    store.convs = [conv(id)]
+    store.activeConvId = id
+    const render = vi.fn(() => store.hasDraft(id))
+    const badge = computed(render)
+    expect(badge.value).toBe(false)
+    for (let n = 1; n <= 50; n++) {
+      store.drafts.setFormatted(id, '# ' + n)
+      expect(badge.value).toBe(true)
+    }
+    expect(render).toHaveBeenCalledTimes(2)
+    const editor = edit()
+    editor.draft.value = '普通草稿'
+    const sendText = vi.fn(async () => msg('sent', id, 1))
+    vi.stubGlobal('window', { pantry: { sendText } })
+    expect(await store.send(store.drafts.getFormatted(id), [], undefined, 'markdown')).toBe(true)
+    expect(sendText).toHaveBeenCalledWith('node-bob', '# 50', undefined, 'markdown')
+    store.drafts.setFormatted(id, '')
+    expect(editor.draft.value).toBe('普通草稿')
+    expect(badge.value).toBe(true)
+    editor.close()
   })
 
   it.each([true, false])('原会话在后台收到首个附件的提交结果（成功 %s）', async sent => {

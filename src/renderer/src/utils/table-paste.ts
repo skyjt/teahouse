@@ -15,12 +15,12 @@ export interface TablePasteHint {
   text: string
   /** 插入后的完整草稿快照，用于判断用户是否已改动 */
   draft: string
-  /** 草稿已超过单条文本上限，只能按图片发送 */
+  /** 草稿已超过单条文本上限，保留转图片入口 */
   oversize: boolean
 }
 
 export function tablePasteHintText(oversize: boolean): string {
-  return oversize ? tr('表格过大，只能按图片发送') : tr('检测到表格')
+  return oversize ? tr('表格超出消息上限') : tr('检测到表格')
 }
 
 /** 草稿仍是插入后的原样才保留提示条：用户一动内容，捕获的表格就过期了 */

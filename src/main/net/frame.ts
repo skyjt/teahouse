@@ -89,6 +89,11 @@ export function decodeTcpFrameObject(raw: unknown): TcpFrame | null {
   }
 }
 
+/** 与读取器一致，长度只计算 JSON 帧体，不含 4 字节长度前缀。 */
+export function fitsTcpFrame(frame: TcpFrame): boolean {
+  return Buffer.byteLength(JSON.stringify(frame), 'utf8') <= MAX_FRAME
+}
+
 export function encodeFrame(frame: TcpFrame): Buffer {
   const body = Buffer.from(JSON.stringify(frame), 'utf8')
   const head = Buffer.alloc(4)

@@ -36,6 +36,12 @@ export interface NewMessage {
   replyTo?: string
 }
 
+/** 文本沿用同一份可选元数据，保留群提及和备份兼容性，普通文本仍然不写 file_ref。 */
+export function textMetadata(format?: 'markdown', mentionLinks?: GroupMentionLink[]): string | undefined {
+  if (!format && !mentionLinks?.length) return
+  return JSON.stringify({ format, mentionLinks: mentionLinks?.length ? mentionLinks : undefined })
+}
+
 /** 行 → 渲染层视图（chat 与 files 服务共用） */
 export function msgRowToView(row: MsgRow): MessageView {
   return {
@@ -51,16 +57,20 @@ export function msgRowToView(row: MsgRow): MessageView {
   }
 }
 
-export function messagePreview(row: Pick<MsgRow, 'kind' | 'content' | 'file_ref'>): Pick<MessageView, 'kind' | 'text' | 'fileRef' | 'pkRef' | 'systemRef' | 'screenRef' | 'mentionLinks'> {
+export function messagePreview(row: Pick<MsgRow, 'kind' | 'content' | 'file_ref'>): Pick<MessageView, 'kind' | 'text' | 'fileRef' | 'pkRef' | 'systemRef' | 'screenRef' | 'mentionLinks' | 'format'> {
   let fileRef: FileRefView | undefined
   let mentionLinks: GroupMentionLink[] | undefined
+  let format: 'markdown' | undefined
   let pkRef: PkRefView | undefined
   if (row.kind === 'pk') {
     pkRef = parsePkRef(row.file_ref) ?? undefined
   } else if (row.file_ref) {
     try {
-      const parsed = JSON.parse(row.file_ref) as (FileRefView & { mentionLinks?: unknown }) | null
-      if (row.kind === 'text') mentionLinks = storedMentionLinks(row.content, parsed?.mentionLinks)
+      const parsed = JSON.parse(row.file_ref) as (FileRefView & { mentionLinks?: unknown; format?: unknown }) | null
+      if (row.kind === 'text') {
+        mentionLinks = storedMentionLinks(row.content, parsed?.mentionLinks)
+        if (parsed?.format === 'markdown') format = 'markdown'
+      }
       if (parsed && typeof parsed.transferId === 'string') fileRef = parsed
     } catch {
       fileRef = undefined
@@ -80,6 +90,7 @@ export function messagePreview(row: Pick<MsgRow, 'kind' | 'content' | 'file_ref'
     text: row.content,
     fileRef,
     pkRef,
+    ...(format ? { format } : {}),
     ...(mentionLinks ? { mentionLinks } : {}),
     ...(screenRef ? { screenRef } : {}),
     ...(systemRef ? { systemRef } : {})

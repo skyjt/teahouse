@@ -5,6 +5,13 @@ import { nwtEmojiSections, nwtFace, splitNwtEmojiText } from './nwt-emoji'
 import { emojiToTwemojiCode, twemojiUrl } from './twemoji-assets'
 
 describe('compat emoji rendering helpers', () => {
+  it('超过图片数量预算保留完整草稿文本，普通短消息继续逐一渲染', () => {
+    const value = '😀正文'.repeat(513)
+    expect(splitEmojiText(value, 512)).toEqual([{ text: value, emoji: false }])
+    expect(splitEmojiText(value.slice(0, -4), 512).filter(item => item.emoji)).toHaveLength(512)
+    expect(splitEmojiText(value).filter(item => item.emoji)).toHaveLength(513)
+  })
+
   it('识别多码点 emoji，并保留普通文本顺序', () => {
     expect(splitEmojiText('收到👍，安排❤️ OK')).toEqual([
       { text: '收到', emoji: false },

@@ -9,7 +9,7 @@ import {
   LIMITS,
   MENTION_ALL,
   MSG_TYPES,
-  TEXT_TCP_LIMIT,
+  type TextCheckResult,
   isAvatarHash,
   type Envelope,
   type GroupMeta,
@@ -18,9 +18,10 @@ import {
 } from '../../shared/protocol'
 import type { GroupPatch, GroupRole, GroupView, MessageView } from '../../shared/ipc'
 import { makeEnvelope } from '../net/codec'
+import { planTextDelivery, type PeerCaps } from '../net/text-delivery'
 import type { AfterCommit, Messenger } from '../net/messenger'
 import { ConvRepo, convRowToView } from '../store/conv-repo'
-import { MsgRepo, msgRowToView } from '../store/msg-repo'
+import { MsgRepo, msgRowToView, textMetadata } from '../store/msg-repo'
 import { GroupRepo } from '../store/group-repo'
 import type { PeerClock } from '../net/peer-clock'
 import { isPkGame, pkPreview, type PkGame, type PkRefView, type PkResult } from '../../shared/pk'
@@ -45,7 +46,10 @@ export interface GroupsDeps {
   mentionNames?: (nodeId: string) => readonly string[]
   /** 在线即时能力（PK）：群 PK 只发给当前在线成员 */
   isOnline?: (nodeId: string) => boolean
+  peerCaps?: PeerCaps
 }
+
+type GroupText = Extract<MsgPayload, { kind: 'group-text' }>
 
 export class GroupsService extends EventEmitter {
   private convsScheduled = false
@@ -233,31 +237,43 @@ export class GroupsService extends EventEmitter {
 
   // ---------- 群消息 ----------
 
-  private mentionMetadata(text: string, mentions: string[] | undefined, meta: GroupMeta | null | undefined): string | undefined {
-    if (!mentions?.length || !meta || !this.deps.mentionNames) return
-    const links = groupMentionLinks(text, mentions, meta.members, this.deps.mentionNames)
-    return links.length ? JSON.stringify({ mentionLinks: links }) : undefined
+  private groupTextMetadata(payload: GroupText, meta?: GroupMeta): string | undefined {
+    const links = payload.mentions?.length && meta && this.deps.mentionNames
+      ? groupMentionLinks(payload.text, payload.mentions, meta.members, this.deps.mentionNames)
+      : undefined
+    return textMetadata(payload.format, links)
   }
 
-  sendText(groupId: string, text: string, mentions: string[] = [], replyTo?: string): MessageView | null {
+  private prepareText(groupId: string, text: string, mentions: string[], replyTo?: string, format?: 'markdown') {
     const meta = this.deps.groupRepo.get(groupId)
-    const trimmed = text.trim()
-    if (!meta || !meta.members.includes(this.deps.selfId) || !trimmed) return null
-    if (Buffer.byteLength(trimmed, 'utf8') > TEXT_TCP_LIMIT) return null
+    if (!meta || !meta.members.includes(this.deps.selfId)) return { result: 'invalid' as const }
     // @所有人（决议 #318）是保留值，不参与成员合法性过滤；真实成员 ID 仍须在群里且排除自己
     const cleanMentions = [...new Set(mentions)]
       .filter((id) => id === MENTION_ALL || (id !== this.deps.selfId && meta.members.includes(id)))
       .slice(0, GROUP_MAX_MEMBERS)
 
-    const convId = this.deps.convRepo.ensureGroup(groupId)
-    const env = makeEnvelope<MsgPayload>(MSG_TYPES.msg, this.deps.selfId, {
+    const env = makeEnvelope<GroupText>(MSG_TYPES.msg, this.deps.selfId, {
       kind: 'group-text',
-      text: trimmed,
+      text: format ? text : text.trim(),
+      ...(format ? { format } : {}),
       groupId,
       groupRev: meta.rev,
       ...(cleanMentions.length > 0 ? { mentions: cleanMentions } : {}),
       replyTo: replyTo ? replyTo : ''
     })
+    const recipients = meta.members.filter(id => id !== this.deps.selfId)
+    return { ...planTextDelivery(env, recipients, this.deps.peerCaps), meta, env }
+  }
+
+  checkText(groupId: string, text: string, mentions: string[] = [], replyTo?: string, format?: 'markdown'): TextCheckResult {
+    return this.prepareText(groupId, text, mentions, replyTo, format).result
+  }
+
+  sendText(groupId: string, text: string, mentions: string[] = [], replyTo?: string, format?: 'markdown'): MessageView | null {
+    const plan = this.prepareText(groupId, text, mentions, replyTo, format)
+    if (plan.result !== 'ok') return null
+    const { meta, env } = plan
+    const convId = this.deps.convRepo.ensureGroup(groupId)
     // 群消息不做按成员回执（v0.3 简化）：本端入库即 sent，离线成员由补发队列保送达
     this.deps.msgRepo.insert({
       id: env.id,
@@ -265,8 +281,8 @@ export class GroupsService extends EventEmitter {
       senderId: this.deps.selfId,
       isMine: true,
       kind: 'text',
-      content: trimmed,
-      fileRef: this.mentionMetadata(trimmed, cleanMentions, meta),
+      content: env.payload.text,
+      fileRef: this.groupTextMetadata(env.payload, meta),
       ts: env.ts,
       status: 'sent',
       replyTo: replyTo
@@ -274,10 +290,8 @@ export class GroupsService extends EventEmitter {
     this.deps.convRepo.bump(convId, env.ts)
     this.emitConvs()
 
-    for (const member of meta.members) {
-      if (member !== this.deps.selfId) {
-        void this.deps.messenger.sendUserMessage(member, env)
-      }
+    for (const delivery of plan.deliveries) {
+      void this.deps.messenger.sendUserMessage(delivery.peerId, delivery.env)
     }
     const row = this.deps.msgRepo.get(env.id)
     return row ? msgRowToView(row) : null
@@ -361,7 +375,7 @@ export class GroupsService extends EventEmitter {
       isMine: false,
       kind: 'text',
       content: payload.text,
-      fileRef: payload.mentions?.length ? this.mentionMetadata(payload.text, payload.mentions, this.deps.groupRepo.get(payload.groupId)) : undefined,
+      fileRef: this.groupTextMetadata(payload, payload.mentions?.length ? this.deps.groupRepo.get(payload.groupId) : undefined),
       ts,
       status: 'sent',
       replyTo: payload.replyTo

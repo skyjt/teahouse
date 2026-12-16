@@ -44,6 +44,8 @@ export const IpcChannels = {
   convMute: 'conv:mute',
   convRemove: 'conv:remove',
   msgPage: 'msg:page',
+  msgCheckText: 'msg:check-text',
+  msgTextFile: 'msg:text-file',
   msgSend: 'msg:send',
   msgResend: 'msg:resend',
   msgRecall: 'msg:recall',
@@ -216,6 +218,8 @@ export interface AppInfo {
   nodeId: string
   /** 当前用于局域网身份展示的本机 IPv4。 */
   localIp: string
+  /** 本机可见，是否向同事公开由 shareMac 单独控制。 */
+  localMac?: string
 }
 
 /** 截图开始时固定的可选收件人和聊天入口。 */
@@ -241,6 +245,7 @@ export interface PeerView {
   avatarHash: string
   platform: Platform
   ip: string
+  mac?: string
   online: boolean
   lastSeen: number
   /** 应用版本（决议 #166，自更新版本比对依据） */
@@ -327,7 +332,7 @@ export interface FileRefView {
 
 export type { PkRefView }
 
-export type MessagePreview = Pick<MessageView, 'kind' | 'text' | 'pkRef' | 'systemRef' | 'screenRef'> & {
+export type MessagePreview = Pick<MessageView, 'kind' | 'text' | 'format' | 'pkRef' | 'systemRef' | 'screenRef'> & {
   fileRef?: Pick<FileRefView, 'name' | 'dir'>
 }
 
@@ -338,6 +343,8 @@ export interface MessageView {
   isMine: boolean
   kind: 'text' | 'file' | 'image' | 'sticker' | 'system' | 'pk'
   text: string
+  /** 仅显式选择的格式化消息。text 始终保留可复制、可检索的原文。 */
+  format?: 'markdown'
   fileRef?: FileRefView
   pkRef?: PkRefView
   systemRef?: SystemMessage
@@ -472,6 +479,7 @@ export interface NudgeEvent {
 }
 
 export const MAX_FORWARD_TARGETS = 50
+export const TEXT_FILE_MAX_BYTES = 1024 * 1024
 
 export interface ForwardTarget {
   type: 'single' | 'group'
@@ -482,6 +490,7 @@ export interface ForwardResult {
   ok: number
   total: number
   messages: MessageView[]
+  reason?: 'legacy' | 'oversize' | 'invalid'
 }
 
 export type ExportFormat = 'backup' | 'html' | 'txt'
@@ -589,6 +598,12 @@ export interface ConversationMessageHit {
   seq: number
 }
 
+export interface NetworkInterfaceView {
+  name: string
+  address: string
+  mac: string
+}
+
 /** 我的资料 + 首启向导状态（F-SYS-6） */
 export interface SettingsView {
   nick: string
@@ -605,6 +620,17 @@ export interface SettingsView {
   /** 系统默认下载目录（向导第三步展示用） */
   defaultFileDir: string
   notifications: boolean
+  /** 下次启动的网卡偏好；两项为空代表自动选择。 */
+  preferredAdapter: string
+  preferredLocalIp: string
+  shareMac: boolean
+  networkInterfaces: NetworkInterfaceView[]
+  /** 当前运行状态，和保存后等待重启的偏好分开。 */
+  localIp: string
+  localMac: string
+  activeAdapter: string
+  adapterUnavailable: boolean
+  adapterRestartRequired: boolean
   manualPeers: string[]
   scanRanges: string[]
   scanRangeItems: ScanRangeItemView[]
@@ -618,6 +644,7 @@ export interface SettingsView {
   theme: 'light' | 'dark'
   accentColor: AccentColor
   messageDensity: MessageDensity
+  chatFontSize: number
   fontScale: 100 | 110 | 125
   showMessagePreview: boolean
   /** 是否允许私聊直接发送；默认接收落点为“保存位置/联系人名称”。 */
@@ -775,6 +802,9 @@ export type ScanRangeImportResult = ScanRangeImportOutcome & { view: SettingsVie
 
 export interface AppSettingsPatch {
   notifications?: boolean
+  preferredAdapter?: string
+  preferredLocalIp?: string
+  shareMac?: boolean
   manualPeers?: string[]
   scanRanges?: string[]
   udpPort?: number
@@ -786,6 +816,7 @@ export interface AppSettingsPatch {
   theme?: SettingsView['theme']
   accentColor?: AccentColor
   messageDensity?: MessageDensity
+  chatFontSize?: number
   fontScale?: SettingsView['fontScale']
   showMessagePreview?: boolean
   allowDirectFileSend?: boolean
@@ -916,7 +947,9 @@ export interface PantryApi {
   /** 倒序游标分页；beforeSeq 传 null 取最新一页，返回按时间升序 */
   pageMessages(convId: string, beforeSeq: number | null, limit?: number): Promise<MessageView[]>
   /** 发文本；超过 TEXT_TCP_LIMIT 或仅含空白时返回 null */
-  sendText(peerNodeId: string, text: string, replyTo?: string): Promise<MessageView | null>
+  sendText(peerNodeId: string, text: string, replyTo?: string, format?: 'markdown'): Promise<MessageView | null>
+  checkText(convId: string, text: string, mentions?: string[], replyTo?: string, format?: 'markdown'): Promise<import('./protocol').TextCheckResult>
+  sendTextFile(convId: string, text: string): Promise<MessageView | null>
   resendMessage(msgId: string): Promise<boolean>
   recallMessage(msgId: string): Promise<boolean>
   sendNudge(peerNodeId: string): Promise<NudgeResult>
@@ -1070,7 +1103,7 @@ export interface PantryApi {
   leaveGroup(groupId: string): Promise<void>
   getGroup(groupId: string): Promise<GroupView | null>
   listGroups(): Promise<GroupView[]>
-  sendGroupText(groupId: string, text: string, mentions?: string[], replyTo?: string): Promise<MessageView | null>
+  sendGroupText(groupId: string, text: string, mentions?: string[], replyTo?: string, format?: 'markdown'): Promise<MessageView | null>
   /** 聊天工具栏绑定会话，全局快捷键默认复制。 */
   startCapture(convId?: string): Promise<void>
   /** 截图窗：桌面位图已解码并完成首帧布局 */

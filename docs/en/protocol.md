@@ -27,7 +27,11 @@
 
 UDP payload is capped at **1,200 bytes** to avoid IP fragmentation. Oversized content uses the framed TCP control path. Both ports are configurable, and all peers on one deployment must agree on them.
 
-The application broadcasts through every non-loopback IPv4 interface and listens on all interfaces by default. An explicit interface binding may be configured on hosts with many virtual adapters.
+By default, Teahouse listens on all interfaces and broadcasts to each non-loopback IPv4 subnet and `255.255.255.255`. With an explicit adapter selection, UDP unicast, TCP listeners and outgoing connections use the selected local IPv4 address. Discovery broadcasts stay on that subnet. Neiwangtong compatibility mode uses the same adapter selection.
+
+The selection is local and takes effect on restart. At startup, Teahouse matches the adapter by name and prefers the saved IPv4 address. After a DHCP change it may use another IPv4 address on that same adapter. If the adapter is unavailable, Teahouse reports the problem and retains the selection without switching adapters.
+
+Every 10 seconds Teahouse checks the bound adapter name, IPv4 address and subnet mask. A temporary disconnect pauses communication. Discovery resumes when the original binding returns. Restart to bind again if the adapter was missing at startup or if the address or subnet mask changed.
 
 ## 3. Peer identity and capabilities
 
@@ -46,13 +50,16 @@ Profiles carried by `entry`, `alive`, and `profile` include:
   "profileRev": 7,
   "ver": "0.52.0",
   "host": "alex-pc",
+  "mac": "02:00:00:00:00:01", // Optional, omitted by default
   "platform": "win",
   "tcpPort": 17879,
-  "caps": ["grp1", "img1", "shr1"]
+  "caps": ["grp1", "img1", "shr1", "lt1", "md1"]
 }
 ```
 
 String and array fields are length-bounded by the codec. `avatar` retains a numeric fallback: legacy nickname color, animal/background combinations, or nickname-initial background colors. Custom avatars use a separate SHA-256 declaration.
+
+Sharing `profile.mac` is off by default. When enabled, the profile may include the selected adapter's MAC address. Automatic mode uses the adapter of the first non-loopback IPv4 address. The value must contain six colon-separated pairs of hexadecimal digits and cannot be all zeros. Omit it when unavailable or sharing is off. Adding or removing the field at runtime increments `profileRev` and triggers a profile announcement. The address is for display only. Identity remains tied to `nodeId`.
 
 Known capability tokens:
 
@@ -63,6 +70,8 @@ Known capability tokens:
 | `av1` | Content-addressed custom avatar fetch |
 | `mrec1` | Media recall through `offer.msgId` |
 | `tbl1` | TSV metadata and image/text view for pasted tables |
+| `lt1` | Receives text over 4 KiB, subject to the limits in §7.1 |
+| `md1` | Renders explicitly marked Markdown messages |
 | `fd1` | Private-chat direct file send |
 | `tw1` | Transfer `wait` frames and recoverable receiver cancellation |
 | `ta1` | Receiver delivery/failure results via reliable `file-ctl` (`CAPS.transferAck`, issue #48) |
@@ -163,6 +172,7 @@ Gossip entries contain Node ID, IP, TCP port, and last-seen time. A receiver pro
 {
   "kind": "text",
   "text": "Hello",
+  "format": "markdown", // Optional for text and group-text
   "groupId": "uuid",
   "groupRev": 4,
   "mentions": ["nodeA"],
@@ -174,16 +184,19 @@ Gossip entries contain Node ID, IP, TCP port, and last-seen time. A receiver pro
 }
 ```
 
-`kind` may be `text`, `group-text`, `recall`, `nudge`, or `pk`. Fields are valid only for the associated kind and are rejected when they violate the exact allowlist.
+`kind` may be `text`, `group-text`, `recall`, `nudge`, or `pk`. The example lists fields across these kinds. Group text uses an exact field allowlist. Private text rejects group-only fields and ignores unknown optional extensions.
 
-- Text at or below 800 bytes prefers UDP. Larger text, up to 4,096 bytes, uses TCP.
+- Text uses UDP first when the UTF-8 body fits in **800 bytes** and the complete envelope fits in **1,200 bytes**. Otherwise it goes directly over TCP.
+- The UTF-8 body limit is **56 KiB**. Above **4 KiB**, every recipient must advertise `lt1`. Unknown capabilities count as absent. The complete TCP `msg` frame must also fit in **64 KiB** of UTF-8 JSON, including escaping, the envelope, reply ID, mentions, format and space for `resend:true`. The four-byte length prefix is excluded.
+- If either limit is exceeded or a recipient cannot accept long text, reject the message before storage or delivery. For long text, group sends and multi-target forwards check all recipients first. The chat window can offer to send up to **1 MiB** of original text as an ordinary UTF-8 `.txt` attachment after explicit confirmation. Compatibility-mode text limits are unchanged.
+- Only `text` and `group-text` accept `format`, and its only valid value is `"markdown"`. Send it only for explicitly formatted messages to recipients advertising `md1`. Group deliveries share the same message ID and source text, omitting the field per recipient as needed. Formatted messages preserve leading and trailing whitespace. Unmarked text displays as plain text.
 - A five-minute recall targets the original message ID. Receivers verify sender ownership and conversation context. Media recall additionally requires `mrec1` and a shared `offer.msgId`.
 - Nudges are private, reliable immediate actions with no offline queue. Each peer pair allows at most two per 60 seconds and at least 15 seconds between accepted actions.
 - PK messages carry the sender-generated immutable dice or rock-paper-scissors result. They are online-only, not queued, and retries reuse the same ID/result.
 - Group mentions contain at most 200 Node IDs or the reserved "@all" value and affect notification emphasis without changing recipients.
 - Reply-to (decisions #288/#321): senders carry only the source message ID in `replyTo`, for `text` and `group-text` alike. Receivers look up the source message in the local conversation, populate `ReplyMeta` with `senderName` (remark preferred, then nick) and a single-line text summary, and store the source ID string in `messages.reply_to`. The codec accepts only bounded strings and rejects objects containing `senderName`/`text`. Private texts reject group-only fields and ignore unknown optional fields. If the referenced message does not exist locally, receipt succeeds and the renderer handles the unavailable-target prompt. Older peers ignore the unknown field and show the body only.
 - Images and stickers use one `file-ctl offer` as their sole cross-peer record. `purpose:"image"` or the sticker kind auto-accepts into managed media after local size/type checks.
-- Table images may include at most 4,096 bytes of `tableText` and a `tableTextTruncated` flag when the recipient advertises `tbl1`.
+- For recipients advertising `tbl1`, table images may include `tableText` with an independent 4,096-byte UTF-8 limit, even with `lt1`. Set `tableTextTruncated:true` only when the included TSV text was truncated.
 - Receivers recompute `totalSize` from non-directory file entries and require equality with the declared value.
 
 ### 7.2 Reliability, deduplication, and offline retry
@@ -197,6 +210,10 @@ Gossip entries contain Node ID, IP, TCP port, and last-seen time. A receiver pro
 Starting with 0.72.7, receivers acknowledge `text` and `group-text` over UDP or TCP after a single local transaction commits the message, search index, unread count and deduplication record. A failed write rolls back the transaction. The receiver withholds the UDP ACK or returns a TCP error, allowing a retry with the same ID. Notifications and group metadata requests run after commit. Control messages keep their previous ACK timing.
 
 Manual and automatic retries for the same recipient and message ID share a delivery attempt. An ACK clears that recipient's queue entry. Queue expiry or overflow can only mark a matching, still-queued private message as failed.
+
+Recall clears all queued copies of the message by ID and cancels active retries. This includes copies for members who have since left the group or been removed.
+
+Retries check current capabilities and omit the format marker if `md1` is absent. If a queued long message is no longer compatible, remove that recipient's queue entry, mark a private message as failed, and continue with later entries without marking the recipient offline.
 
 Received envelope IDs remain in a persistent 24-hour deduplication set. Duplicates receive ACK and do not create another stored message. Offline queues retain seven days and at most 200 messages per peer. Retries preserve the original timestamp.
 
@@ -373,7 +390,10 @@ Measure 100ms between sampling starts. After consuming a frame, wait only the re
 |---|---|
 | UDP/TCP ports | 17878 / 17879 |
 | UDP maximum payload | 1,200 B |
-| UDP/TCP text thresholds | 800 B / 4,096 B |
+| UDP text threshold | 800 B |
+| Text without / with `lt1` | 4,096 B / 57,344 B (56 KiB) |
+| TCP control frame JSON | 65,536 B (64 KiB) |
+| Table image `tableText` | 4,096 B |
 | ACK retry | 1s / 2s / 4s |
 | Presence/offline | 30s / 90s |
 | Scan rates | 128 addresses/s manual; about 16 addresses/s background |

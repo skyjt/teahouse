@@ -161,6 +161,10 @@ const pixels = computed(() => typeof props.size === 'number' ? props.size : icon
       <path d="M4.5 10h15" />
       <path d="M10.2 10v8.5" />
     </g>
+    <path v-else-if="name === 'heading'" d="M6 5v14M6 12h12M18 5v14" stroke-width="2.3" />
+    <path v-else-if="name === 'bold'" d="M7 5h6a3.4 3.4 0 0 1 0 6.8H7m0-6.8v14h7a3.6 3.6 0 0 0 0-7.2h-1" stroke-width="2.6" />
+    <path v-else-if="name === 'quote'" d="M4 12V7h6v4c0 3-1.5 5.5-4.5 6.5M4 12h6m4 0V7h6v4c0 3-1.5 5.5-4.5 6.5M14 12h6" />
+    <path v-else-if="name === 'code'" d="m7 7-5 5 5 5m10-10 5 5-5 5m-3-13-4 16" />
     <g v-else-if="name === 'image'">
       <rect x="3" y="4.5" width="18" height="15" rx="2.2" />
       <path d="m3.4 16.6 5.4-5.4 5 5 2.8-2.8 4.3 4.3" />

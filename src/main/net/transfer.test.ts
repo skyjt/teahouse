@@ -217,6 +217,32 @@ async function startServer(
 }
 
 describe('transfer 数据面回环', () => {
+  it('网卡断开时终止已接入连接并拒绝新连接，恢复后仍使用原绑定端口', async () => {
+    const server = new TransferServer(0, { resolve: () => null }, '127.0.0.1')
+    const port = await listenServer(server)
+    const active = await connectSocket(port)
+    server.setAdapterAvailable(false)
+    expect(server.listening).toBe(false)
+    expect(await closesWithin(active)).toBe(true)
+    expect(await closesWithin(await connectSocket(port))).toBe(true)
+    server.setAdapterAvailable(true)
+    expect(server.listening).toBe(true)
+    expect(server.port).toBe(port)
+    const resumed = await connectSocket(port)
+    expect(await closesWithin(resumed, 30)).toBe(false)
+    resumed.destroy()
+  })
+
+  it('所选网卡不可用时不启动通配监听，也不发起默认路由拉取', async () => {
+    const server = new TransferServer(0, { resolve: () => null }, '')
+    await expect(server.start()).rejects.toThrow('adapter-unavailable')
+    expect(server.listening).toBe(false)
+    await expect(pullTransfer({
+      host: '127.0.0.1', port: 1, localAddress: '', selfId: 'receiver', transferId: 't',
+      files: [], saveDir: tmpdir(), cancelRef: { canceled: false, socket: null }, onProgress: () => {}
+    })).rejects.toThrow('adapter-unavailable')
+  })
+
   it('并行监听端口 0 时分配独立端口，停止后可重新分配', async () => {
     const listeners = Array.from({ length: 3 }, () =>
       new TransferServer(0, { resolve: () => null }, '127.0.0.1')

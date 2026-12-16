@@ -1,10 +1,18 @@
 import type { NwtMode } from '../../shared/nwt'
-import { DEFAULT_APPEARANCE, isAccentColor, isMessageDensity, type AccentColor, type MessageDensity } from '../../shared/appearance'
+import {
+  DEFAULT_APPEARANCE,
+  isAccentColor,
+  isChatFontSize,
+  isMessageDensity,
+  type AccentColor,
+  type MessageDensity
+} from '../../shared/appearance'
 import { initialLanguage, isLanguage } from '../../i18n'
 import type { Language } from '../../shared/i18n'
 import { previewCidrImport, type ScanRangeImportOutcome } from '../../shared/cidr'
 import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { isIPv4 } from 'node:net'
 import { hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { atomicWriteJson } from '../util/atomic-write'
@@ -13,6 +21,7 @@ import {
   DEFAULT_UDP_PORT,
   isAvatarHash,
   isAvatarPresetValue,
+  isMacAddress,
   isShareMode,
   type Platform,
   type Profile,
@@ -44,6 +53,10 @@ export interface ConfigFile {
   fileDir: string
   /** 新消息系统通知开关 */
   notifications: boolean
+  /** 网卡和地址成对保存；空字符串代表自动。MAC 地址本身不写入配置。 */
+  preferredAdapter: string
+  preferredLocalIp: string
+  shareMac: boolean
   /** 手动添加的节点（"ip" 或 "ip:port"），启动时逐个探测（F-DISC-2 第一板斧） */
   manualPeers: string[]
   /** 网段扫描 CIDR 列表（F-DISC-2 第二板斧） */
@@ -67,7 +80,9 @@ export interface ConfigFile {
   theme: 'light' | 'dark'
   accentColor: AccentColor
   messageDensity: MessageDensity
-  /** 办公场景护眼字体缩放（百分比） */
+  /** 消息正文和输入框的基准字号（CSS 像素） */
+  chatFontSize: number
+  /** 整体界面缩放（百分比） */
   fontScale: 100 | 110 | 125
   /** 通知横幅是否显示消息正文摘要 */
   showMessagePreview: boolean
@@ -176,9 +191,10 @@ export interface ProfilePatch {
 
 /** 资料与运行时能力共用持久版本，避免保存资料时重用或回退已广播的版本。 */
 function saveProfileRevision(state: AppState, changed: boolean): void {
-  state.config.profileRev = Math.max(state.config.profileRev, state.profile.profileRev) + (changed ? 1 : 0)
-  atomicWriteJson(state.configPath, state.config)
-  state.profile.profileRev = state.config.profileRev
+  const profileRev = Math.max(state.config.profileRev, state.profile.profileRev) + (changed ? 1 : 0)
+  atomicWriteJson(state.configPath, { ...state.config, profileRev })
+  state.config.profileRev = profileRev
+  state.profile.profileRev = profileRev
 }
 
 /** 动态能力只持久化版本；不改变首次向导状态，重复通知不写盘。 */
@@ -187,6 +203,27 @@ export function saveProfileCaps(state: AppState, caps: string[]): boolean {
   saveProfileRevision(state, true)
   state.profile.caps = [...caps]
   return true
+}
+
+/** 只对外发送已获授权的运行时地址，变更与撤销都递增资料版本。 */
+export function updateProfileMac(state: AppState, mac: string | undefined): boolean {
+  const next = state.config.shareMac && isMacAddress(mac) ? mac : undefined
+  if (state.profile.mac === next) return false
+  // 地址变更或撤销时先移除原地址。即便版本持久化失败，也不再广播已失效的 MAC。
+  delete state.profile.mac
+  saveProfileRevision(state, true)
+  if (next) state.profile.mac = next
+  return true
+}
+
+function adapterPreference(preferredAdapter: unknown, preferredLocalIp: unknown) {
+  if (preferredAdapter === '' && preferredLocalIp === '') return { preferredAdapter, preferredLocalIp }
+  if (
+    typeof preferredAdapter !== 'string' || !preferredAdapter.trim() || preferredAdapter.length > 256 ||
+    /[\x00-\x1f\x7f-\x9f]/.test(preferredAdapter) ||
+    typeof preferredLocalIp !== 'string' || !isIPv4(preferredLocalIp)
+  ) return null
+  return { preferredAdapter, preferredLocalIp }
 }
 
 /**
@@ -241,6 +278,9 @@ export function saveAppSettings(
     Pick<
       ConfigFile,
       | 'notifications'
+      | 'preferredAdapter'
+      | 'preferredLocalIp'
+      | 'shareMac'
       | 'manualPeers'
       | 'scanRanges'
       | 'udpPort'
@@ -252,6 +292,7 @@ export function saveAppSettings(
       | 'theme'
       | 'accentColor'
       | 'messageDensity'
+      | 'chatFontSize'
       | 'fontScale'
       | 'showMessagePreview'
       | 'allowDirectFileSend'
@@ -295,6 +336,7 @@ export function saveAppSettings(
   if (patch.theme !== undefined) state.config.theme = patch.theme
   if (isAccentColor(patch.accentColor)) state.config.accentColor = patch.accentColor
   if (isMessageDensity(patch.messageDensity)) state.config.messageDensity = patch.messageDensity
+  if (isChatFontSize(patch.chatFontSize)) state.config.chatFontSize = patch.chatFontSize
   if (patch.fontScale !== undefined) state.config.fontScale = patch.fontScale
   if (patch.showMessagePreview !== undefined) {
     state.config.showMessagePreview = patch.showMessagePreview
@@ -312,7 +354,12 @@ export function saveAppSettings(
   if (patch.sendKey !== undefined) state.config.sendKey = patch.sendKey
   if (patch.captureShortcut !== undefined) state.config.captureShortcut = patch.captureShortcut
   if (patch.showHideShortcut !== undefined) state.config.showHideShortcut = patch.showHideShortcut
-  atomicWriteJson(state.configPath, state.config)
+  const adapter = adapterPreference(patch.preferredAdapter, patch.preferredLocalIp)
+  const shareMac = typeof patch.shareMac === 'boolean' ? patch.shareMac : state.config.shareMac
+  // 网卡选择和公开授权写盘成功后再生效，避免保存失败却在下次广播中暴露地址。
+  atomicWriteJson(state.configPath, { ...state.config, ...adapter, shareMac })
+  if (adapter) Object.assign(state.config, adapter)
+  state.config.shareMac = shareMac
 }
 
 /** 批量添加使用保存瞬间的当前列表；不替换并发同步来的网段，也不发起扫描。 */
@@ -395,6 +442,9 @@ export function loadAppState(
       setupDone: false,
       fileDir: '',
       notifications: true,
+      preferredAdapter: '',
+      preferredLocalIp: '',
+      shareMac: false,
       manualPeers: [],
       scanRanges: [],
       scanRangeSources: {},
@@ -423,6 +473,11 @@ export function loadAppState(
   if (config.nwtEnabled !== undefined && typeof config.nwtEnabled !== 'boolean') delete config.nwtEnabled
   config.fileDir = typeof config.fileDir === 'string' ? config.fileDir : ''
   config.notifications = config.notifications !== false
+  if (!adapterPreference(config.preferredAdapter, config.preferredLocalIp)) {
+    config.preferredAdapter = ''
+    config.preferredLocalIp = ''
+  }
+  config.shareMac = config.shareMac === true
   config.manualPeers = Array.isArray(config.manualPeers)
     ? config.manualPeers.filter((s): s is string => typeof s === 'string')
     : []
@@ -492,6 +547,7 @@ export function loadAppState(
   config.theme = config.theme === 'dark' ? 'dark' : DEFAULT_APPEARANCE.theme
   if (!isAccentColor(config.accentColor)) config.accentColor = DEFAULT_APPEARANCE.accentColor
   if (!isMessageDensity(config.messageDensity)) config.messageDensity = DEFAULT_APPEARANCE.messageDensity
+  if (!isChatFontSize(config.chatFontSize)) config.chatFontSize = DEFAULT_APPEARANCE.chatFontSize
   config.fontScale = config.fontScale === 110 || config.fontScale === 125 ? config.fontScale : DEFAULT_APPEARANCE.fontScale
   config.showMessagePreview = config.showMessagePreview !== false
   config.allowDirectFileSend = config.allowDirectFileSend !== false

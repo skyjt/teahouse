@@ -1,9 +1,10 @@
 import type { NwtHistory } from '../../store/nwt-history'
 import { randomInt, randomUUID } from 'node:crypto'
-import { createSocket, type Socket } from 'node:dgram'
+import { createSocket, type RemoteInfo, type Socket } from 'node:dgram'
 import { isIPv4 } from 'node:net'
 import { basename } from 'node:path'
 import { activeLanInterfaces, lanSubnets, onLan, type LanInterface, type LanSubnet } from './lan'
+import { listenAdapterBroadcast } from '../adapter-broadcast'
 import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
 import { NWT_MAX_INLINE_IMAGE_BYTES, type NwtEnableIssue, type NwtMessage, type NwtNotice, type NwtPeer, type NwtResult, type NwtView } from '../../../shared/nwt'
 import { senderFeedback, vendorNotice } from './feedback'
@@ -29,6 +30,31 @@ function closeSocket(socket: Socket | null): Promise<void> {
   })
 }
 
+/** Both IPMSG and classic discovery need a unicast socket, plus a receive-only
+ * broadcast socket when pinned. Their port ownership must match on each OS. */
+async function bindDiscovery(
+  socket: Socket, port: number, address: string, adapter: LanInterface | undefined,
+  receive: (data: Buffer, from: RemoteInfo) => void,
+  failed: (err: NodeJS.ErrnoException) => void
+): Promise<Socket | null> {
+  socket.on('message', receive)
+  await new Promise<void>((resolve, reject) => {
+    const closed = () => reject(new Error('discovery-closed'))
+    socket.once('close', closed)
+    socket.once('error', reject)
+    socket.bind(port, address, () => {
+      socket.off('close', closed)
+      socket.off('error', reject)
+      socket.on('error', failed)
+      resolve()
+    })
+  })
+  if (!adapter) return null
+  const listener = await listenAdapterBroadcast(socket.address().port, adapter, receive)
+  listener?.on('error', failed)
+  return listener ?? null
+}
+
 export function validNwtTarget(value: unknown): value is string {
   if (typeof value !== 'string' || !isIPv4(value)) return false
   const first = Number(value.split('.')[0])
@@ -41,6 +67,8 @@ interface Options {
   changed: () => void
   onNudge?: () => void
   bindAddress?: string
+  /** undefined = automatic, '' = configured adapter unavailable. */
+  adapterAddress?: () => string | undefined
   port?: number
   nativePort?: number
   receiptTimeout?: number
@@ -50,7 +78,10 @@ interface Options {
 export class NwtSession {
   private publisher?: NwtPublisher
   private socket: Socket | null = null
+  private broadcastSocket: Socket | null = null
+  private adapter?: LanInterface
   private nativeSocket: Socket | null = null
+  private nativeBroadcastSocket: Socket | null = null
   private nativeError?: NwtView['nativeDiscoveryError']
   private nativePeers = new Map<string, { id: string; seen: number; lastProbe: number }>()
   private listening = false
@@ -160,7 +191,14 @@ export class NwtSession {
 
   refresh(): void {
     if (!this.listening) return
-    this.subnets = lanSubnets(this.interfaces())
+    const interfaces = this.interfaces()
+    const adapter = this.adapter
+    if (adapter && (this.opts.adapterAddress?.() !== adapter.address ||
+        !interfaces.some(n => n.address === adapter.address && n.netmask === adapter.netmask))) {
+      if (this.socket) this.socketFailure(this.socket, new Error('adapter-unavailable'))
+      return
+    }
+    this.subnets = lanSubnets(adapter ? [adapter] : interfaces)
     const destinations = new Set([...this.targets, ...this.routedPeers])
     for (const [ip, until] of this.probes) if (until <= Date.now()) this.probes.delete(ip)
     for (const subnet of this.subnets) if (subnet.broadcast) destinations.add(subnet.broadcast)
@@ -172,11 +210,19 @@ export class NwtSession {
     this.opts.changed()
   }
 
-  private listenNative(): Promise<void> {
+  private async closeNative(): Promise<void> {
+    const { nativeSocket, nativeBroadcastSocket } = this
+    this.nativeSocket = this.nativeBroadcastSocket = null
+    await Promise.all([closeSocket(nativeSocket), closeSocket(nativeBroadcastSocket)])
+  }
+
+  private async listenNative(): Promise<void> {
+    // Classic presence and IPMSG must listen on the same adapter. A wildcard
+    // 9011 socket also sees unicast beacons destined for other interfaces.
     const port = this.opts.nativePort ?? NWT_DISCOVERY_PORT
-    const socket = createSocket('udp4')
+    const socket = createSocket({ type: 'udp4', reuseAddr: !!this.adapter && process.platform !== 'linux' })
     this.nativeSocket = socket
-    socket.on('message', (data, from) => {
+    const receive = (data: Buffer, from: RemoteInfo) => {
       const ip = from.address
       if (this.nativeSocket !== socket || !this.listening || from.port !== port || !validNwtTarget(ip) || !onLan(ip, this.subnets)) return
       const id = nativePresenceId(data)
@@ -188,23 +234,22 @@ export class NwtSession {
       this.nativePeers.set(ip, { id, seen: now, lastProbe: probe ? now : previous?.lastProbe ?? 0 })
       if (probe) this.announce(ip, IPMSG.entry)
       if (!previous || previous.id !== id || now - previous.seen > NATIVE_EXPIRY_MS) this.opts.changed()
-    })
-    return new Promise(resolve => {
-      socket.once('close', resolve)
-      socket.on('error', (err: NodeJS.ErrnoException) => {
-        if (this.nativeSocket === socket) {
-          this.nativeSocket = null
-          this.nativeError = err.code === 'EADDRINUSE' ? 'port-busy' : 'network'
-          void closeSocket(socket)
-          this.opts.changed()
-        }
-        resolve()
-      })
-      socket.bind(port, this.opts.bindAddress ?? '0.0.0.0', () => {
-        if (this.nativeSocket === socket && this.nativeError) { this.nativeError = undefined; this.opts.changed() }
-        resolve()
-      })
-    })
+    }
+    const failed = async (err: NodeJS.ErrnoException) => {
+      if (this.nativeSocket !== socket) return
+      this.nativeError = err.code === 'EADDRINUSE' ? 'port-busy' : 'network'
+      await this.closeNative()
+      this.opts.changed()
+    }
+    try {
+      const bind = this.adapter?.address ?? this.opts.bindAddress ?? '0.0.0.0'
+      const listener = await bindDiscovery(socket, port, bind, this.adapter, receive, failed)
+      if (this.nativeSocket !== socket) return closeSocket(listener)
+      this.nativeBroadcastSocket = listener
+      if (this.nativeError) { this.nativeError = undefined; this.opts.changed() }
+    } catch (err) {
+      await failed(err as NodeJS.ErrnoException)
+    }
   }
 
   private socketFailure(socket: Socket, error: NodeJS.ErrnoException, startup?: { issue?: NwtEnableIssue }): void {
@@ -230,44 +275,41 @@ export class NwtSession {
     if (this.listening) return
     this.error = ''
     this.startupIssue = undefined
-    const socket = createSocket('udp4')
+    const selected = this.opts.adapterAddress?.()
+    const nic = selected ? this.interfaces().find(n => n.address === selected) : undefined
+    this.adapter = nic && { address: nic.address, netmask: nic.netmask }
+    if (selected !== undefined && !this.adapter) {
+      this.error = 'network'
+      this.startupIssue = 'compat-start-failed'
+      this.opts.changed()
+      return
+    }
+    const bind = this.adapter?.address ?? this.opts.bindAddress ?? '0.0.0.0'
+    const socket = createSocket({ type: 'udp4', reuseAddr: !!this.adapter && process.platform !== 'linux' })
     this.socket = socket
-    socket.on('message', (bytes, from) => {
+    const receive = (bytes: Buffer, from: RemoteInfo) => {
       if (!this.listening || this.socket !== socket || from.port !== this.port || !validNwtTarget(from.address)) return
       const ip = from.address
       if (this.targets.has(ip) || onLan(ip, this.subnets) || this.routedPeers.has(ip) || (this.probes.get(ip) ?? 0) > Date.now()) {
         this.receive(ip, bytes)
       }
-    })
+    }
     const startupFailure: { issue?: NwtEnableIssue } = {}
-    const ready = await new Promise<'ok' | 'busy' | 'error'>(resolve => {
-      let settled = false
-      const startupError = (err: NodeJS.ErrnoException): void => {
-        if (settled) return
-        settled = true
-        void closeSocket(socket)
-        resolve(err.code === 'EADDRINUSE' ? 'busy' : 'error')
-      }
-      socket.once('error', startupError)
-      socket.bind(this.port, this.opts.bindAddress ?? '0.0.0.0', () => {
-        if (settled) return
-        settled = true
-        socket.off('error', startupError)
-        socket.on('error', error => this.socketFailure(socket, error, startupFailure))
-        resolve('ok')
-      })
-    })
     let issue: NwtEnableIssue | undefined
     let publisher: NwtPublisher | undefined
-    if (ready === 'busy') issue = 'udp-2425-busy'
-    else if (ready === 'error') issue = 'compat-start-failed'
+    try {
+      this.broadcastSocket = await bindDiscovery(socket, this.port, bind, this.adapter, receive,
+        error => this.socketFailure(socket, error, startupFailure))
+    } catch (error) {
+      issue = (error as NodeJS.ErrnoException).code === 'EADDRINUSE' ? 'udp-2425-busy' : 'compat-start-failed'
+    }
     if (!issue) {
       await this.listenNative()
       if (startupFailure.issue) issue = startupFailure.issue
       else if (this.nativeError) issue = this.nativeError === 'port-busy' ? 'udp-9011-busy' : 'compat-start-failed'
     }
     if (!issue) {
-      publisher = new NwtPublisher(this.port, this.opts.bindAddress ?? '0.0.0.0')
+      publisher = new NwtPublisher(this.port, bind)
       try {
         await publisher.listen()
       } catch (error) {
@@ -280,11 +322,10 @@ export class NwtSession {
     if (issue) {
       this.error = issue === 'compat-start-failed' ? 'network' : 'port-busy'
       this.startupIssue = issue
-      const native = this.nativeSocket
-      this.nativeSocket = null
       this.socket = null
       if (publisher) await publisher.stopListening()
-      await Promise.all([closeSocket(native), closeSocket(socket)])
+      await Promise.all([this.closeNative(), closeSocket(socket), closeSocket(this.broadcastSocket)])
+      this.broadcastSocket = null
       this.opts.changed()
       return
     }
@@ -297,8 +338,7 @@ export class NwtSession {
 
   private async disconnected(): Promise<void> {
     this.listening = false
-    const native = this.nativeSocket
-    this.nativeSocket = null
+    const closedNative = this.closeNative()
     this.nativeError = undefined
     this.nativePeers.clear()
     const publisherClose = this.publisher?.close() ?? Promise.resolve()
@@ -314,7 +354,8 @@ export class NwtSession {
     this.pending.clear()
     for (const transfer of this.downloads.values()) transfer.abort()
     await publisherClose
-    return closeSocket(native)
+    await Promise.all([closedNative, closeSocket(this.broadcastSocket)])
+    this.broadcastSocket = null
   }
 
   private async stop(): Promise<void> {
@@ -383,7 +424,7 @@ export class NwtSession {
       if (!destination || controller.signal.aborted) { if (file.state === 'saving') file.state = 'offered'; return 'ok' }
       const body = `${BigInt(offer.packet).toString(16)}:${offer.fileId.toString(16)}:0:`
       const request = writeIpmsg(this.number(), 'teahouse', this.opts.identity().host, IPMSG.getFile, body)
-      savedPath = await downloadOfferedFile(message.ip, this.port, request, file.size, destination, controller.signal, keepBoth)
+      savedPath = await downloadOfferedFile(message.ip, this.port, request, file.size, destination, controller.signal, keepBoth, this.adapter?.address)
       file.state = 'saved'
       file.name = basename(savedPath)
       return 'ok'
@@ -462,7 +503,8 @@ export class NwtSession {
     if (!this.listening) return 'disabled'
     if (this.isNativeOnly(ip)) return 'native-only'
     if (!validNwtTarget(ip) || !this.canContact(ip)) return 'invalid-target'
-    const publisher = this.publisher ??= new NwtPublisher(this.port, this.opts.bindAddress ?? '0.0.0.0')
+    const publisher = this.publisher
+    if (!publisher) return 'disabled'
     const number = this.number()
     const id = `out/${ip}/${number}`
     try {

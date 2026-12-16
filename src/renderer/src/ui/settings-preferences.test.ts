@@ -10,7 +10,7 @@ const cabinet = readFileSync(new URL('../components/CabinetPane.vue', import.met
 const table = readFileSync(new URL('../components/ImageBubble.vue', import.meta.url), 'utf8')
 
 describe('设置与视图切换', () => {
-  it('通用保留语言、启动和应用重置，外观单独保存、恢复四项偏好', () => {
+  it('通用保留语言、启动和应用重置，外观单独保存、恢复外观偏好', () => {
     const general = settingsPage.slice(settingsPage.indexOf("section === 'general'"), settingsPage.indexOf('<AppearanceSettings'))
     expect(general).toContain('language-select')
     expect(general).toContain('toggleAutoLaunch')
@@ -30,6 +30,16 @@ describe('设置与视图切换', () => {
     for (const token of ['--bubble-mine', '--bubble-peer', '--msg-padding-y', '--msg-gap']) {
       expect(appearance).toContain('var(' + token)
     }
+  })
+
+  it('聊天字号滑块在拖动时预览，结束时单独保存，不改变界面缩放', () => {
+    const slider = appearance.match(/<input\s[^>]*type="range"[^>]*>/)?.[0]
+    expect(slider).toContain('v-model.number="previewSize"')
+    expect(slider).toContain(':min="CHAT_FONT_SIZE_MIN"')
+    expect(slider).toContain(':max="CHAT_FONT_SIZE_MAX"')
+    expect(slider).toContain(`@change="emit('save', { chatFontSize: previewSize })"`)
+    expect(slider).not.toContain('@input')
+    expect(appearance).toContain(':value="settings.fontScale"')
   })
 
   it('主题、主题色、头像样式、发送键与文件柜和表格视图都由选中状态直接着色', () => {

@@ -3,6 +3,7 @@ import { createConnection } from 'node:net'
 import { EventEmitter } from 'node:events'
 import {
   MSG_TYPES,
+  TEXT_UDP_LIMIT,
   TIMINGS,
   UDP_MAX_PAYLOAD,
   type AckPayload,
@@ -12,6 +13,7 @@ import {
 } from '../../shared/protocol'
 import { decodeTcpEnvelopeObject, encode, makeEnvelope } from './codec'
 import { encodeFrame, FrameReader } from './frame'
+import { planTextDelivery, type TextEnvelope } from './text-delivery'
 import type { UdpChannel } from './udp'
 import type { PeerRegistry } from './peer-registry'
 
@@ -23,6 +25,8 @@ export interface QueueStore {
   listByPeer(peerId: string): Array<{ msgId: string; envelopeJson: string }>
   /** 复合键删除：群消息同一 msgId 会给多个收件人各排一条（§7.4） */
   remove(msgId: string, peerId: string): void
+  /** 撤回原文时一并删除所有收件人的副本，包括已退群的离线成员。 */
+  removeMessage(msgId: string): void
   /** 清理过期与超限条目，返回被裁剪的 (msgId, peerId) 对 */
   prune(ttlMs: number, maxPerPeer: number): Array<{ msgId: string; peerId: string }>
 }
@@ -41,12 +45,14 @@ export type AfterCommit = (effect: () => void) => void
 export type SendOutcome = 'sent' | 'queued' | 'failed'
 
 interface PendingEntry {
+  msgId: string
   timer: ReturnType<typeof setTimeout> | null
   expected: { ip: string; udpPort: number } | null
   settle: (acked: boolean) => void
 }
 
 interface Delivery {
+  msgId: string
   controller: AbortController
   result: Promise<SendOutcome>
   enqueueOnFailure: boolean
@@ -135,7 +141,7 @@ export class Messenger extends EventEmitter {
       if (delivery.enqueueOnFailure || stillQueued) this.registry.markOffline(peerId)
       return 'queued'
     }).finally(() => this.deliveries.delete(key))
-    const delivery: Delivery = { controller, result, enqueueOnFailure: !fromQueue }
+    const delivery: Delivery = { msgId: env.id, controller, result, enqueueOnFailure: !fromQueue }
     this.deliveries.set(key, delivery)
     return result
   }
@@ -179,6 +185,16 @@ export class Messenger extends EventEmitter {
           this.queue.remove(msgId, peerId) // 损坏条目直接清掉
           continue
         }
+        if (isText(env)) {
+          // 排队期间可能降级。永久不兼容的消息不能反复误报离线、挡住后面的正常补发。
+          const plan = planTextDelivery(env, [peerId], id => this.registry.get(id)?.profile.caps)
+          if (plan.result !== 'ok') {
+            this.queue.remove(msgId, peerId)
+            if (env.payload.kind === 'text') this.emit('status', msgId, 'failed')
+            continue
+          }
+          env = plan.deliveries[0].env
+        }
         ;(env.payload as { resend?: boolean }).resend = true
         const outcome = await this.deliver(peerId, env, true)
         if (outcome === 'sent') this.emit('status', msgId, 'sent')
@@ -199,15 +215,17 @@ export class Messenger extends EventEmitter {
     return pruned
   }
 
-  /** 上层撤回原消息后，补发队列里不能再保留原文信封。 */
-  dropQueuedMessage(msgId: string, peerIds: string[]): void {
-    for (const peerId of peerIds) {
-      const key = this.queueKey(peerId, msgId)
-      this.flushing.get(peerId)?.items.delete(msgId)
-      this.deliveries.get(key)?.controller.abort()
-      this.pending.get(key)?.settle(false)
-      this.queue.remove(msgId, peerId)
+  /** 群成员可能已变更，撤回须按原消息 ID 取消全部投递和补发，不能依赖当前成员名单。 */
+  dropQueuedMessage(msgId: string): void {
+    for (const batch of this.flushing.values()) batch.items.delete(msgId)
+    for (const delivery of this.deliveries.values()) {
+      if (delivery.msgId === msgId) delivery.controller.abort()
     }
+    // PK 等仅走可靠发送的消息不在 deliveries 中，也要停止重试。
+    for (const entry of this.pending.values()) {
+      if (entry.msgId === msgId) entry.settle(false)
+    }
+    this.queue.removeMessage(msgId)
   }
 
   /** TCP 控制帧入口：复用同一套入站白名单、去重和事件分发。 */
@@ -256,7 +274,11 @@ export class Messenger extends EventEmitter {
   /** 发送并等待 ACK：按 ackRetrySchedule 退避重发，每次重发都重读对端最新地址。
    *  等待表按 (收件人, 信封 id) 复合键——群消息同一信封并发发往多个成员互不串线（§7.4） */
   private sendAwaitAck(peerId: string, env: Envelope, signal?: AbortSignal): Promise<boolean> {
-    if (signal?.aborted) return Promise.resolve(false)
+    if (signal?.aborted || this.udp.localAddress === '') return Promise.resolve(false)
+    // 纯 ASCII 消息可能正文已超过 800 B、整包仍不足 1200 B，UDP 解码器会直接拒绝。
+    if (isText(env) && Buffer.byteLength(env.payload.text, 'utf8') > TEXT_UDP_LIMIT) {
+      return this.sendTcpAwaitAck(peerId, env, signal)
+    }
     const buf = encode(env)
     if (buf.length > UDP_MAX_PAYLOAD) {
       return this.sendTcpAwaitAck(peerId, env, signal)
@@ -267,6 +289,7 @@ export class Messenger extends EventEmitter {
       old?.settle(false) // 不走投递队列的控制报文同键重入时先了结旧等待
 
       const entry: PendingEntry = {
+        msgId: env.id,
         timer: null,
         expected: null,
         settle: (acked: boolean) => {
@@ -303,12 +326,13 @@ export class Messenger extends EventEmitter {
   }
 
   private sendTcpAwaitAck(peerId: string, env: Envelope, signal?: AbortSignal): Promise<boolean> {
-    if (signal?.aborted) return Promise.resolve(false)
+    // UDP 等待重试期间所选地址可能已经失效，空串交给 net.connect 会退回系统路由。
+    if (signal?.aborted || this.udp.localAddress === '') return Promise.resolve(false)
     const record = this.registry.get(peerId)
     if (!record) return Promise.resolve(false)
     return new Promise((resolve) => {
       let settled = false
-      const socket = createConnection({ host: record.ip, port: record.profile.tcpPort })
+      const socket = createConnection({ host: record.ip, port: record.profile.tcpPort, localAddress: this.udp.localAddress })
       let timer: ReturnType<typeof setTimeout>
       const settle = (ok: boolean): void => {
         if (settled) return
@@ -335,6 +359,7 @@ export class Messenger extends EventEmitter {
 
       socket.setNoDelay(true)
       socket.on('connect', () => {
+        if (this.udp.localAddress === '') return settle(false)
         socket.write(encodeFrame({ type: 'msg', envelope: env }))
       })
       socket.on('data', (chunk) => reader.feed(chunk))
@@ -406,7 +431,7 @@ export class Messenger extends EventEmitter {
   }
 }
 
-function isText(env: Envelope): boolean {
+function isText(env: Envelope): env is TextEnvelope {
   if (env.type !== MSG_TYPES.msg) return false
   const { kind } = env.payload as MsgPayload
   return kind === 'text' || kind === 'group-text'

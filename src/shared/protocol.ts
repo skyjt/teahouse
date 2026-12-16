@@ -12,8 +12,11 @@ export const UDP_MAX_PAYLOAD = 1200
 export const UDP_MAX_INBOUND = 4096
 /** 文本超过此长度走 TCP 控制帧（protocol §7.2 / §9） */
 export const TEXT_UDP_LIMIT = 800
-/** 文本输入硬上限；超出不发送 */
-export const TEXT_TCP_LIMIT = 4096
+/** 旧端或能力未知时只发送 4 KiB 以内的正文。 */
+export const LEGACY_TEXT_LIMIT = 4096
+/** 新端 UTF-8 正文上限，另须校验 JSON 转义和所有附加字段组成的控制帧。 */
+export const TEXT_TCP_LIMIT = 56 * 1024
+export type TextCheckResult = 'ok' | 'legacy' | 'oversize' | 'invalid'
 /** 局域网自更新单包硬上限（决议 #208）。 */
 export const UPDATE_PACKAGE_MAX_BYTES = 512 * 1024 * 1024
 /** 自定义头像源文件读取上限（决议 #243）。 */
@@ -130,6 +133,11 @@ export const LIMITS = {
 export type Platform = 'win' | 'mac' | 'linux'
 export type RuntimeArch = 'x64' | 'ia32' | 'arm64'
 
+export function isMacAddress(value: unknown): value is string {
+  return typeof value === 'string' && value !== '00:00:00:00:00:00' &&
+    /^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(value)
+}
+
 /** 节点资料（protocol §3），随 entry / alive / profile 报文携带 */
 export interface Profile {
   nodeId: string
@@ -144,6 +152,8 @@ export interface Profile {
   /** 资料版本号，每次修改 +1；presence 携带，用于失配刷新 */
   profileRev: number
   host: string
+  /** 用户主动公开的网卡地址，仅供展示，不作为身份凭证。 */
+  mac?: string
   platform: Platform
   tcpPort: number
   /** 应用版本，"内网有新版"提示的依据 */
@@ -162,6 +172,10 @@ export const CAPS = {
   mediaRecall: 'mrec1',
   /** 支持表格图片消息在图片 / 原始 TSV 文本视图间本地切换。 */
   tableText: 'tbl1',
+  /** 接收超过 4 KiB 的 TCP 文本。 */
+  longText: 'lt1',
+  /** 仅在文本消息显式指定格式时渲染 Markdown。 */
+  markdown: 'md1',
   /** 支持 TCP wait 排队帧；作为发送方时对端取消后保留供流授权，允许断点重拉（决议 #211）。 */
   transferWait: 'tw1',
   /** 支持 file-ctl result：接收端落盘/解码结果回执（issue #48）。 */
@@ -269,6 +283,7 @@ export type MsgPayload =
   | {
       kind: 'text'
       text: string
+      format?: 'markdown'
       /** 补发标记：消息保持原 id/ts，落在历史正确位置 */
       resend?: boolean
       /** 被引用的源消息 ID（决议 #321）；接收端在所属单聊中查找原文和发送者 */
@@ -287,6 +302,7 @@ export type MsgPayload =
   | {
       kind: 'group-text'
       text: string
+      format?: 'markdown'
       groupId: string
       /** 发送方所见群元数据版本，落后方触发 need 同步（§7.4） */
       groupRev: number
@@ -470,7 +486,7 @@ export const IMG_AUTO_ACCEPT = 20 * 1024 * 1024
 /** 群聊图片内联上限（决议 #33）：超限按普通文件发送，由收端手动接收 */
 export const GROUP_IMG_AUTO_ACCEPT = 10 * 1024 * 1024
 /** 表格图片消息原始 TSV 文字视图上限（决议 #190） */
-export const TABLE_TEXT_LIMIT_BYTES = TEXT_TCP_LIMIT
+export const TABLE_TEXT_LIMIT_BYTES = 4096
 
 export interface FileCtlOffer {
   op: 'offer'
