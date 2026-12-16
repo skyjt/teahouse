@@ -29,6 +29,20 @@ async function until(check, message) {
   throw Error(message)
 }
 
+// 'served' means the sender finished writing to the socket. The peer still has
+// to close its temporary file and atomically rename it to the final path.
+function readReceivedFile(name) {
+  const path = join(profile, 'received-' + name)
+  return until(async () => {
+    try {
+      return await readFile(path)
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      return null
+    }
+  }, 'The peer did not save ' + name)
+}
+
 async function command(method, params, client = socket) {
   const id = ++sequence
   const response = new Promise((resolve, reject) => {
@@ -542,7 +556,7 @@ try {
   assert.deepEqual(sentFiles.map(m=>m.file.name), names)
   assert.deepEqual(await evaluate(cards), [])
   await checkCompatibleComposer()
-  for (const [i,name] of names.entries()) assert.deepEqual(await readFile(join(profile, 'received-'+name)), contents[i])
+  for (const [i, name] of names.entries()) assert.deepEqual(await readReceivedFile(name), contents[i])
   await until(() => evaluate(`(() => {
     const group = [...document.querySelectorAll('.conv-list .nwt-row')].find(b => b.querySelector('strong')?.textContent === '私聊入口验收')
     if (!group) return false
@@ -568,7 +582,7 @@ try {
   await dispatchLocalFiles([dropPath], 'drop')
   await until(async () => (await evaluate(outgoingFiles)).filter(m => m.file.state === 'served').length === 3,
     'A file dropped into the conversation did not reach the peer')
-  assert.equal(await readFile(join(profile, 'received-拖入的文档.txt'), 'utf8'), 'drag and drop')
+  assert.deepEqual(await readReceivedFile('拖入的文档.txt'), Buffer.from('drag and drop'))
 
   const receivedDir = join(profile, 'downloads', 'Clipboard QA')
   await mkdir(receivedDir, {recursive:true})
