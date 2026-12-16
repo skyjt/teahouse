@@ -52,6 +52,7 @@ head { display: none; }
   --image-edge: #0000001a;
   --bubble-peer: #eff1f5;
   --bubble-mine: #2368d5;
+  --send-idle-bg: #777f89;
   --bubble-peer-edge: #dce4eb;
   --bubble-mine-text: #fff;
   --control-edge: #c6d3e0;
@@ -101,6 +102,7 @@ html[data-theme='dark'] {
   --image-edge: #ffffff1a;
   --bubble-peer: #283647;
   --bubble-mine: #2d4b6b;
+  --send-idle-bg: #9097a1;
   --bubble-peer-edge: #39495c;
   --bubble-mine-text: #fff;
   --control-edge: #465a72;

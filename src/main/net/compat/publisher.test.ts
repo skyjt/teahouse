@@ -2,11 +2,14 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import { NWT_MAX_INLINE_IMAGE_BYTES } from '../../../shared/nwt'
 import { NwtSession } from './nwt'
+import { NwtPublisher } from './publisher'
 import { IPMSG, readIpmsg, writeIpmsg } from './ipmsg'
 import { bindLoopbackPeer } from './test/loopback-peer'
 
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aEkAAAAAASUVORK5CYII=', 'base64')
 const close: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const fn of close.splice(0).reverse()) await fn() })
 
@@ -56,6 +59,81 @@ it('serves the exact binary to the intended peer once, only for the advertised p
   expect(await pull(port, '127.0.0.2', packet.number)).toEqual(await readFile(file))
   await expect.poll(() => session.snapshot().messages[0].file?.state).toBe('served')
   await expectRefused(port, '127.0.0.2', packet.number)
+})
+
+it('offers a private PNG copy to an online IP Messenger peer and serves it once', async () => {
+  const { port, peer, session, packets } = await fileFixture()
+  const ip = '127.0.0.2'
+  const image = new Uint8Array(png)
+  expect(session.canSendImage(ip)).toBe(false)
+  expect(await session.offerImageBytes(ip, image.buffer)).toBe('file-unavailable')
+  peer.send(writeIpmsg('21', 'user', 'host', IPMSG.answer, 'test'), port, '127.0.0.1')
+  await expect.poll(() => session.canSendImage(ip)).toBe(true)
+  expect(await session.offerImageBytes(ip, image.buffer)).toBe('ok')
+  image.fill(0)
+  await expect.poll(() => packets.filter(p => p.command & IPMSG.file).length).toBe(1)
+  const packet = packets.find(p => p.command & IPMSG.file)!
+  const { file } = session.snapshot().messages[0]
+  expect(file).toMatchObject({ name: expect.stringMatching(/^screenshot-\d+\.png$/), size: png.length, state: 'waiting' })
+  expect(packet.group).toContain(`0:${file!.name}:${png.length.toString(16)}:`)
+  await expectRefused(port, '127.0.0.3', packet.number)
+  expect(await pull(port, ip, packet.number)).toEqual(png)
+  await expect.poll(() => session.snapshot().messages[0].file?.state).toBe('served')
+  await expectRefused(port, ip, packet.number)
+  peer.send(writeIpmsg('22', 'user', 'host', IPMSG.exit, ''), port, '127.0.0.1')
+  await expect.poll(() => session.canSendImage(ip)).toBe(false)
+  expect(await session.offerImageBytes(ip, new Uint8Array(png).buffer)).toBe('file-unavailable')
+})
+
+it('refuses non-PNG, oversized and invalid screenshots without creating offers', async () => {
+  const { port, peer, session } = await fileFixture()
+  const ip = '127.0.0.2'
+  peer.send(writeIpmsg('31', 'user', 'host', IPMSG.answer, 'test'), port, '127.0.0.1')
+  await expect.poll(() => session.canSendImage(ip)).toBe(true)
+  const tooWide = new Uint8Array(png)
+  new DataView(tooWide.buffer).setUint32(16, 9000)
+  const gif = new Uint8Array(Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'))
+  for (const image of [null, new ArrayBuffer(0), new ArrayBuffer(8), gif.buffer, tooWide.buffer, new ArrayBuffer(NWT_MAX_INLINE_IMAGE_BYTES + 1)]) {
+    expect(await session.offerImageBytes(ip, image)).toBe('image-unavailable')
+  }
+  expect(session.snapshot().messages).toHaveLength(0)
+})
+
+it('honors attachment offsets and revokes screenshots on peer release', async () => {
+  const { port, peer, session, packets } = await fileFixture()
+  const ip = '127.0.0.2'
+  peer.send(writeIpmsg('41', 'user', 'host', IPMSG.answer, 'test'), port, '127.0.0.1')
+  await expect.poll(() => session.canSendImage(ip)).toBe(true)
+  for (let i = 0; i < 2; i++) expect(await session.offerImageBytes(ip, new Uint8Array(png).buffer)).toBe('ok')
+  await expect.poll(() => packets.filter(p => p.command & IPMSG.file).length).toBe(2)
+  const [first, second] = packets.filter(p => p.command & IPMSG.file)
+  peer.send(writeIpmsg('42', 'user', 'host', IPMSG.releaseFiles, first.number), port, '127.0.0.1')
+  await expect.poll(() => session.snapshot().messages[0].file?.state).toBe('declined')
+  await expectRefused(port, ip, first.number)
+  expect(await pull(port, ip, second.number, 8)).toEqual(png.subarray(8))
+})
+
+it('releases screenshot memory on cancellation and expiry without overbooking concurrent offers', async () => {
+  const publisher = new NwtPublisher(0, '127.0.0.1')
+  const ip = '127.0.0.2'
+  const attachment = { name: 'screenshot.png', bytes: Buffer.alloc(NWT_MAX_INLINE_IMAGE_BYTES) }
+  const changed = vi.fn()
+  const offer = (packet: string) => publisher.offer(ip, packet, attachment, false, changed)
+  await publisher.listen()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await Promise.all([offer('1'), offer('2')])
+    await expect(offer('3')).rejects.toThrow('offer-limit')
+    expect(publisher.revoke(ip, '1', 'cancelled')).toBe(true)
+    await offer('3')
+    vi.advanceTimersByTime(10 * 60 * 1000)
+    expect(changed.mock.calls).toEqual([['cancelled'], ['expired'], ['expired']])
+    await Promise.all([offer('4'), offer('5')])
+    await expect(offer('6')).rejects.toThrow('offer-limit')
+  } finally {
+    vi.useRealTimers()
+    await publisher.close()
+  }
 })
 
 it('revokes a removed target’s offer and supports an empty attachment', async () => {

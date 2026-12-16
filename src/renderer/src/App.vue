@@ -910,7 +910,7 @@ onUnmounted(() => {
       <CabinetPane v-if="tab === 'cabinet'" @chat="chatWith" />
       <NwtChatPane v-else-if="nwtChat" ref="nwtChatPane" :key="nwtDraftKey(nwt.view.mode, nwtKey(nwtChat))" :peer="nwtChat" :view="nwt.view"
         :history-open="!!history?.nwtMode" @find="findInChat" @close-find="closeHistory"
-        @read="nwt.markRead" @chat="chatWithNwtMember" :send-key="settings?.sendKey">
+        @read="nwt.markRead" @chat="chatWithNwtMember" :settings="settings">
         <template #history-status="{ messageId }">
           <HistoryPosition :position="historyPosition?.msgId === messageId ? historyPosition : null" />
         </template>

@@ -138,6 +138,7 @@ import {
   saveCaptureImage,
   showCaptureWindow
 } from './windows/capture-window'
+import { compatCaptureRecipients, sendCompatCapture } from './windows/capture-recipients'
 import { planCaptureGeometry } from './windows/capture-geometry'
 import {
   captureFailureNotice,
@@ -1747,6 +1748,19 @@ if (!gotLock) {
     sendToMainWindow()
   }
 
+  function captureRecipients(pinnedConvId: string | null): CaptureInit['recipients'] {
+    const compatible = compatCaptureRecipients(nwt, currentNwtMode(), pinnedConvId)
+    if (pinnedConvId?.startsWith('compat:')) return compatible
+    const onlinePeers = peerViews().filter((peer) => peer.online)
+    const onlineIds = new Set(onlinePeers.map((peer) => peer.nodeId))
+    return [
+      ...onlinePeers.map((peer) => ({ convId: 'single:' + peer.nodeId, name: peer.remark || peer.nick })),
+      ...(groups?.list() ?? [])
+        .filter((group) => group.amMember && group.members.some((id) => onlineIds.has(id)))
+        .map((group) => ({ convId: 'group:' + group.groupId, name: group.name }))
+    ].filter((target) => !pinnedConvId || target.convId === pinnedConvId).concat(compatible)
+  }
+
   /** 内置截图：复制到剪贴板，或发送给截图窗明确显示的收件人。 */
   async function startCapture(pinnedConvId: string | null = null): Promise<void> {
     if (capturing) return
@@ -1813,14 +1827,8 @@ if (!gotLock) {
         png.byteOffset,
         png.byteOffset + png.byteLength
       ) as ArrayBuffer
-      const onlinePeers = peerViews().filter((peer) => peer.online)
-      const onlineIds = new Set(onlinePeers.map((peer) => peer.nodeId))
-      const recipients: CaptureInit['recipients'] = [
-        ...onlinePeers.map((peer) => ({ convId: 'single:' + peer.nodeId, name: peer.remark || peer.nick })),
-        ...(groups?.list() ?? [])
-          .filter((group) => group.amMember && group.members.some((id) => onlineIds.has(id)))
-          .map((group) => ({ convId: 'group:' + group.groupId, name: group.name }))
-      ].filter((target) => !pinnedConvId || target.convId === pinnedConvId)
+      if (pinnedConvId?.startsWith('compat:') && nwtBoot) await nwtBoot
+      const recipients = captureRecipients(pinnedConvId)
       captureTargets = new Set(recipients.map((target) => target.convId))
       openCaptureWindow(geometry.windowBounds, { pngBytes, pinnedConvId, recipients }, () => {
         captureTargets.clear()
@@ -3638,9 +3646,11 @@ if (!gotLock) {
     if (!isCaptureSender(event.sender) || !(bytes instanceof ArrayBuffer)) return false
     if (bytes.byteLength > CAPTURE_MAX_BYTES) return false
     if (bytes.byteLength > 0) {
+      if (convId !== undefined && (typeof convId !== 'string' || !captureTargets.has(convId))) return false
       if (!writeClipboardImage(bytes)) return false
-      if (convId !== undefined) {
-        if (typeof convId !== 'string' || !captureTargets.has(convId)) return false
+      if (convId?.startsWith('compat:')) {
+        if (isQuitting || !await sendCompatCapture(nwt, currentNwtMode(), convId, bytes)) return false
+      } else if (convId !== undefined) {
         const group = convId.startsWith('group:')
         const id = convId.slice(group ? 6 : 7)
         const message = await handleImageBytes(id, tr('截图.png'), bytes, undefined, (target, paths, want) =>
@@ -3650,6 +3660,7 @@ if (!gotLock) {
         mainWindow?.webContents.send(IpcEvents.captured, message)
       }
     }
+    if (!isCaptureSender(event.sender)) return false
     closeCaptureWindow()
     return true
   })

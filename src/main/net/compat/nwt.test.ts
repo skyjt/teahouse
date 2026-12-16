@@ -196,18 +196,21 @@ describe('classic native discovery and the IP Messenger chat channel', () => {
     session.changeTarget(ip, true)
     expect(await session.send(ip, '未开通')).toBe('native-only')
     expect(await session.offerFile(ip, '/missing')).toBe('native-only')
+    expect(session.canSendImage(ip)).toBe(false)
     expect(session.snapshot().messages).toHaveLength(0)
 
     emit('17', IPMSG.answer, '原厂 B', true, '同事\0' + deviceId)
     await expect.poll(() => session.snapshot().peers[0].name).toBe('原厂 B')
     expect(session.snapshot().peers).toHaveLength(1)
     expect(session.snapshot().peers[0].nativeOnly).toBeUndefined()
+    expect(session.canSendImage(ip)).toBe(true)
     expect(await session.send(ip, 'Hello')).toBe('ok')
 
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 150_000)
     try {
       session.refresh()
       expect(session.snapshot().peers[0]).toMatchObject({ name: '原厂 B', online: true, nativeOnly: true })
+      expect(session.canSendImage(ip)).toBe(false)
       announce(beacon('f'.repeat(32)))
       await expect.poll(() => session.snapshot().peers[0].online).toBe(false)
       expect(await session.send(ip, '旧地址')).toBe('native-only')

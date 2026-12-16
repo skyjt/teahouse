@@ -2,14 +2,18 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { isImeCompositionKey } from './ime'
 import { tr } from './i18n'
 
-const INPUT_MIN_H = 44
 const LINE_HEIGHT = 24
+export const INPUT_MIN_H = LINE_HEIGHT + 2 * 8
 const INPUT_AUTO_MAX_H = INPUT_MIN_H + 5 * LINE_HEIGHT
 const INPUT_MAX_H = 320
+const INPUT_HEIGHT_KEY = 'chat-input-height-v2'
 
 function readStoredInputHeight(): number {
   try {
-    const v = Number(localStorage.getItem('chat-input-height'))
+    // 旧版 44px 是单行下限，新版手动调到 44px 时仍应记住。
+    const saved = localStorage.getItem(INPUT_HEIGHT_KEY)
+    const v = Number(saved ?? localStorage.getItem('chat-input-height'))
+    if (saved == null && v === 44) return INPUT_MIN_H
     if (Number.isFinite(v) && v >= INPUT_MIN_H && v <= INPUT_MAX_H) return v
   } catch {
     /* localStorage 不可用时退默认值 */
@@ -98,7 +102,7 @@ export function useChatInputResize(draft: Ref<string>) {
 
   function saveHeight(): void {
     try {
-      localStorage.setItem('chat-input-height', String(preferredHeight.value))
+      localStorage.setItem(INPUT_HEIGHT_KEY, String(preferredHeight.value))
     } catch {
       /* 忽略写入失败，仅本次会话生效 */
     }

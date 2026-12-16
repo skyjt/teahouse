@@ -350,15 +350,6 @@ const replyMeta = computed((): ReplyMeta => {
   display: grid;
   place-items: center;
 }
-.spin {
-  display: inline-block;
-  animation: rotate 1s linear infinite;
-}
-@keyframes rotate {
-  to {
-    transform: rotate(360deg);
-  }
-}
 .hint {
   font-size: 11px;
   color: var(--text-3);
@@ -374,9 +365,4 @@ const replyMeta = computed((): ReplyMeta => {
   font-size: 12px;
 }
 .hint .text-link { min-height: 24px; margin-inline-start: 6px; }
-@media (prefers-reduced-motion: reduce) {
-  .spin {
-    animation: none;
-  }
-}
 </style>

@@ -34,14 +34,10 @@ watch(() => props.open, (open, _, onCleanup) => {
 </script>
 <template>
   <span ref="scope" class="emoji-scope">
-    <button ref="trigger" class="icon-control tool" type="button" :title="tr('表情')" :aria-label="tr('表情')"
+    <button ref="trigger" class="icon-control composer-action" type="button" :title="tr('表情')" :aria-label="tr('表情')"
       :aria-expanded="open" aria-haspopup="dialog" :disabled="disabled"
       @mousedown.prevent @click="emit('update:open', !open)"><PantryIcon name="smile" size="action" /></button>
     <EmojiPanel v-if="open && !disabled" :sections="sections" :sticker-enabled="stickerEnabled"
       @select="emit('select', $event)" @sticker="emit('sticker', $event)" />
   </span>
 </template>
-<style scoped>
-.emoji-scope { display: inline-grid; place-items: center; }
-.tool[aria-expanded="true"] { background: var(--surface-selected); color: var(--primary-hover); }
-</style>

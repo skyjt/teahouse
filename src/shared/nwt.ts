@@ -63,6 +63,10 @@ export function nwtKey(contact: NwtContact): string {
   if (isNwtGroup(contact)) return 'group:' + contact.id
   return contact.uid ? 'nwt:' + contact.uid : contact.ip
 }
+// 普通群与内网通群都使用 group: 前缀，兼容模式切换后同一 IP 也可能指向不同联系人。
+export function nwtCaptureId(mode: NwtMode | undefined, key: string): string {
+  return 'compat:' + (mode ?? 'ipmsg') + ':' + key
+}
 export function nwtMessageKey(message: NwtMessage): string { return message.conversation ?? message.ip }
 
 export const nwtImageFailureText = {

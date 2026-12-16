@@ -29,14 +29,25 @@ function editor(initial = '') {
   const scope = effectScope()
   scopes.push(scope)
   const draft = ref(initial)
-  const { inputResizer, inputShellHeight, inputShell } = scope.run(() => useChatInputResize(draft))!
+  const { inputResizer, inputShellHeight, inputShell, multiline } = scope.run(() => useChatInputResize(draft))!
   function press(key: string, extra: Partial<KeyboardEvent> = {}) {
     const event = new Event('keydown', { cancelable: true })
     inputResizer.value.onKeydown(Object.assign(event, { key }, extra) as KeyboardEvent)
     return event.defaultPrevented
   }
-  return { inputResizer, inputShellHeight, inputShell, draft, press, scope }
+  return { inputResizer, inputShellHeight, inputShell, multiline, draft, press, scope }
 }
+
+it('旧版单行下限跟随新版，保留其他手动高度和新版主动选择的 44px', () => {
+  const values = new Map([['chat-input-height', '44']])
+  vi.stubGlobal('localStorage', { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, v: string) => values.set(key, v) })
+  expect(editor().inputShellHeight.value).toBe(40)
+  values.set('chat-input-height', '56')
+  const h = editor()
+  expect(h.inputShellHeight.value).toBe(56)
+  h.press('ArrowDown')
+  expect(editor().inputShellHeight.value).toBe(44)
+})
 
 it('高度调节支持上下键并与拖动共用上下限和记忆值，只处理未修饰的上下键', () => {
   const values = new Map<string, string>()
@@ -44,14 +55,19 @@ it('高度调节支持上下键并与拖动共用上下限和记忆值，只处�
   const target = new EventTarget()
   vi.stubGlobal('window', target)
   const h = editor()
-  expect(h.inputResizer.value).toMatchObject({ role: 'separator', tabindex: 0, 'aria-valuenow': 44 })
+  expect(h.inputResizer.value).toMatchObject({ role: 'separator', tabindex: 0, 'aria-valuemin': 40, 'aria-valuenow': 40 })
   expect(h.press('Enter')).toBe(false)
   expect(h.press('ArrowUp', { isComposing: true })).toBe(false)
   expect(h.press('ArrowUp', { ctrlKey: true })).toBe(false)
   expect(h.press('ArrowUp')).toBe(true)
-  expect(h.inputShellHeight.value).toBe(56)
+  expect(h.inputShellHeight.value).toBe(52)
+  expect(h.multiline.value).toBe(false)
+  h.press('ArrowUp')
+  expect(h.inputShellHeight.value).toBe(64)
+  expect(h.multiline.value).toBe(true)
   for (let i = 0; i < 8; i++) h.press('ArrowDown')
-  expect(h.inputShellHeight.value).toBe(44)
+  expect(h.inputShellHeight.value).toBe(40)
+  expect(h.multiline.value).toBe(false)
   h.inputResizer.value.onPointerdown({ clientY: 600, preventDefault() {} } as PointerEvent)
   const drag = () => target.dispatchEvent(Object.assign(new Event('pointermove'), { clientY: 100 }))
   drag()
@@ -63,7 +79,7 @@ it('高度调节支持上下键并与拖动共用上下限和记忆值，只处�
   expect(h.inputShellHeight.value).toBe(308)
 })
 
-async function mountEditor(initial = '', height = 44, win7 = false) {
+async function mountEditor(initial = '', height = 40, win7 = false) {
   const frames = new Map<number, () => void>()
   let id = 0
   vi.stubGlobal('requestAnimationFrame', (run: () => void) => { frames.set(++id, run); return id })
@@ -101,34 +117,36 @@ async function mountEditor(initial = '', height = 44, win7 = false) {
 }
 
 it('草稿切换、换行和粘贴按实际排版增高，最多六行，清空不读残留内容', async () => {
-  const h = await mountEditor('换行\n继续', 68)
-  expect(await h.paint()).toBe(68)
+  const h = await mountEditor('换行\n继续', 64)
+  expect(await h.paint()).toBe(64)
+  expect(h.multiline.value).toBe(true)
   expect(h.style).toEqual({ height: '100%', overflowY: 'auto' })
   h.measure.mockReturnValue(1200)
   h.draft.value = '长段落'.repeat(600)
   h.shell.dispatchEvent(new Event('input'))
   h.shell.dispatchEvent(new Event('input'))
-  expect(await h.paint()).toBe(164)
+  expect(await h.paint()).toBe(160)
   expect(h.measure).toHaveBeenCalledTimes(2)
-  h.measure.mockReturnValue(92)
+  h.measure.mockReturnValue(88)
   h.draft.value = '别的会话\n有三行\n草稿'
-  expect(await h.paint()).toBe(92)
+  expect(await h.paint()).toBe(88)
   h.shell.dispatchEvent(new Event('input'))
   h.draft.value = ''
-  expect(await h.paint()).toBe(44)
+  expect(await h.paint()).toBe(40)
+  expect(h.multiline.value).toBe(false)
   expect(h.measure).toHaveBeenCalledTimes(3)
 })
 
 it('宽度变化重测折行，高度变化不循环测量，编辑器卸载移除监听并取消待处理帧', async () => {
-  const h = await mountEditor('会自动折行的文字', 92)
+  const h = await mountEditor('会自动折行的文字', 88)
   h.resize(240)
-  expect(await h.paint()).toBe(92)
+  expect(await h.paint()).toBe(88)
   h.resize(240)
   await h.paint()
   expect(h.measure).toHaveBeenCalledTimes(1)
-  h.measure.mockReturnValue(44)
+  h.measure.mockReturnValue(40)
   h.resize(600)
-  expect(await h.paint()).toBe(44)
+  expect(await h.paint()).toBe(40)
   h.resize(200)
   h.scope.stop()
   expect(h.disconnect).toHaveBeenCalledOnce()
@@ -142,24 +160,24 @@ it('宽度变化重测折行，高度变化不循环测量，编辑器卸载移�
 it.each([false, true])('合成期间草稿尚为空也能增高，取消组词和清空回到用户下限，Win7 %s', async win7 => {
   const setItem = vi.fn()
   vi.stubGlobal('localStorage', { getItem: () => '72', setItem })
-  const h = await mountEditor('', 116, win7)
+  const h = await mountEditor('', 112, win7)
   h.shell.dispatchEvent(new Event('compositionstart'))
   h.shell.dispatchEvent(new Event('input'))
-  expect(await h.paint()).toBe(116)
+  expect(await h.paint()).toBe(112)
   h.shell.dispatchEvent(new Event('compositionend'))
   expect(await h.paint()).toBe(72)
   h.draft.value = '多行'
-  expect(await h.paint()).toBe(116)
+  expect(await h.paint()).toBe(112)
   expect(setItem).not.toHaveBeenCalled()
   h.press('ArrowUp')
-  expect(setItem).toHaveBeenCalledWith('chat-input-height', '128')
+  expect(setItem).toHaveBeenCalledWith('chat-input-height-v2', '124')
   h.draft.value = ''
-  expect(await h.paint()).toBe(128)
+  expect(await h.paint()).toBe(124)
 })
 
 it.each([false, true])('末尾换行的空行只计一次，Win7 %s', async win7 => {
-  const h = await mountEditor('一行\n', win7 ? 44 : 68, win7)
-  expect(await h.paint()).toBe(68)
+  const h = await mountEditor('一行\n', win7 ? 40 : 64, win7)
+  expect(await h.paint()).toBe(64)
 })
 
 it('长草稿上按下分隔条或轻微下拖，不会把自动撑开的高度记为偏好', async () => {
@@ -168,11 +186,11 @@ it('长草稿上按下分隔条或轻微下拖，不会把自动撑开的高度�
   const target = new EventTarget()
   vi.stubGlobal('window', target)
   const h = await mountEditor('长草稿', 440)
-  expect(await h.paint()).toBe(164)
+  expect(await h.paint()).toBe(160)
   h.inputResizer.value.onPointerdown({ clientY: 500, preventDefault() {} } as PointerEvent)
   target.dispatchEvent(Object.assign(new Event('pointermove'), { clientY: 506 }))
   target.dispatchEvent(new Event('pointerup'))
-  expect(setItem).toHaveBeenCalledWith('chat-input-height', '56')
+  expect(setItem).toHaveBeenCalledWith('chat-input-height-v2', '56')
   h.draft.value = ''
   expect(await h.paint()).toBe(56)
 })

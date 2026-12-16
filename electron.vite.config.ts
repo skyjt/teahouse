@@ -32,7 +32,8 @@ export default defineConfig({
             id.endsWith('/utils/recipient-picker.ts') || id.endsWith('/utils/recipient-dialog.ts')) return 'directory-contacts'
         // Keep shared chat controls out of the main window facade and the settings window's input utilities.
         if (id.includes('/components/ChatNavigation.vue') || id.includes('/components/ChatHeaderMenu.vue') ||
-            id.includes('/components/ChatComposer.vue') || id.endsWith('/utils/use-menu-dismiss.ts')) return 'chat-navigation'
+            id.includes('/components/ChatComposer.vue') || id.includes('/components/ChatCaptureButton.vue') ||
+            id.endsWith('/utils/use-menu-dismiss.ts')) return 'chat-navigation'
         // HistorySearch and the main conversation view share stores and thumbnail state.
         if (/\/src\/renderer\/src\/(stores\/(chat|groups|peers)|utils\/window-attention|directives\/cached-image)\.ts$/.test(id)) return 'chat-state'
         if (id.endsWith('/src/renderer/src/stores/nwt.ts') || id.endsWith('/utils/nwt-snapshot.ts')) return 'nwt-contacts'

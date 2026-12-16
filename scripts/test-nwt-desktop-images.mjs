@@ -78,6 +78,20 @@ async function recentAction(name, label) {
   })()`), 'Missing recent conversation action: ' + label)
 }
 
+const sendVisible = () => evaluate("getComputedStyle(document.querySelector('.nwt-chat .input-well .send')).visibility === 'visible'")
+
+async function checkCompatibleComposer() {
+  // Verify the tool is available without capturing the runner's desktop.
+  const layout = await evaluate(`(() => {
+    const bar = document.querySelector('.nwt-chat .input-bar')
+    const screenshot = [...bar.querySelectorAll('#composer-tools button')].find(b => b.textContent.trim() === '截图')
+    const heights = ['.composer-plus', '.input-well', '.input-well .send', '.input-well + .emoji-scope > button'].map(s => bar.querySelector(s)?.offsetHeight)
+    return { screenshot: !!screenshot && !screenshot.disabled, heights }
+  })()`)
+  assert.deepEqual(layout, { screenshot: true, heights: [40, 40, 30, 40] })
+  assert.equal(await sendVisible(), false, 'Empty compatible chats hide the send button')
+}
+
 async function checkSelectedTextCopy() {
   await command('Page.bringToFront', {})
   const originalTheme = await evaluate("document.documentElement.dataset.theme")
@@ -298,6 +312,7 @@ try {
     })
   })()`), 'The open conversation and its selected row must both identify the native Neiwangtong peer')
   await checkMainHeader(evaluate)
+  await checkCompatibleComposer()
   await command('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] })
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.nwt-row.active')).borderLeftWidth"), '2px')
   await command('Emulation.setEmulatedMedia', { features: [] })
@@ -357,12 +372,14 @@ try {
   await until(() => evaluate("document.querySelectorAll('.emoji-grid .emo').length === 2"), 'Search did not find both Classic variations')
   await evaluate("document.querySelector('.emo').click()")
   await until(() => evaluate("document.querySelector('.nwt-chat textarea').value.length > 0 && !!document.querySelector('.emoji-grid')"), 'Picking an emoji did not preserve the open palette')
+  assert.equal(await sendVisible(), true, 'An emoji alone reveals the send button')
   await evaluate(`(() => {
     document.querySelector('.emoji-scope > button').click()
     const input = document.querySelector('.nwt-chat textarea')
     input.value = ''
     input.dispatchEvent(new Event('input', {bubbles:true}))
   })()`)
+  assert.equal(await sendVisible(), false, 'Clearing the only emoji hides the send button')
   const pasteFixture = 'iVBORw0KGgoAAAANSUhEUgAAAAcAAAAFCAIAAAAG+GGPAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAATUlEQVQImQ3IQQrAQAgDwFRjNhZhwf8/tp3jAGa6ZLXP2Ne9fgFlilK1NDpXXjXASP7PZg11eZYG4skIRXZwom5o4+CXeIRo5IAXtdAHk9ACd6BcbrIAAAAASUVORK5CYII='
   const pasteDigest = 'fba9f6bbf91bda6bba9b839ea3e1ee29'
   const pastePng = async expression => evaluate(`(() => {
@@ -388,9 +405,11 @@ try {
   assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
   await pastePng('')
   assert.equal(await until(() => evaluate(`document.querySelectorAll('.nwt-chat .attachments .attachment-card').length`), 'Pasted image did not become a draft'), 1)
+  assert.equal(await sendVisible(), true, 'An image alone reveals the send button')
   assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
   await evaluate(`document.querySelector('.nwt-chat .remove-attachment').click()`)
   assert.equal(await until(() => evaluate(`document.querySelectorAll('.nwt-chat .attachments .attachment-card').length === 0`), 'Draft remove did not clear'), true)
+  assert.equal(await sendVisible(), false, 'Removing the last image hides the send button')
   assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
   await pastePng(`input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229, bubbles: true, cancelable: true }))`)
   assert.equal((await evaluate(outgoingImages)).length, initialOutgoing)
@@ -488,6 +507,7 @@ try {
     return true
   })()`), 'The saved group was missing from recent conversations')
   await until(() => evaluate("!!document.querySelector('.nwt-chat .roster-button')"), 'The group roster button is missing')
+  await checkCompatibleComposer()
   await evaluate("document.querySelector('.nwt-chat .head .more-button').click()")
   await until(() => evaluate("document.querySelector('.nwt-chat .roster-button')?.offsetWidth > 0"), 'Group roster must be accessible through More')
   assert.equal(await evaluate("document.querySelector('.nwt-chat button[aria-label=窗口震动]') === null"), true)

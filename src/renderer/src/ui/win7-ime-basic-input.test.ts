@@ -25,7 +25,7 @@ describe('Win7 搜狗系统字体原子表情编辑器', () => {
     expect(editorSource).toContain("font-family: 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;")
     expect(composerSource).toMatch(/\.input-well\s*\{[^}]*background: var\(--bubble-peer\);/)
     expect(editorSource).toContain('background: transparent;')
-    expect(editorSource).toContain('padding: 10px 0;')
+    expect(editorSource).toContain('padding: 8px 0;')
     expect(editorSource).toContain('line-height: 24px;')
     expect(editorSource).not.toContain('PantryEmojiBlank')
     expect(editorSource).not.toContain('<textarea')

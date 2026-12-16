@@ -2,6 +2,8 @@
 import { continuesNwtText, createNwtBubbles } from '../utils/nwt-bubbles'
 import { useNwtHistory } from '../utils/use-nwt-history'
 import ChatTextActions from './ChatTextActions.vue'
+import type { SettingsView } from '../../../shared/ipc'
+import ChatCaptureButton from './ChatCaptureButton.vue'
 import ChatNudgeButton from './ChatNudgeButton.vue'
 import NwtMark from './NwtMark.vue'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -11,6 +13,7 @@ import {
   isNwtGroup,
   isKnownNwtPeer,
   nwtAvatarUrl,
+  nwtCaptureId,
   nwtKey,
   nwtNoticeText,
   type NwtMessage,
@@ -53,7 +56,7 @@ const PendingAttachments = defineAsyncComponent(() => import('./PendingAttachmen
 const NwtGroupMembers = defineAsyncComponent(() => import('./NwtGroupMembers.vue'))
 const showRoster = ref(false)
 const textActions = ref<InstanceType<typeof ChatTextActions> | null>(null)
-const props = defineProps<{ peer: NwtContact; view: NwtView; sendKey?: 'enter' | 'ctrlEnter'; historyOpen: boolean }>()
+const props = defineProps<{ peer: NwtContact; view: NwtView; settings: SettingsView | null; historyOpen: boolean }>()
 const api = window.pantry
 const emit = defineEmits<{
   read: [ip: string]
@@ -166,7 +169,7 @@ const memberSummary = computed(() => {
   return current.pendingInvitations ? status + ' · ' + tr('{0} 人待接受邀请', { 0: current.pendingInvitations }) : status
 })
 const mac = /Mac/i.test(navigator.platform)
-const sendHint = computed(() => chatEnterHint(props.sendKey, mac))
+const sendHint = computed(() => chatEnterHint(props.settings?.sendKey, mac))
 function inlineAttachment(item: PendingAttachment): boolean {
   return !item.path || (clipboardImageCap.value && item.image && item.size > 0 && item.size <= NWT_MAX_INLINE_IMAGE_BYTES)
 }
@@ -535,7 +538,7 @@ function onKey(event: KeyboardEvent): void {
     return
   }
   if (event.key !== 'Enter') return
-  const action = chatEnterAction(event, props.sendKey)
+  const action = chatEnterAction(event, props.settings?.sendKey)
   if (action === 'native') return
   event.preventDefault()
   if (action === 'send') void send()
@@ -664,7 +667,7 @@ function onKey(event: KeyboardEvent): void {
           :sending="attachmentsSending" :count="pendingAttachments.length"
           :hint="available && !attachments.selecting.value ? sendHint : undefined"
           @send="send" @tools="showFaces = false">
-          <template v-if="imageCap || fileCap || nudgeCap" #tools>
+          <template #tools>
             <button v-if="imageCap" type="button" :disabled="!available"
               @click="action(() => api.offerNwtFile(key, 'image'))">
               <PantryIcon name="image" />{{ tr(imageAction) }}
@@ -672,6 +675,7 @@ function onKey(event: KeyboardEvent): void {
             <button v-if="fileCap" type="button" :disabled="!available" @click="action(() => api.offerNwtFile(key))">
               <PantryIcon name="file" />{{ tr('发送文件') }}
             </button>
+            <ChatCaptureButton :conv-id="nwtCaptureId(view.mode, key)" :settings="settings" />
             <ChatNudgeButton v-if="nudgeCap" :online="available && peer.online" :send="() => api.nudgeNwt(key)" />
           </template>
           <template v-if="view.mode === 'native' && (group || direct?.uid)" #emoji>

@@ -102,7 +102,10 @@ const pixels = computed(() => typeof props.size === 'number' ? props.size : icon
     <g v-else-if="name === 'minus'">
       <path d="M4.5 12h15" />
     </g>
-    <g v-else-if="name === 'send-many' || name === 'send'">
+    <g v-else-if="name === 'send'" stroke-width="3">
+      <path d="M12 20V4m-7 7 7-7 7 7" />
+    </g>
+    <g v-else-if="name === 'send-many'">
       <path d="m3 10.6 17.6-7-6.5 17-3.4-7.1L3 10.6Zm7.7 2.9 6-6" />
     </g>
     <g v-else-if="name === 'smile'">
@@ -290,5 +293,10 @@ const pixels = computed(() => typeof props.size === 'number' ? props.size : icon
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.pantry-icon.spin { display: inline-block; }
+@media (prefers-reduced-motion: no-preference) {
+  .pantry-icon.spin { animation: rotate 1s linear infinite; }
+  @keyframes rotate { to { transform: rotate(360deg); } }
 }
 </style>

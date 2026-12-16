@@ -2,14 +2,18 @@ import { constants } from 'node:fs'
 import { open, type FileHandle } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { basename } from 'node:path'
+import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { NWT_MAX_INLINE_IMAGE_BYTES } from '../../../shared/nwt'
 import { sanitizeRelPath } from '../../util/sanitize'
 import { IPMSG, readIpmsg, textEncodingError } from './ipmsg'
 
+const MAX_BUFFERED_BYTES = 2 * NWT_MAX_INLINE_IMAGE_BYTES
+export type NwtAttachment = string | { name: string; bytes: Buffer }
 type OfferState = 'served' | 'expired' | 'failed' | 'declined' | 'cancelled'
 interface Share {
   ip: string
-  handle: FileHandle
+  source: FileHandle | Buffer
   size: number
   mtime: number
   timeout: NodeJS.Timeout
@@ -17,12 +21,13 @@ interface Share {
   changed: (state: OfferState) => void
 }
 
-// An offer authorizes one selected peer to fetch one already-opened regular file.
+// An offer authorizes one selected peer to fetch one opened file or in-memory screenshot.
 export class NwtPublisher {
   private server?: Server
   private ready?: Promise<void>
   private closed = false
   private shares = new Map<string, Share>()
+  private bufferedBytes = 0
   private connections = new Set<Socket>()
 
   constructor(private readonly port: number, private readonly address: string) {}
@@ -44,24 +49,37 @@ export class NwtPublisher {
     return this.ready
   }
 
-  async offer(ip: string, packet: string, path: string, utf8: boolean, changed: Share['changed']) {
+  async offer(ip: string, packet: string, attachment: NwtAttachment, utf8: boolean, changed: Share['changed']) {
     if (this.closed || this.shares.size >= 32) throw new Error('offer-limit')
-    const name = sanitizeRelPath(basename(path))
+    const name = sanitizeRelPath(basename(typeof attachment === 'string' ? attachment : attachment.name))
     if (!name || textEncodingError(name, utf8)) throw new Error('encoding')
-    const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
+    const source = typeof attachment === 'string'
+      ? await open(attachment, constants.O_RDONLY | constants.O_NONBLOCK) : attachment.bytes
     try {
-      const stat = await handle.stat()
-      if (!stat.isFile() || !Number.isSafeInteger(stat.size)) throw new Error('invalid-file')
+      let size: number, mtime: number
+      if (Buffer.isBuffer(source)) {
+        size = source.length
+        mtime = Date.now()
+      } else {
+        const stat = await source.stat()
+        if (!stat.isFile() || !Number.isSafeInteger(stat.size)) throw new Error('invalid-file')
+        size = stat.size
+        mtime = stat.mtimeMs
+      }
       if (this.closed) throw new Error('closed')
       try { await this.listen() } catch (err) { this.ready = undefined; throw err }
-      if (this.closed || this.shares.size >= 32) throw new Error('offer-limit')
+      if (this.closed || this.shares.size >= 32 || this.shares.has(packet)) throw new Error('offer-limit')
+      if (Buffer.isBuffer(source)) {
+        if (this.bufferedBytes + size > MAX_BUFFERED_BYTES) throw new Error('offer-limit')
+        this.bufferedBytes += size
+      }
       const timeout = setTimeout(() => this.remove(packet, 'expired'), 10 * 60 * 1000)
       timeout.unref()
-      this.shares.set(packet, { ip, handle, size: stat.size, mtime: stat.mtimeMs, timeout, changed })
-      const extension = '0:' + name.replace(/:/g, '::') + ':' + stat.size.toString(16) + ':' + Math.floor(stat.mtimeMs / 1000).toString(16) + ':1:\x07'
-      return { name, size: stat.size, extension }
+      this.shares.set(packet, { ip, source, size, mtime, timeout, changed })
+      const extension = '0:' + name.replace(/:/g, '::') + ':' + size.toString(16) + ':' + Math.floor(mtime / 1000).toString(16) + ':1:\x07'
+      return { name, size, extension }
     } catch (err) {
-      await handle.close()
+      if (!Buffer.isBuffer(source)) await source.close()
       throw err
     }
   }
@@ -72,7 +90,8 @@ export class NwtPublisher {
     this.shares.delete(packet)
     clearTimeout(share.timeout)
     share.socket?.destroy()
-    void share.handle.close().catch(() => {})
+    if (Buffer.isBuffer(share.source)) this.bufferedBytes -= share.size
+    else void share.source.close().catch(() => {})
     share.changed(state)
   }
 
@@ -114,13 +133,17 @@ export class NwtPublisher {
 
   private async serve(packet: string, share: Share, socket: Socket, offset: number): Promise<void> {
     try {
-      const stat = await share.handle.stat()
-      if (stat.size !== share.size || stat.mtimeMs !== share.mtime) throw new Error('changed-file')
+      const { source } = share
+      if (!Buffer.isBuffer(source)) {
+        const stat = await source.stat()
+        if (stat.size !== share.size || stat.mtimeMs !== share.mtime) throw new Error('changed-file')
+      }
       if (offset === share.size) await new Promise<void>((resolve, reject) => {
         socket.once('close', () => reject(new Error('closed')))
         socket.end(resolve)
       })
-      else await pipeline(share.handle.createReadStream({ start: offset, end: share.size - 1, autoClose: false }), socket)
+      else await pipeline(Buffer.isBuffer(source) ? Readable.from(source.subarray(offset))
+        : source.createReadStream({ start: offset, end: share.size - 1, autoClose: false }), socket)
       this.remove(packet, 'served')
     } catch { this.remove(packet, 'failed') }
   }

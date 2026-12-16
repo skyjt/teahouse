@@ -4,11 +4,12 @@ import { createSocket, type Socket } from 'node:dgram'
 import { isIPv4 } from 'node:net'
 import { basename } from 'node:path'
 import { activeLanInterfaces, lanSubnets, onLan, type LanInterface, type LanSubnet } from './lan'
-import type { NwtEnableIssue, NwtMessage, NwtNotice, NwtPeer, NwtResult, NwtView } from '../../../shared/nwt'
+import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
+import { NWT_MAX_INLINE_IMAGE_BYTES, type NwtEnableIssue, type NwtMessage, type NwtNotice, type NwtPeer, type NwtResult, type NwtView } from '../../../shared/nwt'
 import { senderFeedback, vendorNotice } from './feedback'
 import { downloadOfferedFile, inspectFileOffers } from './files'
 import { consumeNudgeLimit } from '../../services/nudge-limit'
-import { NwtPublisher } from './publisher'
+import { NwtPublisher, type NwtAttachment } from './publisher'
 import { IPMSG, IPMSG_PORT, readIpmsg, textEncodingError, writeIpmsg, type IpmsgPacket } from './ipmsg'
 import { nativePresenceId, NWT_DISCOVERY_PORT } from './native-discovery'
 
@@ -438,7 +439,26 @@ export class NwtSession {
     return this.sendMessage(ip, text, this.number())
   }
 
-  async offerFile(ip: unknown, path: string): Promise<NwtResult> {
+  canSendImage(target: unknown): boolean {
+    return this.listening && validNwtTarget(target) && this.canContact(target) &&
+      this.peers.get(target)?.online === true && !this.isNativeOnly(target)
+  }
+
+  async offerImageBytes(target: unknown, value: unknown): Promise<NwtResult> {
+    if (!this.canSendImage(target)) return 'file-unavailable'
+    if (!(value instanceof ArrayBuffer) || !value.byteLength || value.byteLength > NWT_MAX_INLINE_IMAGE_BYTES) return 'image-unavailable'
+    const bytes = new Uint8Array(value)
+    const meta = inspectImageMetadata(bytes)
+    if (!isInlineImageMetadata(meta) || meta.format !== 'png' || meta.animated) return 'image-unavailable'
+    // IP Messenger serves screenshots as one-time file attachments. Keep a private copy until pickup.
+    return this.offerAttachment(target, { name: `screenshot-${Date.now()}.png`, bytes: Buffer.from(bytes) })
+  }
+
+  offerFile(ip: unknown, path: string): Promise<NwtResult> {
+    return this.offerAttachment(ip, path)
+  }
+
+  private async offerAttachment(ip: unknown, attachment: NwtAttachment): Promise<NwtResult> {
     if (!this.listening) return 'disabled'
     if (this.isNativeOnly(ip)) return 'native-only'
     if (!validNwtTarget(ip) || !this.canContact(ip)) return 'invalid-target'
@@ -446,16 +466,18 @@ export class NwtSession {
     const number = this.number()
     const id = `out/${ip}/${number}`
     try {
-      const { name, size, extension } = await publisher.offer(ip, number, path, this.utf8.has(ip), state => {
+      const { name, size, extension } = await publisher.offer(ip, number, attachment, this.utf8.has(ip), state => {
         const message = this.messages.find(m => m.id === id)
         if (message?.file) { message.file.state = state; this.opts.history?.()?.update(message); this.opts.changed() }
       })
       if (!this.listening || this.publisher !== publisher || !this.canContact(ip)) { publisher.remove(number, 'expired'); return 'disabled' }
       if (this.isNativeOnly(ip)) { publisher.remove(number, 'expired'); return 'native-only' }
+      if (typeof attachment !== 'string' && !this.canSendImage(ip)) { publisher.remove(number, 'expired'); return 'file-unavailable' }
       const result = await this.sendMessage(ip, '', number, { name, size, state: 'waiting' }, extension)
       if (result !== 'ok') publisher.remove(number, 'failed')
       return result
     } catch (e) {
+      publisher.remove(number, 'failed')
       if (e instanceof Error && e.message === 'encoding') return 'encoding'
       if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') return 'file-port-busy'
       if (e instanceof Error && e.message === 'offer-limit') return 'offer-limit'

@@ -278,7 +278,7 @@ onMounted(() => renderValue(props.modelValue))
   overflow-y: auto;
   border: none;
   outline: none;
-  padding: 10px 0;
+  padding: 8px 0;
   font-family: 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
   font-size: 16px;
   line-height: 24px;

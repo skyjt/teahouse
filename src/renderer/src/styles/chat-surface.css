@@ -153,7 +153,7 @@
 
 /* 首行在微软雅黑下保留顶部空隙。文本和 emoji 镜像需完全对齐（决议 #61）。 */
 .input, .input-mirror {
-  padding: 10px 0;
+  padding: 8px 0;
   color: var(--text-1);
   font-size: 16px;
   line-height: 24px;

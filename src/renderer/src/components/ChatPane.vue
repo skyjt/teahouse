@@ -4,7 +4,6 @@ import ChatNudgeButton from './ChatNudgeButton.vue'
 import { chatTextSurface, selectedChatText } from '../utils/chat-selection'
 import PresenceDot from './PresenceDot.vue'
 import { tr } from '../utils/i18n'
-import { captureShortcutHint } from '../utils/shortcut-label'
 import type { ScreenState, ScreenAvailability } from '../../../shared/remote-view'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { usePeersStore } from '../stores/peers'
@@ -54,6 +53,7 @@ import PantryIcon from './PantryIcon.vue'
 import ChatNavigation from './ChatNavigation.vue'
 import { usePendingAttachments, type PendingAttachment } from '../utils/pending-attachments'
 import { useChatFileDrop } from '../utils/chat-file-drop'
+import ChatCaptureButton from './ChatCaptureButton.vue'
 import ChatComposer from './ChatComposer.vue'
 import { chatEnterAction, chatEnterHint } from '../utils/chat-enter'
 import { useChatScroll } from '../utils/use-chat-scroll'
@@ -302,7 +302,6 @@ const inputPlaceholder = computed(() => {
   if (!canSend.value) return tr('你已不在该讨论组，无法发言')
   return tr('输入消息…')
 })
-const captureHint = computed(() => captureShortcutHint(settings.value, isMac))
 const sendKeyHint = computed(() => chatEnterHint(settings.value?.sendKey, isMac))
 const draftEmojiParts = computed(() => splitEmojiText(draft.value))
 // Win7 由系统字体 contenteditable 直接承载 Twemoji 原子节点，不再启用 textarea 镜像（决议 #262）。
@@ -527,10 +526,6 @@ async function savePeerProfileRemark(): Promise<void> {
   } finally {
     peerProfileSaving.value = false
   }
-}
-
-function window_startCapture(): void {
-  if (chatStore.activeConvId) void window.pantry.startCapture(chatStore.activeConvId)
 }
 
 async function sendStickerById(stickerId: string): Promise<void> {
@@ -1509,9 +1504,7 @@ async function sendDropped(paths: string[]): Promise<void> {
           <button type="button" :title="mediaDisabledReason" :disabled="!canSendMedia" @click="sendFiles(true)">
             <PantryIcon name="folder" />{{ tr('发送文件夹') }}
           </button>
-          <button type="button" :title="captureHint" @click="window_startCapture">
-            <PantryIcon name="scissors" />{{ tr('截图') }}
-          </button>
+          <ChatCaptureButton :conv-id="chatStore.activeConvId" :settings="settings" />
           <button type="button" :title="canSendPk ? undefined : pkDisabledReason" :disabled="!canSendPk" @click="sendPk('rps')">
             <PantryIcon name="pk-rps" />{{ tr('猜拳') }}
           </button>

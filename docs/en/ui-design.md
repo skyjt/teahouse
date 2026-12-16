@@ -4,8 +4,8 @@
 
 | Field | Value |
 |---|---|
-| Current design | v2.10 · v0.84.0 Main window header, chat and contact search |
-| Date | 2026-12-15 |
+| Current design | v2.11 · v0.85.0 Screenshots in compatible chats and the message composer |
+| Date | 2026-12-16 |
 | Main-window model | Three columns with Chat, Contacts, and File Cabinet tabs |
 | Authority | [ui-design.md](../ui-design.md) is the canonical UI and interaction record |
 
@@ -149,7 +149,11 @@ Compatible chats keep their source mark and show a group or other distinguishing
 
 ### 5.3 Composer
 
-Use **+** to the left of the message box to open message tools. Regular chats offer pictures, files, folders, screenshots, games and private-chat nudges. Compatible chats offer tools according to the protocol, chat type and peer capabilities. On the right, the smiley opens emoji and the paper plane sends the message. The send button shows the attachment count or sending status when relevant. Hover or focus it to check the current shortcut.
+Use **+** to the left of the message box to open message tools. Regular chats offer pictures, files, folders, screenshots, games and private-chat nudges. Compatible chats offer tools according to the protocol, chat type and peer capabilities. The smiley sits outside the message box on the right. A gray send arrow appears inside the box when the draft contains text, an emoji or an attachment. Whitespace alone keeps it hidden. An enabled arrow lights up on hover or keyboard focus. A progress indicator replaces the arrow while sending attachments. Multiple attachments show a count in the preview area. Hover over the send button or focus it to check the current shortcut.
+
+The single-line box is 40px tall by default. The 40px plus and smiley buttons sit 8px outside its left and right edges. The 30px send button sits 5px inside its right edge. All three buttons have 44px hit areas. The box has fully rounded ends for one line and a 16px corner radius for multiple lines. In multiline mode the buttons align with the last line.
+
+Regular and compatible chats share **+ → Screenshot**. A capture started from a chat shows only that recipient when available. Enter sends to that chat. When sending is unavailable, Enter copies and Save remains available. A global capture defaults to copying and allows sending to a selected online recipient. Native Neiwangtong chats send inline pictures. IP Messenger / FeiQ chats send PNG attachments.
 
 The message box grows as text wraps and shrinks when you delete or send it. Drag its top edge or focus the divider and press Up or Down to set a minimum height. Only manual adjustments are saved on this computer.
 
@@ -386,6 +390,7 @@ The 26px navigation rail icons and the File cabinet view share the same drawer a
 
 ## 10. Change record
 
+- 2026-12-16 v2.11, application **0.85.0**. Compatible chats now offer screenshots in the plus menu. The smiley sits outside the message box. The send arrow appears for drafts with content and lights up on hover or keyboard focus.
 - 2026-12-15 v2.10, application **0.84.0**. Windows and Linux share one header row. Updated the composer, avatar shapes and receipt placement. Enter opens the highlighted contact in search results.
 - 2026-12-15 v2.09, application **0.83.1**. Added a 1px gray border to the main and Settings windows on Linux. Fixed the border and maximize button sometimes failing to update after restoring the window.
 - 2026-12-14 v2.08, application **0.83.0**. Added direct delivery and progress for native Neiwangtong private files, restored compatibility notifications and tray counts, and adjusted image receipts and built-in avatar spacing.
