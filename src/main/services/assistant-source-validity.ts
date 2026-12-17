@@ -7,6 +7,13 @@ const current = /现在|目前|最新|最后|最终|后来|改到|改成|改为|
 const time = /今天|明天|后天|今[晚早]|明[晚早]|[上下本这]周|(?:周|星期|礼拜)[一二三四五六日天]|上午|下午|晚上|中午|[一二两三四五六七八九十\d](?:点|时|日|号)|\d:\d\d/
 const place = /地点|位置|地址|楼|会议室|会场/
 
+// 问「星河的预算」时，不能因为少写了“项目”就采用其他项目的批复金额。
+function budgetSubject(body: string): string | undefined {
+  const name = /(?:^|[\s,。「“"])([\p{L}\d_-]{2,24}?)[」”"]?的?(?:预算|经费)/u.exec(body)?.[1]
+  if (!name || /审批|批复|批准|实际|申请|总共|今年|明年|上次|本次|多少|什么|项目|工程|目前|确认|最新|我们|相关|具体|没有/.test(name)) return
+  return name
+}
+
 // 只把有明确指向的「正式发布」「测试环境」等当作环境，不能从「测试进度」推断部署环境。
 export function sourceTopic(text: string) {
   const value = text.normalize('NFKC').toLowerCase().replace(/([a-z0-9])\s+(?=项目|工程)/g, '$1')
@@ -18,7 +25,7 @@ export function sourceTopic(text: string) {
   const activity = /联调|开会|会议(?!室)|例会|评审|培训|验收|演示|上线|发布会?|面试|开工|复盘|部署|聚餐/.exec(body)
   const prefix = activity && /[\p{L}\d_-]{1,24}$/u.exec(body.slice(0, activity.index).replace(/(?:项目|工程)的?|取消/g, ' '))?.[0]
   return {
-    project: names.length === 1 ? names[0] : undefined,
+    project: names.length ? (names.length === 1 ? names[0] : undefined) : budgetSubject(body),
     environment: production === test ? undefined : production ? 'production' : 'test',
     ambiguous: names.length > 1 || (production && test),
     activity: activity?.[0],
@@ -28,7 +35,10 @@ export function sourceTopic(text: string) {
 type Topic = ReturnType<typeof sourceTopic>
 
 export function topicConflicts(a: Topic, b: Topic): boolean {
-  return !!(a.project && b.project && a.project !== b.project) ||
+  function sameProject(name: string, other: string) {
+    return name === other || name === other + '项目' || name === other + '工程'
+  }
+  return !!(a.project && b.project && !sameProject(a.project, b.project) && !sameProject(b.project, a.project)) ||
     !!(a.environment && b.environment && a.environment !== b.environment)
 }
 

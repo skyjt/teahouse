@@ -513,7 +513,7 @@ The pony in the rail and desktop settings use the same configuration. The overvi
 - Chat bubbles provide recaps, suggested replies and plain draft editing. Only verified batches of unread text qualify for an unread recap. Otherwise, show recent messages with the time range. Users can check the original messages and undo draft edits.
 - Content search covers a selection of local Teahouse records. The current window holds the question history. Exclusion, recall or disabling the assistant invalidates affected results.
 - For open questions, send the question, recent conversation and read-only tool descriptions first. The model can adjust search terms, time and channels after a tool returns. The client enforces scope on every query. Briefs, tasks and in-chat actions retain their existing entry points.
-- Check incoming direct messages by local date or time. Include Neiwangtong and IP Messenger / FeiQ when no single chat is selected. Both modes appear in exclusions. The model receives aggregate counts. The client shows times, filters, channel counts and requested sender lists from local data. Failed checks cannot establish that a message is missing.
+- Check incoming, outgoing and unread messages by local date or time. All-chat counts include Neiwangtong and IP Messenger / FeiQ direct chats and locally known Neiwangtong groups. The model receives aggregates. The client checks counts, rankings, differences and names locally. Never infer individual unread messages from a badge count. Recheck the current scope on follow-up questions.
 
 ### Reply and recap improvements in the second iteration
 

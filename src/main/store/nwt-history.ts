@@ -42,8 +42,17 @@ END`
 const fileName = "json_extract(payload, '$.file.name')"
 
 type InboxPeer = { mode: NwtMode; key: string; name: string }
-type NwtInboxRow = InboxPeer & { count: number }
-type InboxFilter = { keyword?: string; kind?: 'text' | 'image' | 'file' }
+type NwtInboxRow = InboxPeer & { count: number; group?: string; author?: string }
+type InboxFilter = {
+  keyword?: string
+  kind?: 'text' | 'image' | 'file'
+  mode?: NwtMode
+  scope?: 'direct' | 'group'
+  direction?: 'received' | 'sent'
+  unread?: boolean
+  unreadTotal?: boolean
+  sender?: string
+}
 const profileName = `CASE WHEN json_valid(c.profile) THEN
   CASE WHEN json_type(c.profile,'$.name')='text' THEN nullif(trim(json_extract(c.profile,'$.name')), '') END
 END`
@@ -59,7 +68,11 @@ function isDirectPeer({ mode, key }: InboxPeer): boolean {
   return (mode === 'native' || mode === 'ipmsg') && (isIPv4(key) || (mode === 'native' && /^nwt:[0-9a-f]{32}$/.test(key)))
 }
 
-/** 排除页按需列出两种模式的私聊。先用会话索引去重，只有缺少姓名才倒查实收记录。 */
+// 群聊只接受有本机群资料的原生会话，排除页和统计共用同一范围。
+const knownGroup = `c.mode='native' AND c.key GLOB 'group:*' AND CASE WHEN json_valid(c.profile) THEN
+  json_extract(c.profile,'$.kind')='group' AND c.key='group:'||json_extract(c.profile,'$.id') END`
+
+/** 排除页按需列出两种模式的私聊和原生群。先用会话索引去重，只有缺少姓名才倒查实收记录。 */
 export function nwtInboxContacts(db: AppDatabase): { id: string; name: string }[] {
   const rows = db.prepare<[], InboxPeer>(`
     WITH history AS (
@@ -72,13 +85,41 @@ export function nwtInboxContacts(db: AppDatabase): { id: string; name: string }[
       ORDER BY seq DESC LIMIT 1
     ), '') AS name
     FROM history h LEFT JOIN nwt_contacts c ON c.mode=h.mode AND c.key=h.key
+    UNION ALL
+    SELECT c.mode, c.key, coalesce(${profileName}, '') FROM nwt_contacts c WHERE ${knownGroup}
+      AND EXISTS (SELECT 1 FROM nwt_messages WHERE mode=c.mode AND conversation=c.key)
   `).all()
-  return rows.filter(isDirectPeer).map(({ mode, key, name }) => ({ id: nwtCaptureId(mode, key), name }))
+  return rows.filter(row => row.key.startsWith('group:') || isDirectPeer(row))
+    .map(({ mode, key, name }) => ({ id: nwtCaptureId(mode, key), name }))
 }
 
-/** 核对本地时间区间内的实收私聊。移出最近会话、免打扰和已读均不改变收信历史。 */
+// 按联系人游标和入库序号核对未读，不能按消息时间推测是否读过。
+// 已隐藏会话只从未读角标移除，仍属于完整的收发历史。
 export function nwtInbox(db: AppDatabase, start: number, end: number, filter: InboxFilter = {}): NwtInboxRow[] {
-  const params: Record<string, string | number> = { start, end }
+  const group = filter.scope === 'group'
+  const sent = filter.direction === 'sent'
+  const unread = filter.unread || filter.unreadTotal
+  if ((sent && unread) || (group && filter.mode === 'ipmsg')) throw new Error('parameters')
+  const params: Record<string, string | number> = {}
+  const where = [
+    sent ? 'received=0' : 'received=1',
+    group ? "conversation GLOB 'group:*' AND nwt_messages.mode='native'" : "conversation NOT GLOB 'group:*'"
+  ]
+  if (filter.mode) {
+    params.mode = filter.mode
+    where.push('nwt_messages.mode=@mode')
+  }
+  if (unread) where.push('reader.hidden=0 AND seq>reader.read_seq')
+  if (!filter.unreadTotal) {
+    Object.assign(params, { start, end })
+    where.push(`${nwtInboxTimeV23} >= @start AND ${nwtInboxTimeV23} < @end`)
+  }
+  const badge = filter.unreadTotal && !filter.kind && !filter.keyword && !(group && filter.sender)
+  const byAuthor = group && !sent && (!filter.unreadTotal || !!filter.sender)
+  const outgoingRecord = `id<>'' AND json_type(payload,'$.at')='integer'
+    AND json_extract(payload,'$.state') IN ('sent','acknowledged') AND json_extract(payload,'$.notice') IS NULL`
+  if (!badge) where.push(`CASE WHEN json_valid(payload) THEN ${sent ? outgoingRecord : incomingRecord} END`)
+
   const conditions: string[] = []
   if (filter.kind === 'image') conditions.push(hasImage)
   if (filter.kind === 'file') conditions.push(`${fileName} IS NOT NULL`)
@@ -87,26 +128,31 @@ export function nwtInbox(db: AppDatabase, start: number, end: number, filter: In
     conditions.push(matchTerms(`coalesce(${fileName}, ${visibleText})`, [filter.keyword], params))
   }
   // 只筛选计数，缺档的无署名文件仍可沿用同一时段其他实收消息的署名。
+  // 群内优先用发言人 UID 分开同名成员，不能把群资料里的群名当成发言人。
+  const author = `coalesce('nwt:'||nullif(json_extract(payload,'$.senderUid'),''),conversation||':'||coalesce(${senderName},''))`
+  // 全部未读从各会话的游标向后查，避免扫描已读历史。有日期时保留时间索引。
+  const source = filter.unreadTotal ? 'nwt_contacts reader CROSS JOIN nwt_messages'
+    : unread ? 'nwt_messages JOIN nwt_contacts reader' : 'nwt_messages'
+  if (unread) where.push('reader.mode=nwt_messages.mode AND reader.key=conversation')
   const rows = db.prepare<typeof params, NwtInboxRow>(`
-    WITH incoming AS (
-      SELECT mode, conversation AS key, seq, ${nwtInboxTimeV23} AS at, ${senderName} AS sender,
+    WITH records AS (
+      SELECT nwt_messages.mode, conversation AS key, seq, ${badge ? 'NULL' : nwtInboxTimeV23} AS at,
+        ${sent || badge ? 'NULL' : senderName} AS sender, ${byAuthor ? author : 'NULL'} AS author,
         ${conditions.join(' AND ') || '1'} AS matched
-      FROM nwt_messages
-      WHERE received=1 AND conversation NOT GLOB 'group:*'
-        AND ${nwtInboxTimeV23} >= @start AND ${nwtInboxTimeV23} < @end
-        AND ${incomingRecord}
+      FROM ${source} WHERE ${where.join(' AND ')}
     ), ranked AS (
-      SELECT mode, key, sender, row_number() OVER peer AS position, count(*) FILTER (WHERE matched) OVER peer AS count
-      FROM incoming WINDOW peer AS (
-        PARTITION BY mode,key ORDER BY sender IS NULL, at DESC, seq DESC
+      SELECT mode, key, sender, author, row_number() OVER peer AS position, count(*) FILTER (WHERE matched) OVER peer AS count
+      FROM records WINDOW peer AS (
+        PARTITION BY mode,key,author ORDER BY sender IS NULL, at DESC, seq DESC
         ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
       )
     )
-    SELECT r.mode, r.key, r.count, coalesce(${profileName}, r.sender, '') AS name
+    SELECT r.mode, r.key, r.count, ${byAuthor ? "coalesce(r.sender, '')" : `coalesce(${profileName}, r.sender, '')`} AS name
+      ${group ? `, coalesce(${profileName}, '') AS "group"` : ''}${byAuthor ? ', r.author' : ''}
     FROM ranked r LEFT JOIN nwt_contacts c ON c.mode=r.mode AND c.key=r.key
-    WHERE r.position=1 AND r.count>0
+    WHERE r.position=1 AND r.count>0 ${group ? 'AND ' + knownGroup : ''}
   `).all(params)
-  return rows.filter(isDirectPeer)
+  return group ? rows : rows.filter(isDirectPeer)
 }
 
 /** The protocol sessions keep a short working set. History and read cursors belong to the user profile. */

@@ -1,6 +1,6 @@
 import {
   assistantNeedsTrust, isSourceRef, type AssistantAnswer, type AssistantEndpoint, type AssistantFollowUp, type AssistantHabit, type AssistantHabitRequest,
-  type AssistantMemory, type AssistantPatch, type AssistantRequest, type AssistantResult, type AssistantServiceAddress, type AssistantSettings, type AssistantTodo, type PersonalStyle
+  type AssistantMemory, type AssistantPatch, type AssistantResult, type AssistantServiceAddress, type AssistantSettings, type AssistantTodo, type PersonalStyle
 } from '../../shared/assistant'
 import type { MessageView } from '../../shared/ipc'
 import { AssistantConfig, normalizeEndpoint, normalizeServiceAddress, validateKey } from '../store/assistant-config'
@@ -21,7 +21,7 @@ import { workAnswer, workQuery } from './assistant-work'
 import { briefAnswer } from './assistant-brief'
 import type { BriefModels } from './assistant-brief-links'
 import { briefQuery } from './assistant-brief-query'
-import { needsCitations } from './assistant-citations'
+import { AssistantQueryState } from './assistant-query-state'
 import { mergeMatches, taskAnswer, taskPrompt, validateTask } from './assistant-tasks'
 import { embedTexts, generateText, listModels } from './assistant-transport'
 
@@ -53,21 +53,6 @@ export function assistantFailure(e: unknown): AssistantResult<never> {
   return { ok: false, error: e.message }
 }
 
-// 只沿用连续短追问前的查找词。本轮的会话范围和排除名单仍然生效，旧回答不能充当聊天来源。
-function lookupRequest(req: AssistantRequest): AssistantRequest {
-  if (req.task !== 'ask' || !req.history?.length) return req
-  const follow = /^(?:(?:那|所以|具体|是|到底)[，, ]*)*(?:在哪[儿里]?|哪[儿里]|地点|时间|几点(?:钟)?|哪天|什么时候|谁(?:发|说)的|谁发给我的|原话|原文|出处|where|when|who (?:said|sent) (?:it|that))(?:呢|啊|是啥|是什么)?[?？。!！]*$/i
-  if (!follow.test(req.text!.trim())) return req
-  for (let i = req.history.length - 2; i >= 0; i -= 2) {
-    const text = req.history[i].content.trim()
-    if (follow.test(text)) continue
-    const prior = { ...req, text }
-    if (needsCitations(prior)) return prior
-    break
-  }
-  return req
-}
-
 interface RequestState {
   controller: AbortController
   conversations: Set<string>
@@ -77,6 +62,7 @@ interface RequestState {
 }
 
 export class AssistantService {
+  private readonly queries = new AssistantQueryState()
   private readonly unread: AssistantUnread
   private readonly vectors = new AssistantEmbeddingCache()
   private readonly embeddingRetry = new AssistantEmbeddingRetry()
@@ -255,6 +241,7 @@ export class AssistantService {
   }
 
   cancelAll(owner?: number): void {
+    this.queries.clear(owner)
     for (const [key, op] of this.requests) {
       if (owner === undefined || key.startsWith(owner + ':')) op.controller.abort()
     }
@@ -381,11 +368,14 @@ export class AssistantService {
       let unreadCount: number | undefined
       if (context && req.task === 'ask' && needsHistory(req)) {
         state.searching = true
+        const follow = this.queries.begin(owner, self, req)
+        const originalQuestion = follow.search?.query ?? req.text!
         return runHistoryAgent({
-          req, context, name, selfName: this.deps.selfName(), model: { ...chatOptions, timeoutMs }, excluded: this.excluded,
+          follow,
+          req, context, name, selfName: this.deps.selfName(), model: { ...chatOptions, timeoutMs: 30_000 }, excluded: this.excluded,
           search: async (query, range) => {
-            const lookup = query ? { ...req, text: query } : lookupRequest(req)
-            const { matches, candidates } = context.search(lookup, excluded, remembered, range)
+            const lookup = query ? { ...req, text: query } : req
+            const { matches, candidates } = context.search(lookup, excluded, remembered, range, originalQuestion, !!embedding)
             let found = matches
             let search: AssistantAnswer['search'] = matches.length || candidates.length ? 'keyword' : 'none'
             for (const row of matches) conversations.add(row.convId)
@@ -393,9 +383,9 @@ export class AssistantService {
             const singleMatch = candidates.length === 1 && matches.length === 1 && candidates[0].msgId === matches[0].msgId
             if (embedding && candidates.length && !singleMatch) {
               for (const row of candidates) conversations.add(row.convId)
-              const vectors = await this.embed(signal, embedding, self, lookup.text!, candidates)
+              const vectors = await this.embed(signal, embedding, self, originalQuestion, candidates)
               if (vectors.length) {
-                found = context.completeMatches(lookup, matches, mergeMatches(matches, candidates, vectors), range)
+                found = context.completeMatches(lookup, matches, mergeMatches(matches, candidates, vectors), range, originalQuestion)
                 search = 'hybrid'
               }
             }

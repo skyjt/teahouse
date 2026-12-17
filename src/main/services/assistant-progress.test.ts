@@ -36,6 +36,13 @@ describe('沿原话核实沟通进展', () => {
     expect(JSON.stringify(completed)).not.toMatch(/node-|authorId|addressed|replyTo/)
   })
 
+  it('盘点保留真实承诺的进展，排除告知快递单号的消息和来源', () => {
+    const notice = { ...msg(4, '我发你的快递单号是YT923456，别忘记取件。', 'self'), convId: 'single:lin' }
+    const answer = progressAnswer('promised', [question, promise, handoff, notice])
+    expect(answer.points).toMatchObject([{ progress: 'taken', origin: { msgId: promise.msgId } }])
+    expect(answer.sources.map(s => s.msgId)).toEqual([question.msgId, promise.msgId, handoff.msgId])
+  })
+
   it('引用早先的问题只改对应的一件，按入库顺序处理后来接手、撤销', () => {
     const withdrawn = msg(6, '不用打印了。', 'chen', 1)
     const rows = [handoff, question, other, promise, withdrawn]

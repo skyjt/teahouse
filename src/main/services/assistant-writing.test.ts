@@ -14,6 +14,13 @@ function suggestions(values: string[], rows: Evidence[] = [question]) {
 }
 
 describe('回复候选的依据', () => {
+  it('提及发过的单号或提交过的材料也需要本人原话作依据', () => {
+    for (const text of ['我发你的快递单号是YT923456。', '我提交的材料是新版。']) {
+      expect(groundedReply(text, [])).toBe(false)
+      expect(groundedReply(text, [text])).toBe(true)
+    }
+  })
+
   it.each(['我明天提交材料。', '下午三点前发给你。', '我会按时交付。', '清单发你了。', '验收清单已提交。', '好的，我来负责。'])(
     '不替本人作出交付保证或宣称已完成 %s', text => expect(groundedReply(text, [])).toBe(false)
   )

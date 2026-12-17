@@ -8,7 +8,7 @@ import { nwtInbox } from '../store/nwt-history'
 import { fileNameSqlV20, matchTerms } from '../store/search-text'
 import { IMAGE_FILE_EXTENSIONS } from '../../shared/media'
 import type { InboxQuery } from './assistant-inbox'
-import { literalScore, retrievalHints } from './assistant-retrieval'
+import { hasTopic, literalScore, retrievalHints, searchLimits, semanticSample } from './assistant-retrieval'
 import { messageIntent } from './assistant-intent'
 
 type Incoming = Pick<MessageView, 'convId' | 'id' | 'kind' | 'isMine' | 'status'>
@@ -123,7 +123,7 @@ export function localDay(question: string): [number, number] | undefined {
 
 // 指定查找对象时，只用有命中的会话补上下文。开放式聊天问题才允许在没有命中时扩展语义候选。
 const lookup = /帮我查(?:找|询|一下)?|查找|查询|查一下|搜一下|搜索|发过|谁发(?:给我|[了过的])?|谁说[了过的]?|发给我|who sent|\b(?:find|search)\b/gi
-const chatQuestion = /聊天|消息|群里|群聊|同事|回顾|待办|未读|下文|联调|开通了吗|能登录吗|谁负责|chat history|messages?\b|in the (?:group|chat)/i
+const chatQuestion = /聊天|消息|群里|群聊|同事|大家(?:怎么)?说|回顾|待办|未读|下文|联调|开通了吗|能登录吗|谁负责|chat history|messages?\b|in the (?:group|chat)/i
 
 export function asksAboutSchedule(question: string): boolean {
   return /(?:联调|接口对接|联合调试|接口联测|评审会|验收会|组会|周会|培训|例会).{0,24}(?:几点|哪天|在哪[儿里]?|定在|改到|改期|取消了吗)|(?:正式|生产|线上|测试)环境.{0,20}(?:什么时候|几点|哪天|改到)/.test(question)
@@ -171,24 +171,45 @@ export interface InboxEntry {
   channel: 'tea' | NwtMode
   name: string
   count: number
+  /** 区分同名联系人和同名群。仅本机统计使用，不能放入模型的工具结果。 */
+  id?: string
+  groupId?: string
+  group?: string
 }
 
 export class AssistantContext {
   constructor(private readonly db: AppDatabase, private readonly nameOf: (id: string) => string, private readonly selfId: string) {}
 
-  // 按收件时间和方向核对整天的记录。与内容查找、未读批次分开，结果不含正文和消息 ID。
+  // 统计与正文检索分开。选中会话时，即使请求全部来源也只能读取该茶话间会话。
   inbox(query: InboxQuery, convId: string | undefined, excluded: ReadonlySet<string>): InboxEntry[] {
-    const { start, end, source, keyword, kind } = query
-    if (convId && (!convId.startsWith('single:') || (source !== 'tea' && source !== 'all'))) throw new Error('excluded')
+    const { start, end, source, keyword, kind, unreadTotal } = query
+    const group = query.scope === 'group'
+    const sent = query.direction === 'sent'
+    const unread = query.unread || unreadTotal
+    const byGroup = group && (sent || unreadTotal)
+    if (convId && (excluded.has(convId) || !convId.startsWith(group ? 'group:' : 'single:') ||
+        (source !== 'tea' && source !== 'all'))) throw new Error('excluded')
+    if ((unread && sent) || (group && source === 'ipmsg')) throw new Error('parameters')
     const entries: InboxEntry[] = []
     const normalize = (s: string) => s.normalize('NFKC').replace(/\s/g, '').toLowerCase()
     const sender = query.sender && normalize(query.sender)
     if (source === 'all' || source === 'tea') {
-      const params: Record<string, string | number> = { start, end, self: this.selfId, excluded: JSON.stringify([...excluded]) }
-      const where: string[] = []
+      const params: Record<string, string | number> = { type: group ? 'group' : 'single', excluded: JSON.stringify([...excluded]) }
+      const where = ['c.type=@type', 'c.id NOT IN (SELECT value FROM json_each(@excluded))']
       if (convId) {
         params.convId = convId
-        where.push('m.conv_id=@convId')
+        where.push('c.id=@convId')
+      }
+      if (unread) where.push('c.unread>0')
+      const badge = unreadTotal && !kind && !keyword && !(group && sender)
+      if (!badge) {
+        params.self = this.selfId
+        where.push("m.status='sent' AND m.status<>'recalled' AND m.kind<>'system'",
+          sent ? 'm.is_mine=1 AND m.sender_id=@self' : 'm.is_mine=0 AND m.sender_id<>@self')
+        if (!unreadTotal) {
+          Object.assign(params, { start, end })
+          where.push('m.ts>=@start AND m.ts<@end')
+        }
       }
       if (kind === 'image') {
         const imageFile = IMAGE_FILE_EXTENSIONS.map(ext => `${fileNameSqlV20} LIKE '%${ext}'`).join(' OR ')
@@ -201,27 +222,47 @@ export class AssistantContext {
         const text = `CASE WHEN m.kind IN ('file','image') THEN ${fileNameSqlV20} WHEN m.kind='text' THEN m.content END`
         where.push(matchTerms(text, [keyword], params))
       }
-      const rows = this.db.prepare(`SELECT c.peer_or_group_id AS id, p.nick, p.remark, count(*) AS count
-        FROM messages m JOIN conversations c ON c.id=m.conv_id
-        LEFT JOIN peers p ON p.node_id=c.peer_or_group_id
-        WHERE m.ts>=@start AND m.ts<@end AND m.status='sent' AND m.status<>'recalled'
-          AND c.type='single' AND m.is_mine=0 AND m.sender_id<>@self AND m.kind<>'system'
-          AND m.conv_id NOT IN (SELECT value FROM json_each(@excluded))
-          ${where.length ? 'AND ' + where.join(' AND ') : ''}
-        GROUP BY c.id`)
-        .all(params) as
-          { id: string; nick: string | null; remark: string | null; count: number }[]
+      const byAuthor = group && !sent && (!unreadTotal || !!sender)
+      const identity = byAuthor ? 'm.sender_id' : 'c.peer_or_group_id'
+      const rows = this.db.prepare(`
+        SELECT c.id AS convId, ${identity} AS id, c.unread, p.nick, p.remark, g.name AS groupName,
+          ${badge ? 'c.unread' : 'count(*)'} AS count
+        FROM conversations c ${badge ? '' : 'JOIN messages m ON c.id=m.conv_id'}
+        LEFT JOIN peers p ON p.node_id=${identity}
+        LEFT JOIN groups g ON c.type='group' AND g.group_id=c.peer_or_group_id
+        WHERE ${where.join(' AND ')}
+        GROUP BY c.id${byAuthor ? ', m.sender_id' : ''}`)
+        .all(params) as {
+          convId: string; id: string; nick: string | null; remark: string | null
+          groupName: string | null; count: number; unread: number
+        }[]
+      // 茶话间只保存会话角标，导入、撤回或系统事件都可能改变候选集合。
+      // 仅在筛选覆盖全部可能来信时才能原样使用角标，不能把最近 N 条当成未读。
+      const incoming = unread && !badge
+        ? this.db.prepare('SELECT count(*) FROM messages WHERE conv_id=? AND is_mine=0').pluck() : undefined
       for (const row of rows) {
-        const name = this.nameOf(row.id) || row.remark || row.nick || ''
-        if (sender && ![name, row.nick, row.remark].some(s => s && normalize(s) === sender)) continue
-        entries.push({ channel: 'tea', name, count: row.count })
+        const groupName = row.groupName || ''
+        const targetGroup = group && !byAuthor
+        const name = targetGroup ? groupName : this.nameOf(row.id) || row.remark || row.nick || ''
+        const aliases = targetGroup ? [name] : [name, row.nick, row.remark]
+        if (sender && !aliases.some(s => s && normalize(s) === sender)) continue
+        if (incoming && (row.unread > row.count || row.count !== incoming.get(row.convId))) throw new Error('unread-range')
+        entries.push({
+          channel: 'tea', id: byGroup ? row.convId : row.id, name: byGroup ? groupName : name,
+          count: unread ? row.unread : row.count, ...(group && { group: groupName, groupId: row.convId })
+        })
       }
     }
     if (!convId && source !== 'tea') {
-      for (const { mode, key, name, count } of nwtInbox(this.db, start, end, { keyword, kind })) {
-        if (source !== 'all' && source !== (mode === 'native' ? 'nwt' : 'ipmsg')) continue
-        if (excluded.has(nwtCaptureId(mode, key)) || (sender && normalize(name) !== sender)) continue
-        entries.push({ channel: mode, name, count })
+      const mode = source === 'all' ? undefined : source === 'nwt' ? 'native' : 'ipmsg'
+      for (const row of nwtInbox(this.db, start, end, { ...query, mode })) {
+        const key = nwtCaptureId(row.mode, row.key)
+        if (excluded.has(key) || (sender && normalize(row.name) !== sender)) continue
+        entries.push({
+          channel: row.mode, name: byGroup ? row.group || '' : row.name, count: row.count,
+          id: !byGroup && row.author ? nwtCaptureId(row.mode, row.author) : key,
+          ...(group && { group: row.group, groupId: key })
+        })
       }
     }
     return entries
@@ -488,15 +529,18 @@ export class AssistantContext {
   }
 
   // 纯语义命中可能是过时提议，补回相邻的明确引用和更正，不能排挤已选的精确结果。
-  completeMatches(req: AssistantRequest, keyword: Evidence[], merged: Evidence[], range?: [number, number]): Evidence[] {
+  completeMatches(req: AssistantRequest, keyword: Evidence[], merged: Evidence[], range?: [number, number],
+    originalQuestion = req.text!): Evidence[] {
     if (merged.length >= 14) return merged
     const selected = new Map(merged.map(row => [row.msgId, row]))
     const known = new Set(keyword.map(row => row.msgId))
     const extra = merged.filter(row => !known.has(row.msgId)).slice(0, 2)
     if (!extra.length) return merged
-    for (const row of this.withNeighbors(extra, range ?? localDay(req.text!))) {
+    const hints = retrievalHints(originalQuestion)
+    const { mine } = searchLimits(originalQuestion)
+    for (const row of this.withNeighbors(extra, range ?? localDay(originalQuestion))) {
       if (selected.size >= 14) break
-      if (selected.has(row.msgId)) continue
+      if (selected.has(row.msgId) || (mine !== undefined && row.mine !== mine) || hints.rank(row) < 0) continue
       const related = extra.some(hit => row.convId === hit.convId && (
         hit.replyTo === row.msgId || row.replyTo === hit.msgId ||
         (!row.replyTo && row.seq > hit.seq && Math.abs(row.ts - hit.ts) < 86400000 &&
@@ -506,16 +550,57 @@ export class AssistantContext {
     return [...selected.values()]
   }
 
-  search(req: AssistantRequest, excluded: string[], memories?: (day?: [number, number]) => Evidence[], range?: [number, number]):
+  // 不能仅从命中的正文推断联系人。即使对方会话被排除，或者这个日期没有来信，
+  // 仍要知道用户点了名，不能转而匹配另一人的同一关键词。
+  private namedPeople(question: string, rows: Iterable<Evidence>): Set<string> {
+    const text = question.toLowerCase()
+    const named = (name: string) => name.length >= 2 && name !== '同事' && name !== '会话' && text.includes(name.toLowerCase())
+    const people = new Set(this.db.prepare('SELECT node_id FROM peers WHERE ' +
+      '(length(nick)>=2 AND instr(@text,lower(nick))) OR (length(remark)>=2 AND instr(@text,lower(remark)))')
+      .pluck().all({ text }) as string[])
+    // 兼容尚未写入通讯录的对方显示名。只读已有私聊的联系人标识，不读聊天原文。
+    if (/给|发|传|寄|说|回复|私聊/.test(text)) {
+      const ids = this.db.prepare("SELECT c.peer_or_group_id FROM conversations c LEFT JOIN peers p " +
+        "ON p.node_id=c.peer_or_group_id WHERE c.type='single' AND p.node_id IS NULL").pluck().all() as string[]
+      for (const id of ids) if (named(this.nameOf(id))) people.add(id)
+    }
+    for (const row of rows) {
+      if (!row.mine && row.authorId && named(row.sender)) people.add(row.authorId)
+      if (row.convId.startsWith('single:') && named(row.conversation)) people.add(row.convId.slice('single:'.length))
+    }
+    return people
+  }
+
+  search(req: AssistantRequest, excluded: string[], memories?: (day?: [number, number]) => Evidence[], range?: [number, number],
+    originalQuestion = req.text!, semantic = true):
     { matches: Evidence[]; candidates: Evidence[] } {
-    if (!needsHistory(req)) return { matches: [], candidates: [] }
-    const question = req.text!
+    if (!req.text?.trim() || !originalQuestion.trim() || !needsHistory({ ...req, text: originalQuestion })) {
+      return { matches: [], candidates: [] }
+    }
+    const question = req.text
     const terms = assistantTerms(question)
-    const exact = exactText(question)
+    const exact = exactText(originalQuestion) ?? exactText(question)
+    if (!exact && !toFtsQuery(question.slice(0, 240))) return { matches: [], candidates: [] }
     const exactFile = !!exact && /\.[a-z][a-z0-9]{1,7}$/.test(exact)
-    const day = range ?? localDay(question)
+    const day = range ?? localDay(originalQuestion) ?? localDay(question)
+    const { mine, kind } = searchLimits(originalQuestion)
     const params: Record<string, number | string> = { excluded: JSON.stringify(excluded) }
     let where = eligible + ' AND m.conv_id NOT IN (SELECT value FROM json_each(@excluded))'
+    if (kind) {
+      where += ' AND c.type=@kind'
+      params.kind = kind
+    }
+    if (mine !== undefined) {
+      where += mine ? ' AND m.is_mine=1 AND m.sender_id=@self' : ' AND m.is_mine=0 AND m.sender_id<>@self'
+      params.self = this.selfId
+    }
+    // 先查群名再查正文。即使指定群被排除或没有消息，也不能用别的群补位。
+    const groups = kind === 'group' ? this.db.prepare('SELECT group_id FROM groups WHERE length(name)>=2 AND instr(?,name)>0')
+      .pluck().all(originalQuestion) as string[] : []
+    if (groups.length) {
+      where += ' AND g.group_id IN (SELECT value FROM json_each(@groups))'
+      params.groups = JSON.stringify(groups)
+    }
     let conv = req.convId
     if (!conv && excluded.length) {
       // 大量会话被排除时，若只剩一个会话，直接利用会话索引读取最近消息和全文候选。
@@ -534,10 +619,14 @@ export class AssistantContext {
       params.start = day[0]
       params.end = day[1]
     }
-    const recent = this.db.prepare(`SELECT ${cols} FROM messages m ${joins}
-      WHERE ${where} ORDER BY ${day ? 'm.ts DESC,' : ''} m.seq DESC LIMIT ${recentSearchLimit}`).all(params) as Row[]
+    const page = this.db.prepare(`SELECT ${cols} FROM messages m ${joins}
+      WHERE ${where} ORDER BY ${day ? 'm.ts DESC,' : ''} m.seq DESC LIMIT @limit OFFSET @offset`)
+    const recent = page.all({ ...params, limit: recentSearchLimit, offset: 0 }) as Row[]
     const mayHaveMore = recent.length === recentSearchLimit
-    const remembered = new Map((memories?.(day) ?? []).map(row => [row.msgId, row]))
+    const inScope = (row: Evidence) => (!kind || row.convId.startsWith(kind + ':')) &&
+      (mine === undefined || row.mine === mine) && (!groups.length || groups.includes(row.convId.slice('group:'.length))) &&
+      (!conv || row.convId === conv) && !excluded.includes(row.convId) && (!day || (row.ts >= day[0] && row.ts < day[1]))
+    const remembered = new Map((memories?.(day) ?? []).filter(inScope).map(row => [row.msgId, row]))
     const unique = new Map(remembered)
     const add = (rows: Row[]) => {
       for (const row of rows) if (!unique.has(row.msgId)) unique.set(row.msgId, this.evidence(row))
@@ -555,43 +644,56 @@ export class AssistantContext {
           AND ${fileNameSqlV20} = @name COLLATE NOCASE
         ORDER BY m.ts DESC, m.seq DESC LIMIT 64`).all({ ...params, name: exact }) as Row[])
     }
-    const targeted = question.search(lookup) >= 0
+    const targeted = question.search(lookup) >= 0 || originalQuestion.search(lookup) >= 0
     const review = (!targeted && /回顾|待办|未完成|有哪些事|没下文|昨天发生|what (?:happened|was left)/i.test(question)) ||
-      (!terms.length && !!(day || req.convId))
-    const chat = !!req.convId || chatQuestion.test(question) || asksAboutSchedule(question)
-    const literal = !!exact || /(?:[\w\u3400-\u9fff-]+\.[a-z0-9]{2,8}\b|[a-z]+[-_]?\d{3,})/i.test(question)
-    const named = [...unique.values()].some(row => !row.mine && row.sender.length >= 2 &&
-      row.sender !== '同事' && question.includes(row.sender))
-    const expand = chat && !targeted && !literal && !named && !review
-    const hints = expand ? retrievalHints(question) : undefined
+      (!terms.length && question === originalQuestion && !!(day || req.convId))
+    const chat = !!req.convId || !!kind || chatQuestion.test(originalQuestion) || asksAboutSchedule(originalQuestion)
+    const literal = !!exact || /(?:[\w\u3400-\u9fff-]+\.[a-z0-9]{2,8}\b|[a-z]+[-_]?\d{3,}|字面|原样匹配|关键词)/i.test(originalQuestion + '\n' + question)
+    const people = this.namedPeople(originalQuestion, unique.values())
+    const named = people.size > 0
+    const byPerson = named && (mine !== undefined || !!kind || /说|发|传|寄|告诉|回复/.test(originalQuestion)) &&
+      !/谁(?:说到|提到|提起)|关于/.test(originalQuestion)
+    const expand = chat && hasTopic(terms) && !targeted && !literal && !named && !review
+    const hints = retrievalHints(originalQuestion, question)
     // 单独给相关说法留少量全文候选，避免普通字对挤占全部名额。仍使用同一份日期和会话过滤条件。
-    if (hints) collect(hints.aliases, 24)
-    const ranked = Array.from(unique.values(), source => ({
-      source, score: literalScore(source, terms, expand), topics: hints?.rank(source) ?? 0,
+    if (expand) collect(hints.aliases, 24)
+    // 工具只搜人名时，也要保留原问题里的正文线索，避免把对方的所有消息当作同等命中。
+    const subject = byPerson && !exact && question !== originalQuestion ? assistantTerms(originalQuestion) : []
+    if (subject.length) collect(subject, 24)
+    const ranked = [...unique.values()].filter(row => !byPerson || (row.mine
+      ? mine === true && row.convId.startsWith('single:') && people.has(row.convId.slice('single:'.length))
+      : people.has(row.authorId!))).map(source => ({
+      source, score: literalScore(source, terms, expand), topics: hints.rank(source),
+      body: subject.length ? literalScore(source.text, subject, true) : 0,
       saved: Number(remembered.has(source.msgId))
-    })).filter(r => r.topics >= 0).sort((a, b) => b.topics - a.topics || b.score - a.score ||
+    })).filter(r => r.topics >= 0).sort((a, b) => (expand && b.topics - a.topics) || b.body - a.body || b.score - a.score ||
       ((a.topics || a.score) && b.saved - a.saved) || b.source.seq - a.source.seq)
     // “验收清单”已完整命中时，别把另一群的“采购清单”及其前后文一起发出。
     // 所有词都匹配才收窄；多词分散在不同消息时，仍允许部分命中。
     const fullScore = terms.reduce((total, term) => total + term.length, 0)
-    const threshold = (targeted || literal) && fullScore && ranked[0]?.score === fullScore ? fullScore : 1
-    const focused = (ranked[0]?.topics ?? 0) > 0
-    const hits = ranked.filter(({ source, topics, score }) => {
+    const threshold = (targeted || literal || byPerson) && fullScore && ranked[0]?.score === fullScore ? fullScore : 1
+    const focused = expand ? Math.min(2, ranked[0]?.topics ?? 0) : 0
+    const hits = ranked.filter(({ source, topics, score, body }) => {
       if (exactFile && source.kind === 'file') return source.text.replace(/^\[文件\]\s*/, '').toLowerCase() === exact
       if (exact) return source.text.toLowerCase().includes(exact)
-      return focused ? topics > 0 : score >= threshold || review
+      if (ranked[0].body > 0) return body > 0
+      return focused ? topics >= focused : score >= threshold || review
     }).map(r => r.source)
-    const matches = !exactFile && hits.length && (chat || targeted || review)
-      ? this.withNeighbors(hits, day).filter(row => !hints || hints.rank(row) >= 0) : hits
-    // 保留同会话更正及接手的上下文。已明确命中主题时，不把无关会话的近期消息当作向量候选。
-    const pool = expand && !focused ? [
-      ...matches.slice(0, 8), ...ranked.filter(r => r.saved).slice(0, 4).map(r => r.source), ...ranked.map(r => r.source)
-    ] : matches
-    const candidates = new Map<string, Evidence>()
-    for (const row of pool) {
-      candidates.set(row.msgId, row)
-      if (candidates.size === 16) break
+    let matches = hits
+    if (!exact && !byPerson && mine === undefined && hits.length) {
+      if (focused || question !== originalQuestion) matches = this.completeMatches(req, [], hits, day, originalQuestion)
+      else if (targeted || review || req.convId || chatQuestion.test(question)) {
+        matches = this.withNeighbors(hits, day).filter(row => hints.rank(row) >= 0)
+      }
     }
-    return { matches: matches.slice(0, 14), candidates: [...candidates.values()] }
+    // 没有命中时才另取向量候选。范围外的私聊尤其不能因「刚好是最近消息」入选。
+    // 向量不可用时，备用候选不会进入对话模型。已有主题或精确限制时只排序原命中。
+    if (!matches.length && semantic && expand && !hints.scope.project && !hints.scope.environment &&
+        (req.convId || kind === 'group' || chatQuestion.test(originalQuestion)) && kind !== 'single') {
+      if (mayHaveMore) add(page.all({ ...params, limit: 2 * recentSearchLimit, offset: recentSearchLimit }) as Row[])
+      const pool = [...unique.values()].filter(row => (req.convId || row.convId.startsWith('group:')) && hints.rank(row) >= 0)
+      return { matches, candidates: semanticSample(pool, 16) }
+    }
+    return { matches: matches.slice(0, 14), candidates: matches.slice(0, 16) }
   }
 }

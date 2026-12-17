@@ -412,21 +412,42 @@ describe('独立助手', () => {
 
   it('追问保留用户问题，兼容联系人和条数不进入历史，新增排除项后清理旧统计', async () => {
     const { pane, api, assistant } = harness()
+    const queryToken = 'a'.repeat(32)
     pane.draft.value = '之前的话题'
     await pane.ask()
     api.runAssistant.mockResolvedValueOnce({ ok: true, value: {
-      inbox: true, search: 'local', sources: [], points: [], text: '小林（内网通）3 条'
+      inbox: true, queryToken, search: 'local', sources: [], points: [], text: '小林（内网通）3 条'
     } })
     pane.draft.value = '今天谁给我发过消息？'
     await pane.ask()
     pane.draft.value = '帮我写个通知'
     await pane.ask()
     const history = JSON.stringify(api.runAssistant.mock.calls[2][0].history)
+    expect(api.runAssistant.mock.calls[2][0].queryToken).toBe(queryToken)
+    expect(history).not.toContain(queryToken)
     expect(history).toContain('今天谁给我发过消息？')
     expect(history).not.toMatch(/小林|内网通|3 条/)
     assistant.settings = { ...assistant.settings, revision: 2, excluded: ['compat:ipmsg:192.0.2.1'] }
     expect(pane.recent.value).toHaveLength(0)
     expect(pane.thread.value.turns).toHaveLength(0)
+  })
+
+  it('群消息撤回时作废无原话引用的群统计及其查询标记', async () => {
+    const { pane, api } = harness()
+    api.runAssistant.mockResolvedValueOnce({ ok: true, value: {
+      inbox: true, queryToken: 'b'.repeat(32), search: 'local', sources: [], points: [], text: '今天收到 1 条群聊消息。'
+    } })
+    pane.chooseScope('group:b')
+    pane.draft.value = '今天收到几条群聊消息？'
+    await pane.ask()
+    const status = api.onMsgStatus.mock.calls[0][0]
+    status({ convId: 'single:a', id: 'other', status: 'recalled' })
+    expect(pane.thread.value.turns).toHaveLength(1)
+    status({ convId: 'group:b', id: 'message', status: 'recalled' })
+    expect(pane.thread.value.turns).toHaveLength(0)
+    pane.draft.value = '重新查一下'
+    await pane.ask()
+    expect(api.runAssistant.mock.calls[1][0].queryToken).toBeUndefined()
   })
 
   it('组词不提交，追问携带对话，切换范围保留草稿并舍弃旧上下文', async () => {

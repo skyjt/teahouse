@@ -67,7 +67,7 @@ export function groundedReply(text: string, own: string[]): boolean {
   const delivery = /发(?!现|票|生|展)|交付|提交|交稿|完成|接手|负责|搞定/
   return value.split(/[,。!;\n]+/).every(clause => {
     if (/[?吗呢]$/.test(clause)) return true
-    const intent = messageIntent(clause, true)
+    const intent = messageIntent(clause, true, 'suggestion')
     if (finished.test(clause) || intent === 'done') return false
     // 「我先确认交付时间」只有确认动作，「我明天交付」才是交付承诺。
     if (intent !== 'promised' || !delivery.test(clause)) return true

@@ -9,6 +9,17 @@ describe('本人发出的承诺和答复', () => {
     ]) expect(messageIntent(text, true), text).toBe('promised')
   })
 
+  it('区分说明已发材料和答应发送，另一分句的明确承诺仍有效', () => {
+    for (const text of [
+      '我发你的快递单号是YT923456，别忘记取件。', '我上午发给您的文件是旧版。', '我给你发的地址在楼下。',
+      '我发送给大家的附件有误。', '我发到群里的清单有两页。', '我提交的材料还有问题。'
+    ]) expect(messageIntent(text, true), text).toBeUndefined()
+    for (const text of [
+      '我明天发你快递单号。', '我发给你今天的清单。', '我会发给你的。', '我发你要的资料。',
+      '我处理你的工单。', '我明天整理大家的意见。', '我发你的文件是旧版，我下午发新版。'
+    ]) expect(messageIntent(text, true), text).toBe('promised')
+  })
+
   it('可以明确答应给准信，不能由此推断答应交付', () => {
     for (const text of [
       '我两点前给你答复。', '下午两点前给你准信', '明天下午两点前给你反馈',

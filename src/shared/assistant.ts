@@ -63,6 +63,8 @@ export interface AssistantPatch {
 export interface AssistantRequest {
   /** 用户在工作简报上明确发起的后续查找。 */
   briefLookup?: boolean
+  /** 本窗口上一轮查询的临时标记，仅供主进程恢复筛选条件。 */
+  queryToken?: string
   id: string
   task: 'ask' | 'reply' | 'rewrite' | 'recap'
   convId?: string
@@ -147,6 +149,7 @@ export interface AssistantBriefItem {
   possible?: AssistantSource
 }
 export interface AssistantAnswer {
+  queryToken?: string
   /** 本机收信统计，不进入后续模型对话。 */
   inbox?: true
   /** 模型未能提供可核对的引用时，由本机选出的原话编号。 */

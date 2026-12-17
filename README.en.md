@@ -135,7 +135,9 @@ Teahouse and Neiwangtong chat history stays on this computer. A full migration b
 
 The assistant searches a selection of local Teahouse messages and filenames, including records saved before you enabled the assistant. **Insert** puts a suggested reply into the composer. You decide when to send it.
 
-**Assistant history tools**　Ask “Who messaged me today?” or “How many attachments arrived via Neiwangtong last Friday afternoon?” The model can search Teahouse messages, check incoming direct messages or refine a query. Counts cover up to 31 days per query, including read messages, images and files. With no single chat selected, counts also cover Neiwangtong and IP Messenger / FeiQ. You can exclude each chat separately.
+**Assistant history tools**　Ask “Who messaged me today?” or “How many attachments arrived via Neiwangtong last Friday afternoon?” The assistant can search Teahouse messages and compare counts of incoming, outgoing and unread messages, images and files in direct and group chats. Each time range covers up to 31 days. All-chat counts include Neiwangtong and IP Messenger / FeiQ direct messages and locally known Neiwangtong groups. You can exclude each chat separately.
+
+Follow up with “How many were files?” or “What about yesterday?” to check again using the previous filters. Filters stay in memory for up to 10 minutes. Some records have only an unread total for the chat. The assistant explains when a breakdown by date or type is unavailable.
 
 Questions and recent assistant conversation history go to your configured model. Searching Teahouse can return relevant excerpts to the model. The inbox tool returns aggregate counts. Neiwangtong message contents, attachment names and sender lists stay on this device. Check the dates, filters and channels in the answer, as the model may select the wrong criteria.
 

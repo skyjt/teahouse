@@ -5,6 +5,7 @@ import { sourceOf } from './assistant-progress'
 import { applicableSources } from './assistant-source-validity'
 import { literalScore, retrievalHints } from './assistant-retrieval'
 import { supportedClaim } from './assistant-answer-facts'
+import { datedClaim, repeatsTime, supportsFile } from './assistant-citation-metadata'
 import { taskAnswer } from './assistant-tasks'
 
 /** 只约束明确查聊天的请求，普通问答、写作和翻译仍可直接生成。 */
@@ -17,7 +18,8 @@ export function needsCitations(req: AssistantRequest): boolean {
   // 网关可能静默忽略工具。收信事实同样需要证据，具体查哪些工具仍由模型决定。
   const inbox = /私聊|私信|消息|来信|收信|附件|未读|内网通|飞鸽|飞秋|\b(?:messages?|attachments?|inbox|neiwangtong)\b/i
   const activity = /收到|收过|发来|给我发|发给|有无|有没有|多少|几[条份个封]|谁|统计|数量|总数|\b(?:receive[d]?|sent|messaged|how many|any|who)\b/i
-  return history.test(q) || lookup.test(q) || (inbox.test(q) && activity.test(q)) || asksAboutSchedule(q)
+  const personal = /(?:我|本人)(?:昨天|今天|之前|曾经|刚才|主动)?(?:发(?:给|过|出|的|了)|寄给|转给|答应|承诺|通知过)|(?:查|搜).{0,20}(?:原话|原文|附件|记录)|\b(?:I (?:sent|told|promised)|my (?:last )?(?:reply|message))\b/i
+  return personal.test(q) || history.test(q) || lookup.test(q) || (inbox.test(q) && activity.test(q)) || asksAboutSchedule(q)
 }
 
 // 兼容网关生成的全角引用和合并编号，统一使用一条引用对应一条原话的格式。
@@ -54,9 +56,38 @@ function normalizeFacts(value: string): string {
     })
 }
 
+function verifyClaim(claim: string, sources: Evidence[], now: Date) {
+  let result: { display: string; corrected?: string } | undefined
+  let combine = sources.length > 1
+  for (const row of sources) {
+    let display = claim, corrected: string | undefined
+    if (row.kind === 'file') {
+      combine = false
+      if (!supportsFile(normalizeFacts(claim), row, now)) continue
+    } else {
+      const facts = datedClaim(claim, row, now)
+      if (!facts || facts.answer !== claim || facts.source !== row.text) combine = false
+      if (!facts) continue
+      const answer = normalizeFacts(facts.answer)
+      if (!supportedClaim(answer, normalizeFacts(facts.source), row.sender)) continue
+      display = facts.display
+      if (display !== claim) corrected = answer
+    }
+    if (result && result.display !== display) return
+    result = { display, corrected }
+  }
+  if (result) return result
+  // 合并核对只适用于普通正文，不能把一条的收发时间、文件名借给另一条。
+  if (combine && supportedClaim(normalizeFacts(claim), sources.map(s => normalizeFacts(s.text)).join('\n'))) {
+    return { display: claim }
+  }
+}
+
 function verifiedClaims(question: string, text: string, rows: Evidence[]): string | undefined {
   if (/[\[【［]\s*[-+\d０-９]/.test(text.replace(/\[\d+\]/g, ''))) return
   const pieces: string[] = []
+  const now = new Date()
+  let corrected: string | undefined
   let start = 0
   // 每个结论只使用紧邻的编号，防止把上一件事的时间或完成状态借给下一件事。
   for (const match of text.matchAll(/\[\d+\](?:[ \t]*\[\d+\])*/g)) {
@@ -65,17 +96,20 @@ function verifiedClaims(question: string, text: string, rows: Evidence[]): strin
     const numbers = new Set(Array.from(match[0].matchAll(/\[(\d+)\]/g), m => Number(m[1])))
     if (!claim.trim() || [...numbers].some(n => n < 1 || n > rows.length)) return
     const sources = applicableSources(question, claim, [...numbers].map(n => rows[n - 1]), rows)
-    if (!sources.length) return
-    const facts = normalizeFacts(claim)
-    const original = sources.map(s => normalizeFacts(s.text))
-    if (!original.some((source, i) => supportedClaim(facts, source, sources[i].sender)) &&
-        (sources.length === 1 || !supportedClaim(facts, original.join('\n')))) return
+    const verified = verifyClaim(claim, sources, now)
+    if (!verified) return
+    corrected = verified.corrected
     // 有效编号仍对应本轮原始顺序，混在一起的过期或跨项目编号不再显示。
-    pieces.push(part, ...sources.map(s => '[' + (rows.indexOf(s) + 1) + ']'))
+    pieces.push(part.slice(0, -claim.length) + verified.display, ...sources.map(s => '[' + (rows.indexOf(s) + 1) + ']'))
     start = match.index + match[0].length
   }
   const tail = text.slice(start)
   if (start && /^[\s，,。；;、.！!？?）)”」]*$/.test(tail)) return pieces.join('') + tail
+  if (corrected && repeatsTime(normalizeFacts(tail), corrected, now)) return pieces.join('') + '。'
+  // 检索结果是否完整无法通过单条消息证明。只丢弃这类检索附注，其他无出处的结论仍整段回退。
+  if (start && /^[\s。；;]*(?:其余|其他|其它)[^，。；;\n]{0,24}(?:检索|搜索|查询)结果(?:没有|未)(?:提供|找到|包含)[^，。；;\n]{0,24}(?:依据|证据|信息)[。.]?\s*$/.test(tail)) {
+    return pieces.join('') + '。'
+  }
 }
 
 function relatedExcerpt(row: Evidence, hit: Evidence): boolean {

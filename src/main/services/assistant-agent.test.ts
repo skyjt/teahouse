@@ -97,6 +97,7 @@ describe('开放问答的只读工具循环', () => {
 
   it('搜索工具可独立选择历史区间，跨轮读取前核对旧证据', async () => {
     const { options, search, assertCurrent } = harness()
+    options.req.text = '查一下之前的联调排期'
     const { start, end } = args
     const call = { name: 'search_messages', arguments: { start, end, query: '排期' } }
     turn.mockResolvedValueOnce({ text: '', calls: [call] })
@@ -128,5 +129,106 @@ describe('开放问答的只读工具循环', () => {
       { start: '2025-02-30' }, { end: '2025-05-01' }, { end: '2025-06-02' }, { start: '2025-05-01T00:00Z' },
       { source: 'other' }, { sender: '李某' }, { keyword: '机密' }, { contacts: 'false' }, { kind: 'unknown' }
     ]) expect(() => parseInbox({ ...args, ...patch }, '这段时间有没有消息')).toThrow('parameters')
+  })
+
+  it('有明确单日时，工具不得把今天换成昨天，或连上个月的旧版一起找', async () => {
+    const { options, search } = harness()
+    options.req.text = '今天收到哪一版文档？'
+    const now = new Date()
+    const from = now.setHours(0, 0, 0, 0)
+    const to = now.setDate(now.getDate() + 1)
+    const call = (start: number, end: number) => ({
+      name: 'search_messages', arguments: { start: stamp(start), end: stamp(end), query: '文档' }
+    })
+    turn.mockResolvedValueOnce({ text: '', calls: [call(from - 86400000, from), call(from - 86400000, to)] })
+      .mockResolvedValueOnce({ text: '没有找到', calls: [] })
+    await runHistoryAgent(options)
+    expect(search.mock.calls).toEqual([['文档', [from, to]], ['文档', [from, to]]])
+  })
+
+  it.each([
+    ['今天内网通有多少条未读消息？', { source: 'nwt', unread: true, unreadTotal: false }],
+    ['目前所有未读消息有多少条？', { unread: true, unreadTotal: true }],
+    ['今天收到了几条群聊消息？', { scope: 'group', direction: 'received' }],
+    ['今天我在群聊里发出了多少条消息？', { scope: 'group', direction: 'sent' }],
+    ['今天我在内网通给林晓发了几条资料？', { scope: 'direct', direction: 'sent', source: 'nwt' }]
+  ] as const)('统计必须满足原问题明确限定的范围 %s', async (text, filter) => {
+    const { options, inbox } = harness()
+    options.req.text = text
+    turn.mockResolvedValueOnce({ text: '', calls: [stats] }).mockResolvedValueOnce({ text: '查完了', calls: [] })
+    await runHistoryAgent(options)
+    expect(inbox).toHaveBeenCalledWith(expect.objectContaining(filter), undefined, options.excluded)
+  })
+
+  it('未读历史不能精确分段时，不报告收件总数或零条', async () => {
+    const { options, inbox } = harness()
+    options.req.text = '昨天还有几条未读消息？'
+    inbox.mockImplementation(() => { throw new Error('unread-range') })
+    turn.mockResolvedValueOnce({ text: '', calls: [stats] })
+    const answer = await runHistoryAgent(options)
+    expect(answer.text).toContain('无法核对')
+    expect(answer.text).not.toMatch(/0 条|暂无/)
+  })
+
+  it('明确问本人发出的原话时，模型没有调工具也会重新取证', async () => {
+    const { options, search } = harness()
+    options.req.text = '之前我给小陈发过的订单号是什么？'
+    turn.mockResolvedValueOnce({ text: '没有发过。', calls: [] }).mockResolvedValueOnce({ text: '订单号是 HC92348 [1]。', calls: [] })
+    search.mockResolvedValueOnce({ search: 'keyword', rows: [{
+      msgId: 'order', text: '订单号是 HC92348', sender: '本人', convId: 'single:chen', ts: Date.now(),
+      kind: 'text', mine: true, conversation: '小陈'
+    } as Evidence] })
+    const answer = await runHistoryAgent(options)
+    expect(search).toHaveBeenCalledOnce()
+    expect(answer.text).toContain('HC92348')
+    expect(answer.sources[0].msgId).toBe('order')
+  })
+
+  it('不能用茶话间的同词原话替代内网通内容', async () => {
+    const { options, search, inbox } = harness()
+    options.req.text = '今天内网通上谁发了材料清单？给我原话'
+    turn.mockResolvedValueOnce({ text: '', calls: [{ name: 'search_messages', arguments: { query: '材料清单' } }] })
+    const answer = await runHistoryAgent(options)
+    expect(search).not.toHaveBeenCalled()
+    expect(inbox).toHaveBeenCalledWith(expect.objectContaining({ source: 'nwt', keyword: '材料清单' }), undefined, options.excluded)
+    expect(answer.text).toContain('张先生')
+    expect(answer.text).toContain('无法核对消息原文')
+  })
+
+  it('同名私聊的原话必须分开展示，不能归为同一人', async () => {
+    const { options, search } = harness()
+    options.req.text = '小陈今天在私聊里说了什么？'
+    search.mockResolvedValueOnce({ search: 'keyword', rows: ['a', 'b'].map(id => ({
+      msgId: id, convId: 'single:' + id, sender: '小陈', ts: Date.now(), text: '发言' + id, mine: false
+    } as Evidence)) })
+    turn.mockResolvedValueOnce({ text: '', calls: [{ name: 'search_messages', arguments: {} }] })
+      .mockResolvedValueOnce({ text: '这两句是同一个人说的 [1][2]', calls: [] })
+    const answer = await runHistoryAgent(options)
+    expect(answer.text).toMatch(/会话 1.*\[1\].*\n.*会话 2.*\[2\]/)
+    expect(answer.sources.map(s => s.msgId)).toEqual(['a', 'b'])
+  })
+
+  it('追问前重新检索原主题，不让旧编号替代本轮取证', async () => {
+    const { options, search } = harness()
+    options.req.text = '谁说的？'
+    options.req.history = [{ role: 'user', content: '昨天群聊里提到的新厂房在哪？' }, { role: 'assistant', content: '工业园 [2]。' }]
+    turn.mockResolvedValueOnce({ text: '有人提过 [2]', calls: [] })
+    const answer = await runHistoryAgent(options)
+    expect(search).toHaveBeenCalledWith(options.req.history[0].content, expect.any(Array))
+    expect(answer.text).not.toContain('[2]')
+    expect(answer.sources).toHaveLength(0)
+  })
+
+  it('模型的错误差值不能替代本机计算，也不会把名单交给模型', async () => {
+    const { options, inbox } = harness()
+    options.req.text = '今天比昨天多几条私聊？'
+    inbox.mockReturnValueOnce([{ channel: 'native', name: '周先生', count: 7 }])
+    turn.mockResolvedValueOnce({ text: '', calls: [stats, { name: stats.name,
+      arguments: { start: '2025-05-02', end: '2025-05-03', contacts: true } }] })
+      .mockResolvedValueOnce({ text: '今天比昨天多 981 条。', calls: [] })
+    const answer = await runHistoryAgent(options)
+    expect(answer.text).toContain('多 4 条')
+    expect(answer.text).not.toContain('981')
+    expect(JSON.stringify(turn.mock.calls)).not.toContain('周先生')
   })
 })

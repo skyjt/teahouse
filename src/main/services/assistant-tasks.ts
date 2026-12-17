@@ -11,9 +11,10 @@ function validId(value: unknown): value is string {
 // Limit both the size and the kind of material each action can submit.
 export function validateTask(raw: unknown): AssistantRequest {
   if (!raw || typeof raw !== 'object') throw new Error('parameters')
-  const { id, task, text, convId, messageId, history, briefLookup } = raw as AssistantRequest
+  const { id, task, text, convId, messageId, history, briefLookup, queryToken } = raw as AssistantRequest
   if (!['reply', 'rewrite', 'recap', 'ask'].includes(task) ||
       (briefLookup !== undefined && (task !== 'ask' || typeof briefLookup !== 'boolean')) ||
+      (queryToken !== undefined && (task !== 'ask' || briefLookup || typeof queryToken !== 'string' || !/^[a-f0-9]{32}$/.test(queryToken))) ||
       (convId !== undefined && (!validId(convId) || !/^(?:single|group):.+$/.test(convId))) ||
       (task !== 'ask' && !convId) ||
       (task === 'reply' && !validId(messageId)) ||
@@ -26,6 +27,7 @@ export function validateTask(raw: unknown): AssistantRequest {
   return {
     id, task, convId, messageId: task === 'reply' ? messageId : undefined,
     ...(briefLookup && { briefLookup }),
+    ...(queryToken && { queryToken }),
     text: task === 'rewrite' || task === 'ask' ? text : undefined,
     history: history?.map(m => ({ role: m.role, content: m.content.slice(0, 1600) }))
   }

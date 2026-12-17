@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { asksAboutSchedule, type Evidence } from './assistant-context'
-import { literalScore, retrievalHints } from './assistant-retrieval'
+import { literalScore, retrievalHints, searchLimits } from './assistant-retrieval'
 
 function source(text: string): Evidence {
   return {
@@ -10,6 +10,19 @@ function source(text: string): Evidence {
 }
 
 describe('办公问法与干扰项', () => {
+  it.each([
+    ['今天我在群聊里发出了多少条消息？', true, 'group'],
+    ['今天我在内网通给林晓发了几条资料？', true, undefined],
+    ['我今天通过茶话间向小周发送了几条消息？', true, undefined],
+    ['我在运营群里发的通知还有吗？', true, 'group'],
+    ['我今天收到了几条小窗消息？', false, 'single'],
+    ['群内小周给我发的文件叫什么？', false, 'group'],
+    ['我在群里看到小李发了什么？', undefined, 'group'],
+    ['我在群聊里收到和发出的数量分别是多少？', undefined, 'group']
+  ])('收发方向和会话限定 %s', (question, mine, kind) => {
+    expect(searchLimits(question)).toEqual({ mine, kind })
+  })
+
   it.each([
     ['同事说差旅报销的车票交到哪里？', '出差发票和行程单先送财务报账。', '差旅培训资料下周发。'],
     ['群里通知的接口对接定在什么时候？', '周二与服务端联合调试。', '采购对接人是顾明。'],

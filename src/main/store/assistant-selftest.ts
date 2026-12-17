@@ -13,6 +13,9 @@ import { verifyAssistantHabits } from './assistant-habits-selftest'
 import { verifyAssistantTodos } from './assistant-todos-selftest'
 import { verifyAssistantWork } from './assistant-work-selftest'
 import { verifyAssistantBrief } from './assistant-brief-selftest'
+import { verifyAssistantStats } from './assistant-stats-selftest'
+import { verifyAssistantSemanticFixes } from './assistant-semantic-fixes-selftest'
+import { verifyAssistantQueryState } from './assistant-query-state-selftest'
 import { verifyAssistantInbox } from './assistant-inbox-selftest'
 import { verifyAssistantSemantic } from './assistant-semantic-selftest'
 import { verifyAssistantFollowUp } from './assistant-follow-up-selftest'
@@ -191,6 +194,9 @@ function verifyLookupContext(): void {
 
 /** 用真实 SQLite、主进程服务和回环模型验证请求边界，覆盖 Electron 内置 Node 运行时。 */
 export async function verifyAssistant(): Promise<void> {
+  verifyAssistantStats()
+  verifyAssistantSemanticFixes()
+  verifyAssistantQueryState()
   await verifyAssistantInbox()
   await verifyProgress()
   await verifyAssistantTodos()
