@@ -74,6 +74,7 @@ function getAppInfo(): Promise<AppInfo> {
 // 渲染进程一切能力的唯一入口（tech-design §2 安全基线：sandbox + contextBridge）
 const api: PantryApi = {
   getAssistantSettings: () => ipcRenderer.invoke(IpcChannels.assistantSettings),
+  listAssistantCompatChats: () => ipcRenderer.invoke(IpcChannels.assistantCompatChats),
   saveAssistantSettings: patch => ipcRenderer.invoke(IpcChannels.assistantSave, patch),
   testAssistant: (id, endpoint, key) => ipcRenderer.invoke(IpcChannels.assistantTest, id, endpoint, key),
   listAssistantModels: (id, endpoint, key) => ipcRenderer.invoke(IpcChannels.assistantModels, id, endpoint, key),

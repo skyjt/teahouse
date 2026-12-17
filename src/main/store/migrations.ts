@@ -5,6 +5,9 @@ import { fileNameSqlV20 } from './search-text'
 // 库表迁移：PRAGMA user_version 递增（tech-design §5）。
 // 只追加新迁移，永不修改已发布的旧迁移。数据库驱动只引类型，不引运行时。
 
+// 兼容消息的时间保存在 JSON 中。查询和表达式索引须使用同一表达式。
+export const nwtInboxTimeV23 = "CASE WHEN json_valid(payload) THEN json_extract(payload,'$.at') END"
+
 export const MIGRATIONS: ReadonlyArray<string> = [
   // v1：发现层 + 消息层地基
   `
@@ -262,6 +265,12 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   `
   CREATE INDEX idx_messages_replies ON messages(reply_to, conv_id, seq)
     WHERE reply_to IS NOT NULL AND kind='text' AND status='sent';
+  `,
+
+  // v23：按本地日期核对收到的私聊，不逐条解析整个内网通历史。
+  `
+  CREATE INDEX nwt_inbox_time ON nwt_messages(${nwtInboxTimeV23})
+    WHERE received=1 AND conversation NOT GLOB 'group:*';
   `
 ]
 

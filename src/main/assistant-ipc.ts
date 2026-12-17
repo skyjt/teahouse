@@ -4,6 +4,7 @@ import { emptyAssistantSettings, type AssistantPatch } from '../shared/assistant
 import { AssistantConfig } from './store/assistant-config'
 import { AssistantService, assistantFailure } from './services/assistant'
 import type { AppDatabase } from './store/db'
+import { nwtInboxContacts } from './store/nwt-history'
 
 interface Windows {
   main(): WebContents | undefined
@@ -66,6 +67,10 @@ export function registerAssistant(options: AssistantOptions): () => AssistantSer
 
   const denied = { ok: false, error: 'unavailable' }
   ipcMain.handle(IpcChannels.assistantSettings, event => allowed(event) ? current().view() : emptyAssistantSettings())
+  ipcMain.handle(IpcChannels.assistantCompatChats, event => {
+    const db = allowed(event) && options.database()
+    return db ? nwtInboxContacts(db) : []
+  })
   ipcMain.handle(IpcChannels.assistantSave, (event, patch: AssistantPatch) => {
     if (!allowed(event)) return denied
     try {

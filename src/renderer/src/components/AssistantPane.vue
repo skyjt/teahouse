@@ -74,7 +74,7 @@ const excluded = computed(() => new Set(assistant.settings.excluded))
 const scope = computed(() => thread.value.convId)
 const available = computed(() => !scope.value || allowed(scope.value))
 const waitingForRemoval = computed(() => !scope.value && !!chat.pendingRemoval)
-const allChats = computed(() => excluded.value.size ? tr('未排除的茶话间聊天') : tr('全部茶话间聊天'))
+const allChats = computed(() => excluded.value.size ? tr('未排除的聊天') : tr('全部聊天'))
 const scopeLabel = computed(() => !scope.value ? allChats.value
   : available.value ? conversationName(scope.value) : tr('会话不可用'))
 const choices = computed(() => {
@@ -277,10 +277,15 @@ function discard(matches: (item: Thread) => boolean): void {
   notice.value = tr('来源已失效，请重新提问。')
 }
 
+function includesInbox(item: Thread): boolean {
+  return item.turns.some(turn => turn.answer.inbox)
+}
+
 function onMessageChange(event: MsgStatusEvent): void {
   if (event.status !== 'recalled') return
   if (!scope.value || scope.value === event.convId) cancel()
-  discard(item => sources(item).some(s => s.msgId === event.id && s.convId === event.convId))
+  discard(item => sources(item).some(s => s.msgId === event.id && s.convId === event.convId) ||
+    (event.convId.startsWith('single:') && (!item.convId || item.convId === event.convId) && includesInbox(item)))
 }
 const stopUpdated = api.onMsgUpdated(onMessageChange)
 const stopStatus = api.onMsgStatus(onMessageChange)
@@ -293,6 +298,8 @@ watch([excluded, () => chat.conversationsById, () => chat.pendingRemoval?.convId
 })
 watch(() => assistant.settings, (next, previous) => {
   if (!next.enabled || next.revision !== previous.revision) cancel()
+  const previousExcluded = new Set(previous.excluded)
+  if (next.excluded.some(id => !previousExcluded.has(id))) discard(includesInbox)
   if (!next.enabled) setCollection()
   if (!next.enabled || next.chat?.baseUrl !== previous.chat?.baseUrl || next.chat?.protocol !== previous.chat?.protocol) {
     navigation++
@@ -346,6 +353,11 @@ async function resume(item: Thread): Promise<void> {
 function recentHistory() {
   const history: AssistantRequest['history'] = []
   for (const turn of thread.value.turns.slice(-3)) {
+    // 追问只沿用用户原问题。收信明细可能有兼容联系人的姓名，交给工具按当前范围重新核对。
+    if (turn.answer.inbox) {
+      history.push({ role: 'user', content: turn.question }, { role: 'assistant', content: '已在本机核对，追问请重新调用工具。' })
+      continue
+    }
     // 简报和进展可能包含多条完整原话，追问只保留问题和概览，重新按当前范围查证。
     const content = turn.answer.work || turn.answer.brief || turn.answer.sourceFallback
       ? turn.answer.text : readableAnswer(turn.answer)
@@ -549,7 +561,10 @@ onUnmounted(() => {
               <div class="question">{{ turn.question }}</div>
               <div class="byline">
                 <AssistantMark :size="22" /><strong class="truncate">{{ assistant.settings.name }}</strong>
-                <small v-if="turn.answer.search !== 'none'" class="truncate">{{ scopeLabel }}</small>
+                <small v-if="turn.answer.search !== 'none'" class="truncate">
+                  {{ scope ? scopeLabel : turn.answer.inbox ? tr('本机私聊')
+                    : excluded.size ? tr('未排除的茶话间聊天') : tr('全部茶话间聊天') }}
+                </small>
               </div>
               <p class="answer" :aria-live="turn.answer.briefDay ? 'polite' : undefined">
                 <template v-for="(piece, i) in answerParts(turn.answer)" :key="i">
@@ -679,7 +694,7 @@ onUnmounted(() => {
           <PantryIcon name="x" />
         </button>
       </header>
-      <p>{{ tr('只查找本机未排除的茶话间聊天，暂不支持内网通。') }}</p>
+      <p>{{ tr('聊天内容只查本机未排除的茶话间会话。未指定会话时，核对收到的私聊也会计入内网通。') }}</p>
       <p v-if="started">{{ tr('切换范围会开启新对话，保留正在输入的问题。') }}</p>
       <button type="button" class="row" :aria-pressed="!scope" @click="chooseScope()">
         <PantryIcon name="chat" /><span>{{ allChats }}</span><PantryIcon v-if="!scope" name="check" />
@@ -706,7 +721,7 @@ onUnmounted(() => {
       <p>{{ tr('助手设置里的「跟进提醒」默认关闭。开启后，马仔只在当前聊天空闲时提醒你核对未回复的问题、承诺和审批结果。点原话可定位，点 × 可收起这条提醒。') }}</p>
       <p>{{ tr('盘点回复、承诺和转交时，只在本机核对当前范围内最近 96 条文字。试试「我答应过哪些事？」或「哪些事已转交或取消？」') }}</p>
       <p>{{ tr('问「星河项目现在怎么样了？」可在本机查找项目原话和后续引用。展开过程可逐条核对，聊天进展不会修改待办状态。') }}</p>
-      <p>{{ tr('只查找本机未排除的茶话间聊天，暂不支持内网通。') }}</p>
+      <p>{{ tr('问「今天谁给我发过消息？」时，助手可以按时间、渠道、发件人、类型和关键词核对私聊。模型可获取统计数字，内网通原文和发件人名单留在本机。') }}</p>
       <p>{{ tr('追问沿用当前范围。最近提问只保留在当前窗口，退出应用后清空。') }}</p>
     </dialog>
   </section>

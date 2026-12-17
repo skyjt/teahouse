@@ -511,7 +511,9 @@ The pony in the rail and desktop settings use the same configuration. The overvi
 - Reasoning follows the model by default. Both menus offer Off, Low, Medium, High, Extra high and Maximum. Claude also offers Adaptive. Support varies by service.
 - Encrypt the two keys separately on this device. When confirmation is required, show only a **Trust this address** checkbox below the URL preview. Wait for confirmation before connecting. Changing the URL or protocol resets trust. Revoking trust and saving disables the assistant or pauses semantic search, depending on the service.
 - Chat bubbles provide recaps, suggested replies and plain draft editing. Only verified batches of unread text qualify for an unread recap. Otherwise, show recent messages with the time range. Users can check the original messages and undo draft edits.
-- This first iteration searches a limited selection of local Teahouse records. The current window holds the question history. Exclusion, recall or disabling the assistant invalidates affected results. Neiwangtong, full indexing, personal tasks and long-term memory are planned for later phases.
+- Content search covers a selection of local Teahouse records. The current window holds the question history. Exclusion, recall or disabling the assistant invalidates affected results.
+- For open questions, send the question, recent conversation and read-only tool descriptions first. The model can adjust search terms, time and channels after a tool returns. The client enforces scope on every query. Briefs, tasks and in-chat actions retain their existing entry points.
+- Check incoming direct messages by local date or time. Include Neiwangtong and IP Messenger / FeiQ when no single chat is selected. Both modes appear in exclusions. The model receives aggregate counts. The client shows times, filters, channel counts and requested sender lists from local data. Failed checks cannot establish that a message is missing.
 
 ### Reply and recap improvements in the second iteration
 

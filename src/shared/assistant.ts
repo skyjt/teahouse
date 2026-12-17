@@ -147,6 +147,8 @@ export interface AssistantBriefItem {
   possible?: AssistantSource
 }
 export interface AssistantAnswer {
+  /** 本机收信统计，不进入后续模型对话。 */
+  inbox?: true
   /** 模型未能提供可核对的引用时，由本机选出的原话编号。 */
   sourceFallback?: number[]
   briefDay?: 'today' | 'yesterday'
@@ -163,6 +165,7 @@ export interface AssistantAnswer {
 export type AssistantResult<T> = { ok: true; value: T } | { ok: false; error: string; status?: number }
 export interface AssistantApi {
   getAssistantSettings(): Promise<AssistantSettings>
+  listAssistantCompatChats(): Promise<{ id: string; name: string }[]>
   saveAssistantSettings(patch: AssistantPatch): Promise<AssistantResult<AssistantSettings>>
   testAssistant(id: string, endpoint: AssistantEndpoint, apiKey?: string): Promise<AssistantResult<null>>
   listAssistantModels(id: string, endpoint: AssistantServiceAddress, apiKey?: string): Promise<AssistantResult<string[]>>

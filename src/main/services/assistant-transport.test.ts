@@ -3,7 +3,7 @@ import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AssistantEndpoint } from '../../shared/assistant'
-import { embedTexts, generateText, listModels, type ModelOptions } from './assistant-transport'
+import { embedTexts, generateText, generateToolTurn, listModels, type ModelOptions } from './assistant-transport'
 
 // 测试只允许真实回环。即使地址校验回归，模拟域名也不会发起 DNS 解析或向局域网发包。
 const lookup = vi.hoisted(() => vi.fn<() => Promise<LookupAddress[]>>())
@@ -319,6 +319,126 @@ describe('兼容网关的正文思考标签', () => {
     await expect(generateText(opts, system, messages, delta)).rejects.toThrow(/^incomplete$/)
     expect(delta).not.toHaveBeenCalled()
   })
+})
+
+describe.each(protocols)('%s 原生工具调用', protocol => {
+  const name = 'search'
+  const description = '查找消息'
+  const parameters = { type: 'object', properties: { query: { type: 'string' } } }
+  const tools = [{ name, description, parameters }]
+  const inputs = [{ query: '清单' }, { query: '周宁' }]
+
+  function reply(failure?: 'truncated' | 'refusal' | 'unknown' | 'invalid' | 'missing' | 'mismatch') {
+    const pending = failure === 'missing' ? [] : inputs.map((args, i) => ({
+      name: i && failure === 'unknown' ? 'not_allowed' : name,
+      arguments: i && failure === 'invalid' ? '{"query":"私密内容"' : JSON.stringify(args)
+    }))
+    const truncated = failure === 'truncated'
+    const refusal = failure === 'refusal'
+    if (protocol === 'chat') return { choices: [{
+      finish_reason: truncated ? 'length' : failure === 'mismatch' ? 'stop' : 'tool_calls',
+      message: {
+        content: '附带正文', reasoning_content: '隐藏', refusal: refusal ? '拒答' : null,
+        tool_calls: pending.map(call => ({ type: 'function', function: call }))
+      }
+    }] }
+    if (protocol === 'responses') return {
+      status: truncated ? 'incomplete' : 'completed',
+      output: [
+        { type: 'reasoning', text: '隐藏' },
+        ...pending.map(call => ({ type: 'function_call', status: 'completed', ...call })),
+        { type: 'message', content: [refusal ? { type: 'refusal' } : { type: 'output_text', text: '附带正文' }] }
+      ]
+    }
+    return {
+      stop_reason: truncated ? 'max_tokens' : failure === 'mismatch' ? 'end_turn' : 'tool_use',
+      content: [
+        { type: 'thinking', thinking: '隐藏' },
+        ...pending.map((call, i) => ({
+          type: 'tool_use', name: call.name, input: i && failure === 'invalid' ? call.arguments : inputs[i]
+        })),
+        refusal ? { type: 'refusal' } : { type: 'text', text: '附带正文' }
+      ]
+    }
+  }
+
+  it('只发一轮非流式请求，按原顺序交付调用，不泄漏思考或附带正文', async () => {
+    const { opts, calls } = await mock(protocol, res => res.end(JSON.stringify(reply())))
+    opts.maxTokens = 400
+    expect(await generateToolTurn(opts, system, messages, tools)).toEqual({
+      text: '', calls: inputs.map(args => ({ name, arguments: args }))
+    })
+    expect(calls).toHaveLength(1)
+    expect(calls[0].body).toEqual({
+      model: 'local', stream: false,
+      ...{
+        chat: {
+          messages: [{ role: 'system', content: system }, ...messages], max_completion_tokens: 400,
+          tools: [{ type: 'function', function: tools[0] }]
+        },
+        responses: {
+          store: false, instructions: system, input: messages, max_output_tokens: 400,
+          tools: [{ type: 'function', ...tools[0], strict: false }]
+        },
+        claude: { system, messages, max_tokens: 400, tools: [{ name, description, input_schema: parameters }] }
+      }[protocol]
+    })
+  })
+
+  it('没有调用时允许普通 JSON 和忽略 stream:false 的 SSE 网关返回正文', async () => {
+    const replies: Serve[] = [
+      res => res.end(JSON.stringify(ordinary(protocol))), sendStream(stream(protocol).join(''))
+    ]
+    const { opts } = await mock(protocol, res => replies.shift()!(res))
+    for (let i = 0; i < 2; i++) {
+      expect(await generateToolTurn(opts, system, messages, tools)).toEqual({ text: 'M6 待确认', calls: [] })
+    }
+  })
+
+  it('拒绝截断、拒答、越权工具名及畸形参数，整批丢弃且不重试', async () => {
+    const replies = [reply('truncated'), reply('refusal'), reply('unknown'), reply('invalid')]
+    const { opts, calls } = await mock(protocol, res => res.end(JSON.stringify(replies.shift())))
+    for (const reason of ['incomplete', 'incomplete', 'format', 'format']) {
+      await expect(generateToolTurn(opts, system, messages, tools)).rejects.toThrow(new RegExp('^' + reason + '$'))
+    }
+    expect(calls).toHaveLength(4)
+  })
+
+  if (protocol !== 'responses') {
+    it('工具结束标记与实际调用不一致时也不能交付正文', async () => {
+      const replies = [reply('missing'), reply('mismatch')]
+      const { opts } = await mock(protocol, res => res.end(JSON.stringify(replies.shift())))
+      for (let i = 0; i < 2; i++) {
+        await expect(generateToolTurn(opts, system, messages, tools)).rejects.toThrow(/^incomplete$/)
+      }
+    })
+  }
+
+  it('收到完整调用 JSON 后仍须等到 HTTP 响应完整结束', async () => {
+    const body = JSON.stringify(reply())
+    const { opts } = await mock(protocol, res => {
+      res.writeHead(200, { 'content-length': Buffer.byteLength(body) + 1 })
+      res.end(body)
+    })
+    await expect(generateToolTurn(opts, system, messages, tools)).rejects.toThrow(/^incomplete$/)
+  })
+})
+
+it('Responses 拒绝未完成的调用，即使顶层已标为完成', async () => {
+  const { opts } = await mock('responses', res => res.end(JSON.stringify({
+    status: 'completed', output: [{ type: 'function_call', status: 'in_progress', name: 'search', arguments: '{}' }]
+  })))
+  await expect(generateToolTurn(opts, system, messages, [{ name: 'search', description: '', parameters: {} }]))
+    .rejects.toThrow(/^incomplete$/)
+})
+
+it.each([400, 422])('不支持工具的网关返回 %i 时保留状态码，不重试也不返回错误原文', async status => {
+  const { opts, calls } = await mock('chat', res => res.writeHead(status).end(JSON.stringify({
+    error: { param: 'tools', message: '私密内容' }
+  })))
+  await expect(generateToolTurn(opts, system, messages, [{ name: 'search', description: '', parameters: {} }]))
+    .rejects.toMatchObject({ message: 'parameters', status })
+  expect(calls).toHaveLength(1)
 })
 
 describe('自动查找模型', () => {

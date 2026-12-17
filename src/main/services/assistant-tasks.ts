@@ -84,7 +84,7 @@ function stamp(ts: number): string {
 }
 
 export function taskPrompt(req: AssistantRequest, sources: Evidence[], name: string, selfName: string,
-  replyStyle: ReplyStyle = 'auto', habit?: PersonalStyle) {
+  replyStyle: ReplyStyle = 'auto', habit?: PersonalStyle, toolResults?: readonly object[]) {
   if (req.task === 'rewrite') sources = []
   if (req.task === 'reply') sources = sources.filter(s => s.convId === req.convId)
   const system = [
@@ -122,6 +122,7 @@ export function taskPrompt(req: AssistantRequest, sources: Evidence[], name: str
     state: item.progress, evidence: item.history.map(row => sources.indexOf(row) + 1)
   }))
   const content = JSON.stringify({
+    toolResults,
     assistant: name, me: sources.length ? selfName : undefined,
     question: req.task === 'ask' ? req.text : undefined, draft: req.task === 'rewrite' ? req.text : undefined,
     target: req.task === 'reply' ? sources.findIndex(s => s.msgId === req.messageId) + 1 : undefined,

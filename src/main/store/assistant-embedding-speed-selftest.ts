@@ -11,10 +11,49 @@ import { ConvRepo } from './conv-repo'
 import { openMemoryDatabase } from './db'
 import { MsgRepo } from './msg-repo'
 
+/** 规划和空结果确认都不计入回答请求。切换到普通话题后，模型可以直接作答。 */
+export function mockSearchModel(directQuestion?: string) {
+  const plans: string[] = []
+  function respond(body: string): string | undefined {
+    const { messages, tools } = JSON.parse(body)
+    if (!tools) return
+    const { question, toolResults } = JSON.parse(messages.at(-1).content)
+    if (directQuestion && question === directQuestion) return
+    if (toolResults?.length && toolResults[0].result?.count !== 0) return
+    plans.push(body)
+    if (toolResults?.length) {
+      const message = { role: 'assistant', content: '没有找到。' }
+      return JSON.stringify({ choices: [{ message, finish_reason: 'stop' }] })
+    }
+    const call = { type: 'function', id: 'search_1', function: { name: 'search_messages', arguments: '{}' } }
+    const message = { role: 'assistant', content: null, tool_calls: [call] }
+    return JSON.stringify({ choices: [{ message, finish_reason: 'tool_calls' }] })
+  }
+  function verify(privateText: RegExp) {
+    assert(plans.length > 0)
+    for (const body of plans) {
+      assert.doesNotMatch(body, privateText)
+      const { messages, tools } = JSON.parse(body)
+      assert(tools.some((tool: { function: { name: string } }) => tool.function.name === 'search_messages'))
+      const prompt = JSON.parse(messages.at(-1).content)
+      assert.deepEqual(prompt.messages ?? [], [])
+      if (!prompt.toolResults?.length) continue
+      assert.equal(prompt.toolResults.length, 1)
+      const call = prompt.toolResults[0]
+      assert.equal(call.name, 'search_messages')
+      assert.deepEqual(call.arguments, {})
+      assert.equal(call.result.count, 0)
+      assert.deepEqual(call.result.numbers ?? [], [])
+    }
+  }
+  return { plans, respond, verify }
+}
+
 export async function verifyAssistantEmbeddingSpeed(): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'pantry-embedding-speed-'))
   const db = openMemoryDatabase()
   const now = Date.now
+  const model = mockSearchModel()
   let status = 504, requests = 0
   const server = createServer(async (req, res) => {
     let body = ''
@@ -27,6 +66,8 @@ export async function verifyAssistantEmbeddingSpeed(): Promise<void> {
       const input: string[] = JSON.parse(body).input
       res.end(JSON.stringify({ data: input.map((_, index) => ({ index, embedding: [1, 0] })) }))
     } else if (req.url === '/v1/chat/completions') {
+      const turn = model.respond(body)
+      if (turn) return res.end(turn)
       const content = body.includes('matches') ? '{"matches":[1]}' : '访客账号还在审批中 [1]'
       res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }] }))
     } else res.writeHead(404).end()
@@ -101,6 +142,7 @@ export async function verifyAssistantEmbeddingSpeed(): Promise<void> {
     const one = await service.run(1, { id: 'one', task: 'ask', convId: single, text: '谁发过访客账号？' }, () => {})
     assert(one.ok && one.value.search === 'keyword' && one.value.sources[0]?.msgId === 'one')
     assert.equal(requests, 8)
+    model.verify(/还在审批中|通过后我通知你|登录权限已经开通了/)
   } finally {
     Date.now = now
     server.close()

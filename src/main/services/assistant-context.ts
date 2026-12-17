@@ -1,9 +1,13 @@
 import type { AssistantRequest, AssistantSource, AssistantSourceRef } from '../../shared/assistant'
 import { assistantTextLimit, offersReply, withoutSelfMention } from '../../shared/assistant-address'
 import type { MessageView } from '../../shared/ipc'
+import { nwtCaptureId, type NwtMode } from '../../shared/nwt'
 import type { AppDatabase } from '../store/db'
 import { toFtsQuery } from '../store/fts'
-import { fileNameSqlV20 } from '../store/search-text'
+import { nwtInbox } from '../store/nwt-history'
+import { fileNameSqlV20, matchTerms } from '../store/search-text'
+import { IMAGE_FILE_EXTENSIONS } from '../../shared/media'
+import type { InboxQuery } from './assistant-inbox'
 import { literalScore, retrievalHints } from './assistant-retrieval'
 import { messageIntent } from './assistant-intent'
 
@@ -105,7 +109,7 @@ const joins = `JOIN conversations c ON c.id=m.conv_id
 // 显式匹配 idx_messages_recent 的部分索引条件，日期过滤可走 (ts,seq)。
 const eligible = "m.status='sent' AND m.status<>'recalled' AND m.kind IN ('text','file')"
 
-function localDay(question: string): [number, number] | undefined {
+export function localDay(question: string): [number, number] | undefined {
   const found = /昨天|昨日|今天|今日|前天|yesterday|today/i.exec(question)
   if (!found) return
   const n = /昨天|昨日|yesterday/i.test(found[0]) ? 1 : found[0] === '前天' ? 2 : 0
@@ -163,8 +167,65 @@ export function needsHistory(req: AssistantRequest): boolean {
     !/^[\d\s()+×÷*\/.=?？%+-]+(?:等于几|等于多少|是多少)?[?？]?$/.test(q)
 }
 
+export interface InboxEntry {
+  channel: 'tea' | NwtMode
+  name: string
+  count: number
+}
+
 export class AssistantContext {
   constructor(private readonly db: AppDatabase, private readonly nameOf: (id: string) => string, private readonly selfId: string) {}
+
+  // 按收件时间和方向核对整天的记录。与内容查找、未读批次分开，结果不含正文和消息 ID。
+  inbox(query: InboxQuery, convId: string | undefined, excluded: ReadonlySet<string>): InboxEntry[] {
+    const { start, end, source, keyword, kind } = query
+    if (convId && (!convId.startsWith('single:') || (source !== 'tea' && source !== 'all'))) throw new Error('excluded')
+    const entries: InboxEntry[] = []
+    const normalize = (s: string) => s.normalize('NFKC').replace(/\s/g, '').toLowerCase()
+    const sender = query.sender && normalize(query.sender)
+    if (source === 'all' || source === 'tea') {
+      const params: Record<string, string | number> = { start, end, self: this.selfId, excluded: JSON.stringify([...excluded]) }
+      const where: string[] = []
+      if (convId) {
+        params.convId = convId
+        where.push('m.conv_id=@convId')
+      }
+      if (kind === 'image') {
+        const imageFile = IMAGE_FILE_EXTENSIONS.map(ext => `${fileNameSqlV20} LIKE '%${ext}'`).join(' OR ')
+        where.push(`(m.kind='image' OR (m.kind='file' AND (${imageFile})))`)
+      } else if (kind) {
+        params.kind = kind
+        where.push('m.kind=@kind')
+      }
+      if (keyword) {
+        const text = `CASE WHEN m.kind IN ('file','image') THEN ${fileNameSqlV20} WHEN m.kind='text' THEN m.content END`
+        where.push(matchTerms(text, [keyword], params))
+      }
+      const rows = this.db.prepare(`SELECT c.peer_or_group_id AS id, p.nick, p.remark, count(*) AS count
+        FROM messages m JOIN conversations c ON c.id=m.conv_id
+        LEFT JOIN peers p ON p.node_id=c.peer_or_group_id
+        WHERE m.ts>=@start AND m.ts<@end AND m.status='sent' AND m.status<>'recalled'
+          AND c.type='single' AND m.is_mine=0 AND m.sender_id<>@self AND m.kind<>'system'
+          AND m.conv_id NOT IN (SELECT value FROM json_each(@excluded))
+          ${where.length ? 'AND ' + where.join(' AND ') : ''}
+        GROUP BY c.id`)
+        .all(params) as
+          { id: string; nick: string | null; remark: string | null; count: number }[]
+      for (const row of rows) {
+        const name = this.nameOf(row.id) || row.remark || row.nick || ''
+        if (sender && ![name, row.nick, row.remark].some(s => s && normalize(s) === sender)) continue
+        entries.push({ channel: 'tea', name, count: row.count })
+      }
+    }
+    if (!convId && source !== 'tea') {
+      for (const { mode, key, name, count } of nwtInbox(this.db, start, end, { keyword, kind })) {
+        if (source !== 'all' && source !== (mode === 'native' ? 'nwt' : 'ipmsg')) continue
+        if (excluded.has(nwtCaptureId(mode, key)) || (sender && normalize(name) !== sender)) continue
+        entries.push({ channel: mode, name, count })
+      }
+    }
+    return entries
+  }
 
   private evidence(row: Row): Evidence {
     // 多读一个字区分恰好达到上限与被截断的正文。提及范围和客户端一样采用 UTF-16 偏移。
@@ -427,13 +488,13 @@ export class AssistantContext {
   }
 
   // 纯语义命中可能是过时提议，补回相邻的明确引用和更正，不能排挤已选的精确结果。
-  completeMatches(req: AssistantRequest, keyword: Evidence[], merged: Evidence[]): Evidence[] {
+  completeMatches(req: AssistantRequest, keyword: Evidence[], merged: Evidence[], range?: [number, number]): Evidence[] {
     if (merged.length >= 14) return merged
     const selected = new Map(merged.map(row => [row.msgId, row]))
     const known = new Set(keyword.map(row => row.msgId))
     const extra = merged.filter(row => !known.has(row.msgId)).slice(0, 2)
     if (!extra.length) return merged
-    for (const row of this.withNeighbors(extra, localDay(req.text!))) {
+    for (const row of this.withNeighbors(extra, range ?? localDay(req.text!))) {
       if (selected.size >= 14) break
       if (selected.has(row.msgId)) continue
       const related = extra.some(hit => row.convId === hit.convId && (
@@ -445,14 +506,14 @@ export class AssistantContext {
     return [...selected.values()]
   }
 
-  search(req: AssistantRequest, excluded: string[], memories?: (day?: [number, number]) => Evidence[]):
+  search(req: AssistantRequest, excluded: string[], memories?: (day?: [number, number]) => Evidence[], range?: [number, number]):
     { matches: Evidence[]; candidates: Evidence[] } {
     if (!needsHistory(req)) return { matches: [], candidates: [] }
     const question = req.text!
     const terms = assistantTerms(question)
     const exact = exactText(question)
     const exactFile = !!exact && /\.[a-z][a-z0-9]{1,7}$/.test(exact)
-    const day = localDay(question)
+    const day = range ?? localDay(question)
     const params: Record<string, number | string> = { excluded: JSON.stringify(excluded) }
     let where = eligible + ' AND m.conv_id NOT IN (SELECT value FROM json_each(@excluded))'
     let conv = req.convId

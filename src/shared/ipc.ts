@@ -13,6 +13,7 @@ import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenI
 
 export const IpcChannels = {
   assistantSettings: 'assistant:settings',
+  assistantCompatChats: 'assistant:compat-chats',
   assistantSave: 'assistant:save',
   assistantTest: 'assistant:test',
   assistantModels: 'assistant:models',

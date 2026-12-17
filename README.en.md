@@ -12,7 +12,7 @@
 
 ## Download Teahouse
 
-To try the personal assistant, download [1.2.0 Beta 2](https://github.com/skyjt/teahouse/releases/tag/v1.2.0-beta.2). The table below lists **1.1.0 stable** installers. For an offline workplace, download the package in advance and carry it onto the LAN.
+To try the personal assistant, download [1.2.0 Beta 3](https://github.com/skyjt/teahouse/releases/tag/v1.2.0-beta.3). The table below lists **1.1.0 stable** installers. For an offline workplace, download the package in advance and carry it onto the LAN.
 
 | Your computer | Installer |
 | --- | --- |
@@ -129,11 +129,15 @@ Recent logs are stored as `.jsonl` files in these directories.
 
 Teahouse and Neiwangtong chat history stays on this computer. A full migration backup can carry both to a new device. Messages and files travel directly between devices. The app does not collect usage statistics. LAN traffic is **unencrypted**, so use Teahouse on a trusted network. [Protocol documentation](docs/en/protocol.md)
 
-**Personal assistant (1.2.0 Beta 2, off by default)**　Select the pony in the navigation rail or go to **Settings → Assistant**. Choose OpenAI Chat Completions, OpenAI Responses or Claude Messages, then enter a local or intranet service URL, model ID and any required key. The connection test sends a fixed sample. The three quick checks for pending replies, promises and handoffs run locally on up to 96 recent text messages in scope. Other questions, recaps and writing requests send your question, relevant excerpts or draft to your configured service. Follow-ups may include the last three turns. Optional embeddings also send the question and candidate excerpts to the embedding service. You can exclude chats in settings. Use a trusted service, prefer HTTPS and check the provider’s retention policy.
+**Personal assistant (1.2.0 Beta 3, off by default)**　Select the pony in the navigation rail or go to **Settings → Assistant**. Choose OpenAI Chat Completions, OpenAI Responses or Claude Messages, then enter a local or intranet service URL, model ID and any required key. The connection test sends a fixed sample. The three quick checks for pending replies, promises and handoffs run locally on up to 96 recent text messages in scope. Other questions, recaps and writing requests send your question, relevant excerpts or draft to your configured service. Follow-ups may include the last three turns. Optional embeddings also send the question and candidate excerpts to the embedding service. You can exclude chats in settings. Use a trusted service, prefer HTTPS and check the provider’s retention policy.
 
 **Model settings**　Chat and embedding keys are encrypted separately on this device. Re-enter any session-only keys from Beta 1 once after upgrading. Enter the service URL and key to select a model from the list, or type an ID manually. Enter `IP:port` to use HTTP with the default `/v1` base path. Enter the full URL for HTTPS or a hostname. If **Trust this address** appears, verify the address before selecting it. HTTP sends keys and content without encryption. Reasoning levels include Off, Low, Medium, High, Extra high and Maximum. Select Model default if your service does not support them.
 
-The current version searches a limited selection of local Teahouse messages and filenames. Neiwangtong, attachment contents and background task tracking are outside this iteration. **Insert** puts a suggested reply into the composer. You decide when to send it.
+The assistant searches a selection of local Teahouse messages and filenames, including records saved before you enabled the assistant. **Insert** puts a suggested reply into the composer. You decide when to send it.
+
+**Assistant history tools**　Ask “Who messaged me today?” or “How many attachments arrived via Neiwangtong last Friday afternoon?” The model can search Teahouse messages, check incoming direct messages or refine a query. Counts cover up to 31 days per query, including read messages, images and files. With no single chat selected, counts also cover Neiwangtong and IP Messenger / FeiQ. You can exclude each chat separately.
+
+Questions and recent assistant conversation history go to your configured model. Searching Teahouse can return relevant excerpts to the model. The inbox tool returns aggregate counts. Neiwangtong message contents, attachment names and sender lists stay on this device. Check the dates, filters and channels in the answer, as the model may select the wrong criteria.
 
 **Assistant settings → Reply style → Learn how I write** is off by default. When enabled, the app uses local rules to identify patterns in new messages you type and send successfully. In **Personal memories → Writing habits**, review examples, adjust a suggestion and select **Use in this chat only**. Under **Match the conversation**, confirmed habits guide **Help me reply** in that chat. Turning learning off pauses collection and use. You can still review and clear the examples.
 

@@ -14,13 +14,14 @@ import { AssistantEmbeddingCache } from './assistant-embedding-cache'
 import { AssistantEmbeddingRetry } from './assistant-embedding-retry'
 import { personalTodos } from './assistant-todos'
 import type { AppDatabase } from '../store/db'
-import { AssistantContext, AssistantUnread, type Evidence } from './assistant-context'
+import { AssistantContext, AssistantUnread, needsHistory, type Evidence } from './assistant-context'
+import { runHistoryAgent } from './assistant-agent'
 import { progressQuery, progressAnswer } from './assistant-progress'
 import { workAnswer, workQuery } from './assistant-work'
 import { briefAnswer } from './assistant-brief'
 import type { BriefModels } from './assistant-brief-links'
 import { briefQuery } from './assistant-brief-query'
-import { checkChatAnswer, needsCitations } from './assistant-citations'
+import { needsCitations } from './assistant-citations'
 import { mergeMatches, taskAnswer, taskPrompt, validateTask } from './assistant-tasks'
 import { embedTexts, generateText, listModels } from './assistant-transport'
 
@@ -375,36 +376,39 @@ export class AssistantService {
         if (work) return workAnswer(work, context, req.convId, excluded, remembered())
       }
       const chatOptions = this.options(signal, chat)
-      const lookup = lookupRequest(req)
+      const timeoutMs = chat.effort === 'off' ? 20_000 : 30_000
       let rows: Evidence[] = []
       let unreadCount: number | undefined
-      let search: AssistantAnswer['search'] = 'none'
-      if (context && req.task === 'ask') {
+      if (context && req.task === 'ask' && needsHistory(req)) {
         state.searching = true
-        const { matches, candidates } = context.search(lookup, excluded, remembered)
-        rows = matches
-        if (matches.length || candidates.length) search = 'keyword'
-        for (const row of matches) conversations.add(row.convId)
-        // 仅有一条且本机已经找到它，不需要再用向量对它排序。
-        const singleMatch = candidates.length === 1 && matches.length === 1 && candidates[0].msgId === matches[0].msgId
-        if (embedding && candidates.length && !singleMatch) {
-          for (const row of candidates) conversations.add(row.convId)
-          const vectors = await this.embed(signal, embedding, self, lookup.text!, candidates)
-          if (vectors.length) {
-            rows = context.completeMatches(lookup, matches, mergeMatches(matches, candidates, vectors))
-            search = 'hybrid'
+        return runHistoryAgent({
+          req, context, name, selfName: this.deps.selfName(), model: { ...chatOptions, timeoutMs }, excluded: this.excluded,
+          search: async (query, range) => {
+            const lookup = query ? { ...req, text: query } : lookupRequest(req)
+            const { matches, candidates } = context.search(lookup, excluded, remembered, range)
+            let found = matches
+            let search: AssistantAnswer['search'] = matches.length || candidates.length ? 'keyword' : 'none'
+            for (const row of matches) conversations.add(row.convId)
+            // 仅有一条且本机已经找到它，不需要再用向量对它排序。
+            const singleMatch = candidates.length === 1 && matches.length === 1 && candidates[0].msgId === matches[0].msgId
+            if (embedding && candidates.length && !singleMatch) {
+              for (const row of candidates) conversations.add(row.convId)
+              const vectors = await this.embed(signal, embedding, self, lookup.text!, candidates)
+              if (vectors.length) {
+                found = context.completeMatches(lookup, matches, mergeMatches(matches, candidates, vectors), range)
+                search = 'hybrid'
+              }
+            }
+            return { rows: found.sort((a, b) => a.seq - b.seq), search }
           }
-        }
-        // 模型按时间顺序理解改期和接手。相关度只参与挑选，引用编号随后统一生成。
-        rows.sort((a, b) => a.seq - b.seq)
-      } else if (context && req.task !== 'rewrite') {
+        })
+      } else if (context && (req.task === 'reply' || req.task === 'recap')) {
         const result = context.conversation(req, this.unread.ids(req.convId!))
         conversations.add(req.convId!)
         rows = result.rows
         unreadCount = result.unreadCount
         if (!rows.length) throw new Error('empty')
       }
-      if (embedding && req.task === 'ask') context?.assertCurrent(rows)
       if (signal.aborted) throw new Error('cancelled')
       let habit: PersonalStyle | undefined
       if (req.task === 'reply' && context && self && this.settings.learnStyle && replyStyle === 'auto' &&
@@ -416,18 +420,12 @@ export class AssistantService {
           // 学习文件不可用时仍可按本轮聊天正常拟稿。
         }
       }
-      const verify = req.task === 'ask' && needsCitations(lookup)
-      if (verify && !rows.length) return checkChatAnswer(lookup, '', rows, search)
       const { system, messages } = taskPrompt(req, rows, name, this.deps.selfName(), replyStyle, habit)
-      // 先核对聊天引用，再显示整句，避免错误的时间或编号先以流式回答闪现。
-      const onDelta = req.task === 'ask' ? (text: string) => { if (!verify && !signal.aborted) stream(text) } : undefined
-      // 冷启动加推理可能在 20 秒后才输出正文。仅放宽生成的总时限，测试和向量仍单独限时。
-      const timeoutMs = chat.effort === 'off' ? 20_000 : 30_000
+      const onDelta = req.task === 'ask' ? (text: string) => { if (!signal.aborted) stream(text) } : undefined
       const text = await generateText({ ...chatOptions, timeoutMs }, system, messages, onDelta)
       if (signal.aborted) throw new Error('cancelled')
       context?.assertCurrent(rows)
-      if (verify) return checkChatAnswer(lookup, text, rows, search)
-      return taskAnswer(req, text, rows, search, unreadCount)
+      return taskAnswer(req, text, rows, 'none', unreadCount)
     })
   }
 }

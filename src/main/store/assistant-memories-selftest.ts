@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import type { AssistantEndpoint } from '../../shared/assistant'
 import { AssistantService } from '../services/assistant'
 import { AssistantConfig } from './assistant-config'
+import { mockSearchModel } from './assistant-embedding-speed-selftest'
 import { ConvRepo } from './conv-repo'
 import { openMemoryDatabase } from './db'
 import { MsgRepo } from './msg-repo'
@@ -16,6 +17,7 @@ export async function verifyAssistantMemories(): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'pantry-memories-'))
   const db = openMemoryDatabase()
   const inputs: string[] = [], chats: string[] = []
+  const model = mockSearchModel()
   const server = createServer(async (req, res) => {
     let body = ''
     req.setEncoding('utf8')
@@ -27,6 +29,8 @@ export async function verifyAssistantMemories(): Promise<void> {
       const data = texts.map((text, index) => ({ index, embedding: /访客|登录/.test(text) ? [1, 0] : [0, 1] }))
       res.end(JSON.stringify({ data }))
     } else {
+      const turn = model.respond(body)
+      if (turn) return res.end(turn)
       chats.push(body)
       res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '已核对' }, finish_reason: 'stop' }] }))
     }
@@ -162,6 +166,7 @@ export async function verifyAssistantMemories(): Promise<void> {
     assert.throws(() => service.memories(remember), /excluded/)
     await withoutOriginal(question)
     await withoutOriginal('谁发过访客账号？')
+    model.verify(/权限还在审批|审批顺延|会议室预订|外部大楼周末检修|清单\.pdf|入群通知|发送失败|字{10}/)
     service.save({ revision: service.view().revision, excluded: [] })
     service = open()
     assert.deepEqual(list(), [])

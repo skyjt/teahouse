@@ -2,6 +2,7 @@
 import { ref, shallowRef } from 'vue'
 import { NButton, NInput } from 'naive-ui'
 import type { GroupView, PeerView } from '../../../shared/ipc'
+import { nwtCaptureId } from '../../../shared/nwt'
 import { matchesPerson } from '../../../shared/person-search'
 import { contactIdentities } from '../utils/contact-identity'
 import { tr } from '../utils/i18n'
@@ -25,15 +26,26 @@ const { list, rows, remaining, showMore } = useContactBatch(() =>
 async function load(): Promise<void> {
   state.value = 'loading'
   try {
-    const [conversations, peers, groups] = await Promise.all([
-      window.pantry.listConversations(), window.pantry.getPeers(), window.pantry.listGroups()
+    const [conversations, peers, groups, compat] = await Promise.all([
+      window.pantry.listConversations(), window.pantry.getPeers(), window.pantry.listGroups(),
+      window.pantry.listAssistantCompatChats()
     ])
     const people = new Map(peers.map(peer => [peer.nodeId, peer]))
     const chats = new Map(groups.map(group => [group.groupId, group]))
     const identities = contactIdentities(peers)
-    const ids = new Set([...props.excluded, ...conversations.map(conv => conv.id)])
+    const contacts = new Map(compat.map(row => [row.id, row.name]))
+    const names = new Map<string, number>()
+    for (const name of contacts.values()) names.set(name, (names.get(name) ?? 0) + 1)
+    const ids = new Set([...props.excluded, ...conversations.map(conv => conv.id), ...contacts.keys()])
     items.value = [...ids].map(id => {
       const key = id.slice(id.indexOf(':') + 1)
+      if (id.startsWith('compat:')) {
+        const source = id.startsWith(nwtCaptureId('ipmsg', '')) ? tr('飞鸽/飞秋互通') : tr('内网通')
+        const target = key.slice(key.indexOf(':') + 1)
+        const name = contacts.get(id) || target
+        const hint = target.startsWith('nwt:') ? target.slice(-6) : target
+        return { id, name, detail: (names.get(name) ?? 0) > 1 ? source + ' · ' + hint : source }
+      }
       if (id.startsWith('group:')) {
         const group = chats.get(key)
         return { id, group, name: group?.name || key, detail: tr('讨论组') }
@@ -61,6 +73,7 @@ void load()
     <div v-else ref="list" class="list">
       <label v-for="row in rows" :key="row.id" :title="row.name">
         <AvatarMark v-if="row.peer" class="avatar" :avatar="row.peer.avatar" :avatar-hash="row.peer.avatarHash" :name="row.name" />
+        <AvatarMark v-else-if="row.id.startsWith('compat:')" class="avatar" :avatar="-1" :name="row.name" />
         <GroupAvatar v-else-if="row.id.startsWith('group:')" class="avatar" :avatar-hash="row.group?.avatarHash" />
         <span class="truncate">{{ row.name }}</span>
         <small v-if="row.detail" class="truncate">{{ row.detail }}</small>

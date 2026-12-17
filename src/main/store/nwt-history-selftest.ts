@@ -7,10 +7,88 @@ import { nwtKey, type NwtMessage, type NwtPeer, type NwtGroup } from '../../shar
 import { PorterService } from '../services/porter'
 import { readZip } from '../util/zip-store'
 import { openDatabase } from './db'
-import { MIGRATIONS } from './migrations'
-import { NwtHistory } from './nwt-history'
+import { applyMigrations, MIGRATIONS } from './migrations'
+import { NwtHistory, nwtInbox, nwtInboxContacts } from './nwt-history'
+
+function verifyNwtInboxUpgrade(): void {
+  let query = ''
+  const db = new Database(':memory:', { verbose: sql => { query = String(sql) } })
+  try {
+    for (const sql of MIGRATIONS.slice(0, 22)) db.exec(sql)
+    db.pragma('user_version = 22')
+    const native = new NwtHistory(db, 'native')
+    const legacy = new NwtHistory(db, 'ipmsg')
+    const ip = '192.0.2.10'
+    const incoming: NwtMessage = { id: 'first', ip, at: 100, state: 'received', text: '不应返回的正文' }
+    // 同一 IP 在两个模式里属于不同人。原生旧记录缺少联系人，最后一条文件消息没有署名。
+    legacy.contact({ ip, client: 'ipmsg', name: '联系人新名', group: '', online: false, seen: 10 })
+    legacy.add({ ...incoming, sender: '旧名' }, false)
+    native.add({ ...incoming, sender: '张敏' }, false)
+    native.add({ ...incoming, id: 'earlier', sender: '原名' }, false)
+    native.add({ ...incoming, id: 'photo', at: 150, sender: '王宁', text: '',
+      parts: [{ kind: 'image', key: 'ab'.repeat(16) + '/' + 'cd'.repeat(16), state: 'ready' }] }, false)
+    native.add({ ...incoming, id: 'file', at: 199, text: '', file: { name: '文件名', size: 1, state: 'saved' } }, false)
+    const key = 'nwt:' + 'ab'.repeat(16)
+    native.add({ ...incoming, id: 'unknown', conversation: key }, false)
+    native.add({ ...incoming, id: 'prior', at: 99 })
+    native.add({ ...incoming, id: 'next', at: 200 })
+    native.add({ ...incoming, id: 'sent', state: 'sent' })
+    native.add({ ...incoming, id: 'recall', notice: 'native-recall-request', text: '' })
+    native.add({ ...incoming, id: 'invalid', conversation: 'invalid' })
+    native.add({ ...incoming, id: 'group', conversation: 'group:' + 'ab'.repeat(16) })
+    db.exec(`INSERT INTO nwt_messages(mode,conversation,id,received,transient,payload) VALUES
+      ('native','192.0.2.10','broken',1,0,'{坏数据'),
+      ('native','192.0.2.10','recalled',1,0,'{"state":"recalled","at":123}')`)
+    applyMigrations(db)
+    assert.deepEqual(nwtInbox(db, 100, 200), [
+      { mode: 'ipmsg', key: ip, name: '联系人新名', count: 1 },
+      { mode: 'native', key: ip, name: '王宁', count: 4 },
+      { mode: 'native', key, name: '', count: 1 }
+    ])
+    const plan = db.prepare('EXPLAIN QUERY PLAN ' + query).all() as { detail: string }[]
+    assert.ok(plan.some(row => row.detail.includes('SEARCH nwt_messages USING INDEX nwt_inbox_time')),
+      '应按日期范围读取内网通私聊索引')
+    assert.deepEqual(nwtInbox(db, 201, 300), [])
+    assert.deepEqual(nwtInbox(db, 100, 200, { kind: 'file', keyword: '文件名' }), [
+      { mode: 'native', key: ip, name: '王宁', count: 1 }
+    ], '只命中无署名文件时仍能从同一时段补齐发件人姓名')
+    legacy.setChatSetting(ip, 'hidden', true)
+    legacy.add({ ...incoming, ip: '192.0.2.11', id: 'out', state: 'sent' })
+    assert.deepEqual(nwtInboxContacts(db), [
+      { id: 'compat:ipmsg:' + ip, name: '联系人新名' },
+      { id: 'compat:ipmsg:192.0.2.11', name: '' },
+      { id: 'compat:native:' + ip, name: '王宁' },
+      { id: 'compat:native:' + key, name: '' }
+    ], '排除页包含已移出最近会话、仅发出过消息和缺档的私聊，不带出正文')
+
+    const sample = { ...incoming, at: 300, text: '隐藏字段' }
+    const image = { kind: 'image', key: 'ab'.repeat(16) + '/' + 'cd'.repeat(16), state: 'ready' } as const
+    native.add({ ...sample, id: 'mixed', sender: '王宁', parts: [
+      { kind: 'text', text: '计划 X%_A\\B' }, image, { kind: 'text', text: '备注' }, image
+    ] })
+    native.add({ ...sample, id: 'plain', text: '计划 XXA\\B' })
+    native.add({ ...sample, id: 'nudge', notice: 'nudge' })
+    legacy.add({ ...sample, id: 'jpeg', file: { name: '看板.JPEG', size: 10, state: 'offered' } })
+    legacy.add({ ...sample, id: 'zip', file: { name: '看板.png.zip', size: 12, state: 'saved' } })
+    const caption = { mode: 'native', key: ip, name: '王宁', count: 1 }
+    const attachment = { mode: 'ipmsg', key: ip, name: '联系人新名', count: 1 }
+    assert.deepEqual(nwtInbox(db, 300, 301, { kind: 'image' }), [attachment, caption])
+    assert.deepEqual(nwtInbox(db, 300, 301, { kind: 'file' }), [{ ...attachment, count: 2 }])
+    assert.deepEqual(nwtInbox(db, 300, 301, { kind: 'text' }), [{ ...caption, count: 2 }])
+    assert.deepEqual(nwtInbox(db, 300, 301, { kind: 'image', keyword: '看板' }), [attachment])
+    assert.deepEqual(nwtInbox(db, 300, 301, { kind: 'text', keyword: '计划 x%_a\\b' }), [caption])
+    assert.deepEqual(nwtInbox(db, 300, 301, { kind: 'image', keyword: '备注' }), [caption])
+    for (const keyword of ['隐藏字段', '王宁', image.key, 'B备注', '计划  X']) {
+      assert.deepEqual(nwtInbox(db, 300, 301, { keyword }), [], '只匹配连续的可见文字或文件名')
+    }
+  } finally {
+    db.close()
+  }
+  assert.throws(() => nwtInbox(db, 100, 200), '数据库读取失败不能回答没有收到消息')
+}
 
 export function verifyNwtHistory(dir: string): void {
+  verifyNwtInboxUpgrade()
   const path = join(dir, 'nwt-profile.db')
   const old = new Database(path)
   for (const sql of MIGRATIONS.slice(0, 16)) old.exec(sql)
@@ -169,6 +247,11 @@ export function verifyNwtHistory(dir: string): void {
   assert.ok(native.setChatSetting(key, 'muted', true))
   assert.equal(native.unreadCount(), 25)
   assert.ok(native.setChatSetting(key, 'hidden', true))
+  assert.equal(native.unreadCount(), 1)
+  assert.deepEqual(nwtInbox(db, 100, 101), [
+    { mode: 'ipmsg', key: peer.ip, name: '张敏', count: 1 },
+    { mode: 'native', key, name: '新名字', count: 334 }
+  ], '核对完整收信历史，包含已读和从最近会话移除的记录，排除已删除、群聊和发出记录')
   assert.equal(native.unreadCount(), 1)
   native.contact({ ...peer, name: '新名字', seen: Date.now() })
   native.add(previousPage.messages[0])

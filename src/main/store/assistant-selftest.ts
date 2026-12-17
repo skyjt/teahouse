@@ -13,9 +13,10 @@ import { verifyAssistantHabits } from './assistant-habits-selftest'
 import { verifyAssistantTodos } from './assistant-todos-selftest'
 import { verifyAssistantWork } from './assistant-work-selftest'
 import { verifyAssistantBrief } from './assistant-brief-selftest'
+import { verifyAssistantInbox } from './assistant-inbox-selftest'
 import { verifyAssistantSemantic } from './assistant-semantic-selftest'
 import { verifyAssistantFollowUp } from './assistant-follow-up-selftest'
-import { verifyAssistantEmbeddingSpeed } from './assistant-embedding-speed-selftest'
+import { mockSearchModel, verifyAssistantEmbeddingSpeed } from './assistant-embedding-speed-selftest'
 import { verifyAssistantRetrieval } from './assistant-retrieval-selftest'
 import { ConvRepo } from './conv-repo'
 import { openMemoryDatabase } from './db'
@@ -156,6 +157,12 @@ function verifyLookupContext(): void {
     assert.deepEqual(candidates, matches)
     assert.equal(matches[2].replyTo, 'hit')
     assert.deepEqual(search('今天查找验收清单').matches.map(row => row.msgId), ['hit', 'handoff', 'correction'])
+    const range: [number, number] = [midnight, midnight + 60_000]
+    const tool = { id: 'tool', task: 'ask', text: question } as const
+    const timed = context.search(tool, [excluded], day => { assert.deepEqual(day, range); return [] }, range)
+    assert.deepEqual(timed.matches.map(row => row.msgId), ['hit', 'handoff', 'correction'])
+    assert.deepEqual(context.completeMatches(tool, [], [timed.matches[0]], range).map(row => row.msgId),
+      ['hit', 'handoff', 'correction'])
     assert.deepEqual(search('谁发过合同？'), { matches: [], candidates: [] })
     assert.deepEqual(search('什么是验收清单？'), { matches: [], candidates: [] })
     assert.deepEqual(search(question, excluded), { matches: [], candidates: [] })
@@ -184,6 +191,7 @@ function verifyLookupContext(): void {
 
 /** 用真实 SQLite、主进程服务和回环模型验证请求边界，覆盖 Electron 内置 Node 运行时。 */
 export async function verifyAssistant(): Promise<void> {
+  await verifyAssistantInbox()
   await verifyProgress()
   await verifyAssistantTodos()
   await verifyAssistantWork()
@@ -199,6 +207,7 @@ export async function verifyAssistant(): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'pantry-assistant-'))
   const db = openMemoryDatabase()
   const bodies: string[] = []
+  const model = mockSearchModel('在哪儿？')
   let failEmbedding = false
   let streamAnswer = false
   let answer = '已确认 [1]'
@@ -207,8 +216,10 @@ export async function verifyAssistant(): Promise<void> {
     let body = ''
     req.setEncoding('utf8')
     for await (const chunk of req) body += chunk
-    bodies.push(body)
     res.setHeader('content-type', 'application/json')
+    const turn = model.respond(body)
+    if (turn) return res.end(turn)
+    bodies.push(body)
     if (req.url === '/v1/embeddings') {
       if (failEmbedding) { res.writeHead(503).end(); return }
       const data = JSON.parse(body).input.map((_: string, index: number) => ({ index, embedding: [1, index] }))
@@ -301,9 +312,11 @@ export async function verifyAssistant(): Promise<void> {
       assert.deepEqual(value.sources.slice(-3).map(s => s.msgId), ['request', 'takeover', 'change'])
     }
     const noHitCount = bodies.length
+    const previousPlans = model.plans.length
     const missing = await run({ task: 'ask', text: '谁发过 zzqxy987654？' })
     assert(missing.ok && missing.value.search === 'local' && !missing.value.sources.length)
     assert.equal(bodies.length, noHitCount)
+    assert.equal(model.plans.length, previousPlans + 2)
     answer = '周六 18:00 在西楼验收 [99]'
     streamAnswer = true
     const deltas: string[] = []
@@ -331,6 +344,7 @@ export async function verifyAssistant(): Promise<void> {
     ] })
     assert(changed.ok && !changed.value.sources.length && changed.value.text === answer)
     answer = '已确认 [1]'
+    model.verify(/机密|已撤回|private|不要分享|另一群的消息|西楼|清单\.pdf|周五验收吗|周五前请发|你不用发了|改为周四/)
     assert.doesNotMatch(bodies.join(''), /机密|已撤回|private|不要分享|另一群的消息/)
     beforeAnswer = () => { messages.recall('fresh') }
     assert.deepEqual(await run({ task: 'reply', convId, messageId: 'fresh' }), { ok: false, error: 'stale' })

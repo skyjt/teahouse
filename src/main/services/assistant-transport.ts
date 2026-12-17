@@ -22,6 +22,14 @@ export interface ModelOptions extends ConnectionOptions {
   maxTokens?: number
 }
 
+export interface AssistantTool {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+
+export type ToolTurn = { text: string; calls: Array<{ name: string; arguments: unknown }> }
+
 type Message = { role: 'user' | 'assistant'; content: string }
 type RecordValue = Record<string, unknown>
 type EventHandler = (event: string, data: string) => void
@@ -505,6 +513,71 @@ export async function generateText(
   const payload = generationPayload(opts, system, messages, !!onDelta)
   const reader = new AnswerReader(opts, onDelta)
   return reader.finish(await post(opts, payload, reader.event))
+}
+
+function functionCall(data: RecordValue) {
+  return { name: text(data.name), arguments: parseJson(text(data.arguments)) }
+}
+
+/** 只有整轮完整、无拒答时才交付调用。工具轮的附带正文不作为最终回答。 */
+function toolCalls(protocol: AssistantEndpoint['protocol'], json: RecordValue): ToolTurn['calls'] {
+  if (json.type === 'error' || json.refusal) throw new ModelError('incomplete')
+  if (protocol === 'chat') {
+    if (!Array.isArray(json.choices)) throw new ModelError('format')
+    const choice = record(json.choices[0])
+    const message = record(choice.message)
+    const pending = message.tool_calls ?? []
+    if (!Array.isArray(pending)) throw new ModelError('format')
+    if (!pending.length) return []
+    if (choice.finish_reason !== 'tool_calls') throw new ModelError('incomplete')
+    chatText(message)
+    return pending.map(part => {
+      const call = record(part)
+      if (call.type !== 'function') throw new ModelError('format')
+      return functionCall(record(call.function))
+    })
+  }
+
+  const responses = protocol === 'responses'
+  const parts = responses ? json.output : json.content
+  if (!Array.isArray(parts)) throw new ModelError('format')
+  const pending: RecordValue[] = []
+  for (const part of parts) {
+    const item = record(part)
+    if (item.type === 'refusal' || item.type === 'error' || item.error ||
+        (item.status != null && item.status !== 'completed')) throw new ModelError('incomplete')
+    if (item.type === (responses ? 'function_call' : 'tool_use')) pending.push(item)
+  }
+  if (!pending.length) return []
+  if (responses) {
+    responsesText(json)
+    return pending.map(functionCall)
+  }
+  if (json.stop_reason !== 'tool_use') throw new ModelError('incomplete')
+  blocks(json.content, 'text')
+  return pending.map(item => ({ name: text(item.name), arguments: record(item.input) }))
+}
+
+/** 仅请求一轮。工具参数仍须由上层按本机允许的范围和各自的参数约束校验。 */
+export async function generateToolTurn(
+  opts: ModelOptions, system: string, messages: Message[], tools: AssistantTool[]
+): Promise<ToolTurn> {
+  const payload = generationPayload(opts, system, messages, false)
+  const { protocol } = opts.endpoint
+  const names = new Set(tools.map(tool => tool.name))
+  const definitions = tools.map(({ name, description, parameters }) => {
+    if (protocol === 'claude') return { name, description, input_schema: parameters }
+    if (protocol === 'chat') return { type: 'function', function: { name, description, parameters } }
+    // Responses 默认会把可选参数也转为必填。
+    return { type: 'function', name, description, parameters, strict: false }
+  })
+  // 兼容忽略 stream:false 仍以 SSE 返回最终文本的网关，增量不交给界面。
+  const reader = new AnswerReader(opts)
+  const json = await post(opts, { ...payload, tools: definitions }, reader.event)
+  if (opts.signal.aborted) throw new ModelError('cancelled')
+  const calls = json ? toolCalls(protocol, json) : []
+  if (calls.some(call => !names.has(call.name))) throw new ModelError('format')
+  return { text: calls.length ? '' : reader.finish(json), calls }
 }
 
 export async function embedTexts(opts: ModelOptions, texts: string[]): Promise<number[][]> {

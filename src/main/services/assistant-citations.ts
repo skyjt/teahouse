@@ -14,7 +14,10 @@ export function needsCitations(req: AssistantRequest): boolean {
   if (/^(?:请问|请|麻烦|帮我|\s)*(?:怎么|如何|怎样|在哪里|在哪儿|how (?:do|can|to)\b).{0,20}(?:搜索|导出|删除|清空|恢复|设置|备份|同步|迁移|delete|export|back up|restore)/i.test(q)) return false
   const history = /聊天记录|聊天中|群里|群聊|同事(?:说|提到|发(?:给|的|过|了))|谁(?:给我)?(?:发(?!明|现|展)|说|提到|传给|让)|给我发过|发给我|(?:昨天|今天|最近).{0,15}(?:说了|提到|有哪些事|有谁)|(?:发|说|提到)过.{0,12}[吗么？?]/i
   const lookup = /(?:查找|搜索|帮我查|查一下|回顾).{0,30}(?:消息|文件|记录|群|聊天)|who (?:said|sent)|in (?:the|our) (?:group|chat)\b|chat history|(?:my|the|our) (?:chats?|messages?)\b/i
-  return history.test(q) || lookup.test(q) || asksAboutSchedule(q)
+  // 网关可能静默忽略工具。收信事实同样需要证据，具体查哪些工具仍由模型决定。
+  const inbox = /私聊|私信|消息|来信|收信|附件|未读|内网通|飞鸽|飞秋|\b(?:messages?|attachments?|inbox|neiwangtong)\b/i
+  const activity = /收到|收过|发来|给我发|发给|有无|有没有|多少|几[条份个封]|谁|统计|数量|总数|\b(?:receive[d]?|sent|messaged|how many|any|who)\b/i
+  return history.test(q) || lookup.test(q) || (inbox.test(q) && activity.test(q)) || asksAboutSchedule(q)
 }
 
 // 兼容网关生成的全角引用和合并编号，统一使用一条引用对应一条原话的格式。
@@ -82,7 +85,7 @@ function relatedExcerpt(row: Evidence, hit: Evidence): boolean {
 }
 
 function noMatch(): AssistantAnswer {
-  return { text: tr('在当前范围内没找到相关聊天记录。'), search: 'local', points: [], suggestions: [], sources: [] }
+  return { text: tr('在当前范围的茶话间聊天里没找到相关记录。'), search: 'local', points: [], suggestions: [], sources: [] }
 }
 
 export function checkChatAnswer(
