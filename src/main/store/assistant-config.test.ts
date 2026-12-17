@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -27,7 +27,7 @@ describe('个人助手配置', () => {
     const config = new AssistantConfig(root)
     expect(config.view()).toMatchObject({
       revision: 0, enabled: false, name: '马仔', hints: true, followUps: false, replyStyle: 'auto', excluded: [], chat: null, embedding: null,
-      hasChatKey: false, hasEmbeddingKey: false, sessionOnly: true, embeddingOffline: false
+      hasChatKey: false, hasEmbeddingKey: false, embeddingOffline: false
     })
     expect(() => config.save({ revision: 0, enabled: true })).toThrow('unavailable')
     expect(readdirSync(root)).toEqual([])
@@ -38,6 +38,7 @@ describe('个人助手配置', () => {
     const again = new AssistantConfig(root)
     expect(again.view()).toEqual(view)
     expect(again.keyFor(chat)).toBe('')
+    expect(readdirSync(root)).toEqual(['assistant.json'])
     view.chat!.model = 'edited'
     view.excluded.length = 0
     expect(config.view()).toEqual(again.view())
@@ -88,7 +89,7 @@ describe('个人助手配置', () => {
   it('对话和向量即使同地址也分开加密，返回值不携带密钥或密文', () => {
     const config = new AssistantConfig(root, cipher)
     const view = config.save({ revision: 0, chat, embedding, chatKey: 'chat-secret', embeddingKey: 'vector-secret' })
-    expect(view).toMatchObject({ hasChatKey: true, hasEmbeddingKey: true, sessionOnly: false })
+    expect(view).toMatchObject({ hasChatKey: true, hasEmbeddingKey: true })
     expect(view).not.toHaveProperty('chatKey')
     expect(view).not.toHaveProperty('embeddingKey')
     expect(JSON.stringify(view)).not.toContain('secret')
@@ -118,22 +119,87 @@ describe('个人助手配置', () => {
     expect(new AssistantConfig(root, cipher).keyFor(chat)).toBe('')
   })
 
-  it('仅本次有效的密钥不落盘，重启后改其他设置仍须补填或明确清空', () => {
+  it('没有系统钥匙串时在当前用户目录加密保存，两种服务重启后可以分别沿用、替换和清除', () => {
     const config = new AssistantConfig(root)
-    config.save({ revision: 0, chat, embedding, chatKey: 'session-secret', enabled: true })
-    expect(config.keyFor(chat)).toBe('session-secret')
-    expect(readFileSync(file, 'utf8')).not.toContain('session-secret')
+    const saved = config.save({ revision: 0, chat, embedding, chatKey: 'chat-secret', embeddingKey: 'vector-secret' })
+    expect(JSON.stringify(saved)).not.toContain('secret')
+    expect(readFileSync(file, 'utf8')).not.toContain('secret')
+    const keyFile = join(root, 'assistant.key')
+    expect(readFileSync(keyFile)).toHaveLength(32)
+    if (process.platform !== 'win32') expect(statSync(keyFile).mode & 0o777).toBe(0o600)
+    const first = JSON.parse(readFileSync(file, 'utf8'))
+    const again = new AssistantConfig(root)
+    expect(again.view()).toEqual(saved)
+    expect(again.keyFor(chat)).toBe('chat-secret')
+    expect(again.keyFor(embedding)).toBe('vector-secret')
+    again.save({ revision: 1, name: '小茶', chatKey: 'chat-secret' })
+    const second = JSON.parse(readFileSync(file, 'utf8'))
+    expect(second.chatKey).not.toBe(first.chatKey)
+    expect(second.embeddingKey).toBe(first.embeddingKey)
+    const updated = new AssistantConfig(root, cipher)
+    expect(updated.keyFor(chat)).toBe('chat-secret')
+    updated.save({ revision: 2, chatKey: 'replacement' })
+    const mixed = new AssistantConfig(root, cipher)
+    expect(mixed.keyFor(chat)).toBe('replacement')
+    expect(mixed.keyFor(embedding)).toBe('vector-secret')
+    mixed.save({ revision: 3, chatKey: '', embedding: null })
+    expect(new AssistantConfig(root).view()).toMatchObject({
+      hasChatKey: false, hasEmbeddingKey: false, missingChatKey: false, missingEmbeddingKey: false
+    })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ chatKey: null, embeddingKey: null })
+  })
+
+  it('本地密文被篡改或替换了服务地址后不能被使用，也不能误认为免密', () => {
+    new AssistantConfig(root).save({ revision: 0, chat, embedding, chatKey: 'chat-secret', embeddingKey: 'vector-secret' })
+    const data = JSON.parse(readFileSync(file, 'utf8'))
+    data.chatKey = data.chatKey.slice(0, -4) + (data.chatKey.endsWith('AAAA') ? 'BBBB' : 'AAAA')
+    data.settings.embedding.baseUrl = 'http://127.0.0.1:8888/v1'
+    writeFileSync(file, JSON.stringify(data))
+    const changed = new AssistantConfig(root)
+    expect(changed.view()).toMatchObject({ missingChatKey: true, missingEmbeddingKey: true })
+    expect(() => changed.keyFor(chat)).toThrow('auth')
+    expect(() => changed.keyFor(data.settings.embedding)).toThrow('auth')
+  })
+
+  it('缺少本机加密文件时只读和保存其他设置不重建，恢复后沿用原密钥', () => {
+    new AssistantConfig(root).save({ revision: 0, chat, chatKey: 'chat-secret' })
+    const keyFile = join(root, 'assistant.key')
+    const key = readFileSync(keyFile)
+    rmSync(keyFile)
+    const missing = new AssistantConfig(root)
+    expect(missing.view().missingChatKey).toBe(true)
+    missing.save({ revision: 1, name: '小茶' })
+    expect(readdirSync(root)).toEqual(['assistant.json'])
+    writeFileSync(keyFile, key, { mode: 0o600 })
+    expect(new AssistantConfig(root).keyFor(chat)).toBe('chat-secret')
+  })
+
+  it.skipIf(process.platform === 'win32')('本机加密文件权限过宽时拒绝读写，不覆盖已有密钥', () => {
+    new AssistantConfig(root).save({ revision: 0, chat, chatKey: 'chat-secret' })
+    const keyFile = join(root, 'assistant.key')
+    chmodSync(keyFile, 0o644)
+    const unsafe = new AssistantConfig(root)
+    expect(unsafe.view().missingChatKey).toBe(true)
+    expect(() => unsafe.save({ revision: 1, chatKey: 'new-secret' })).toThrow(/^storage$/)
+    chmodSync(keyFile, 0o600)
+    expect(new AssistantConfig(root).keyFor(chat)).toBe('chat-secret')
+  })
+
+  it('旧版仅本次有效的标记仍须补填或明确清空，补填一次后即可跨重启使用', () => {
+    new AssistantConfig(root).save({ revision: 0, chat, embedding, enabled: true })
+    const data = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, JSON.stringify({ ...data, chatKey: '' }))
     const again = new AssistantConfig(root)
     expect(again.view()).toMatchObject({ enabled: true, hasChatKey: false, missingChatKey: true, missingEmbeddingKey: false })
     expect(() => again.keyFor(chat)).toThrow('auth')
     expect(again.keyFor(embedding)).toBe('')
     again.save({ revision: 1, hints: false })
-    const next = new AssistantConfig(root, cipher)
+    const next = new AssistantConfig(root)
     expect(() => next.keyFor(chat)).toThrow('auth')
     next.save({ revision: 2, chatKey: 'replacement' })
-    expect(next.keyFor(chat)).toBe('replacement')
+    expect(new AssistantConfig(root).keyFor(chat)).toBe('replacement')
     next.save({ revision: 3, chatKey: '' })
-    expect(new AssistantConfig(root, cipher).keyFor(chat)).toBe('')
+    expect(new AssistantConfig(root).keyFor(chat)).toBe('')
   })
 
   it('系统解密失败时保留密文，恢复后仍校验密文绑定的服务地址', () => {

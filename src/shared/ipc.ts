@@ -15,6 +15,7 @@ export const IpcChannels = {
   assistantSettings: 'assistant:settings',
   assistantSave: 'assistant:save',
   assistantTest: 'assistant:test',
+  assistantModels: 'assistant:models',
   assistantRun: 'assistant:run',
   assistantTodos: 'assistant:todos',
   assistantFollowUp: 'assistant:follow-up',

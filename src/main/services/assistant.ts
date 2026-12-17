@@ -1,9 +1,9 @@
 import {
-  isSourceRef, type AssistantAnswer, type AssistantEndpoint, type AssistantFollowUp, type AssistantHabit, type AssistantHabitRequest,
-  type AssistantMemory, type AssistantPatch, type AssistantRequest, type AssistantResult, type AssistantSettings, type AssistantTodo, type PersonalStyle
+  assistantNeedsTrust, isSourceRef, type AssistantAnswer, type AssistantEndpoint, type AssistantFollowUp, type AssistantHabit, type AssistantHabitRequest,
+  type AssistantMemory, type AssistantPatch, type AssistantRequest, type AssistantResult, type AssistantServiceAddress, type AssistantSettings, type AssistantTodo, type PersonalStyle
 } from '../../shared/assistant'
 import type { MessageView } from '../../shared/ipc'
-import { AssistantConfig, normalizeEndpoint, validateKey } from '../store/assistant-config'
+import { AssistantConfig, normalizeEndpoint, normalizeServiceAddress, validateKey } from '../store/assistant-config'
 import { AssistantFollowUpFile, AssistantHabitFile, AssistantMemoryFile, AssistantTodoFile, type HabitRecord } from '../store/assistant-references'
 import { localFollowUp } from './assistant-follow-up-check'
 import { confirmedStyle, learnFromSent, personalHabits } from './assistant-habits'
@@ -22,7 +22,7 @@ import type { BriefModels } from './assistant-brief-links'
 import { briefQuery } from './assistant-brief-query'
 import { checkChatAnswer, needsCitations } from './assistant-citations'
 import { mergeMatches, taskAnswer, taskPrompt, validateTask } from './assistant-tasks'
-import { embedTexts, generateText, type ModelOptions } from './assistant-transport'
+import { embedTexts, generateText, listModels } from './assistant-transport'
 
 interface Dependencies {
   config: AssistantConfig
@@ -38,12 +38,18 @@ interface Dependencies {
 }
 
 const safeErrors = new Set([
+  'trust', 'blocked', 'dnsScope', 'dns', 'adapter', 'refused', 'unreachable', 'tls', 'reset', 'reasoning',
   'address', 'auth', 'network', 'model', 'parameters', 'timeout', 'rate', 'incomplete', 'format', 'cancelled',
   'unavailable', 'storage', 'temporary', 'stale', 'empty', 'excluded', 'disabled', 'busy'
 ])
 
 export function assistantFailure(e: unknown): AssistantResult<never> {
-  return { ok: false, error: e instanceof Error && safeErrors.has(e.message) ? e.message : 'unavailable' }
+  if (!(e instanceof Error) || !safeErrors.has(e.message)) return { ok: false, error: 'unavailable' }
+  const status = 'status' in e ? e.status : undefined
+  if (typeof status === 'number' && Number.isInteger(status) && status >= 300 && status < 600) {
+    return { ok: false, error: e.message, status }
+  }
+  return { ok: false, error: e.message }
 }
 
 // 只沿用连续短追问前的查找词。本轮的会话范围和排除名单仍然生效，旧回答不能充当聊天来源。
@@ -207,7 +213,7 @@ export class AssistantService {
     for (const id of value.excluded) this.unread.clear(id)
     this.excluded = new Set(value.excluded)
     if (patch.excluded && this.excluded.size) this.forgetReferences()
-    this.settings = { ...value, embeddingOffline: this.embeddingRetry.offline }
+    this.settings = { ...value, embeddingOffline: value.embeddingOffline || this.embeddingRetry.offline }
     this.deps.updated(this.settings)
     return this.settings
   }
@@ -270,11 +276,18 @@ export class AssistantService {
     }
   }
 
-  private options(signal: AbortSignal, endpoint: AssistantEndpoint, key?: string): ModelOptions {
+  private options<T extends AssistantServiceAddress>(signal: AbortSignal, endpoint: T, key?: string) {
     return {
       signal, endpoint, adapterAddress: this.deps.adapterAddress(),
       apiKey: key === undefined ? this.deps.config.keyFor(endpoint) : validateKey(key)
     }
+  }
+
+  listModels(owner: number, id: string, raw: unknown, key?: string): Promise<AssistantResult<string[]>> {
+    return this.execute(owner, id, signal => {
+      const endpoint = normalizeServiceAddress(raw)
+      return listModels({ ...this.options(signal, endpoint, key), timeoutMs: 8000 })
+    })
   }
 
   test(owner: number, id: string, raw: unknown, key?: string): Promise<AssistantResult<null>> {
@@ -296,7 +309,7 @@ export class AssistantService {
   }
 
   private syncEmbeddingStatus(): void {
-    const offline = this.embeddingRetry.offline
+    const offline = this.embeddingRetry.offline || !!this.settings.embedding && assistantNeedsTrust(this.settings.embedding)
     if (offline === this.settings.embeddingOffline) return
     this.settings = { ...this.settings, embeddingOffline: offline }
     this.deps.updated(this.settings)
@@ -330,7 +343,8 @@ export class AssistantService {
     return this.execute(owner, id ?? '', async (signal, state) => {
       const { conversations } = state
       const req = validateTask(raw)
-      const { enabled, chat, name, embedding, excluded, replyStyle } = this.settings
+      const { enabled, chat, name, excluded, replyStyle } = this.settings
+      const embedding = this.settings.embedding && !assistantNeedsTrust(this.settings.embedding) ? this.settings.embedding : null
       if (!enabled || !chat) throw new Error('disabled')
       if (req.convId && this.excluded.has(req.convId)) throw new Error('excluded')
       const db = this.deps.database()

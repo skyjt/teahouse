@@ -269,7 +269,7 @@ async function run(kind: Task, source?: AssistantSource): Promise<void> {
     if (!response.ok) {
       if (response.error === 'format' && kind === 'rewrite') return fail(tr('未能核对整理结果，已保留原稿。'), true)
       if (response.error === 'format' && kind === 'reply') return fail(tr('没有合适的候选回复。'), true)
-      return fail(assistantError(response.error), true)
+      return fail(assistantError(response.error, response.status), true)
     }
     const answer = response.value
     if (kind === 'rewrite' && draft && edit) {

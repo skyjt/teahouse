@@ -22,7 +22,7 @@ interface AssistantOptions extends Windows {
 }
 
 function systemCipher() {
-  // Electron 22 cannot distinguish the Linux basic_text backend from a real keyring.
+  // Electron 22 无法辨认 Linux 的 basic_text 后端，改由 AssistantConfig 使用当前用户的本地密钥。
   try {
     return process.platform !== 'linux' && safeStorage.isEncryptionAvailable() ? safeStorage : undefined
   } catch {
@@ -76,6 +76,8 @@ export function registerAssistant(options: AssistantOptions): () => AssistantSer
   })
   ipcMain.handle(IpcChannels.assistantTest, (event, id, endpoint, key) =>
     allowed(event) ? current().test(event.sender.id, id, endpoint, key) : denied)
+  ipcMain.handle(IpcChannels.assistantModels, (event, id, endpoint, key) =>
+    allowed(event) ? current().listModels(event.sender.id, id, endpoint, key) : denied)
   ipcMain.handle(IpcChannels.assistantRun, (event, request) => {
     if (!allowed(event, true)) return denied
     // 设置窗口可能刚切换服务，主窗口尚未收到更新。旧窗口携带的历史不能交给新服务。

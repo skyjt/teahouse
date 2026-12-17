@@ -76,6 +76,7 @@ const api: PantryApi = {
   getAssistantSettings: () => ipcRenderer.invoke(IpcChannels.assistantSettings),
   saveAssistantSettings: patch => ipcRenderer.invoke(IpcChannels.assistantSave, patch),
   testAssistant: (id, endpoint, key) => ipcRenderer.invoke(IpcChannels.assistantTest, id, endpoint, key),
+  listAssistantModels: (id, endpoint, key) => ipcRenderer.invoke(IpcChannels.assistantModels, id, endpoint, key),
   runAssistant: request => ipcRenderer.invoke(IpcChannels.assistantRun, request),
   assistantTodos: request => ipcRenderer.invoke(IpcChannels.assistantTodos, request),
   assistantFollowUp: request => ipcRenderer.invoke(IpcChannels.assistantFollowUp, request),

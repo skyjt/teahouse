@@ -6,11 +6,11 @@ import type { WebContents } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IpcChannels } from '../shared/ipc'
 import { registerAssistant } from './assistant-ipc'
-import { generateText } from './services/assistant-transport'
+import { generateText, listModels } from './services/assistant-transport'
 
 const handlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>())
 vi.mock('electron', () => ({ ipcMain: { handle: handlers.set.bind(handlers) }, safeStorage: {} }))
-vi.mock('./services/assistant-transport', () => ({ generateText: vi.fn() }))
+vi.mock('./services/assistant-transport', () => ({ generateText: vi.fn(), listModels: vi.fn() }))
 
 const chat = { protocol: 'chat', baseUrl: 'http://127.0.0.1:8000', model: 'demo', effort: 'off', adaptive: false }
 const draft = { id: 'draft', task: 'rewrite', convId: 'group:a', text: '请确认。', revision: 1 }
@@ -38,6 +38,33 @@ describe('助手窗口和模型请求的生命周期', () => {
   afterEach(() => {
     handlers.clear()
     vi.resetAllMocks()
+  })
+
+  it('列模型只允许本应用配置窗口和主窗口，用规范地址和协议查找对应凭据', async () => {
+    const { settings, main, invoke, dir } = setup()
+    try {
+      const channel = IpcChannels.assistantModels
+      const target = { protocol: 'chat', baseUrl: chat.baseUrl + '/v1/' }
+      expect(invoke(settings, IpcChannels.assistantSave, { revision: 1, chatKey: 'fixture-chat',
+        embedding: { ...chat, protocol: 'embedding', effort: 'default' }, embeddingKey: 'fixture-embed'
+      })).toMatchObject({ ok: true })
+      vi.mocked(listModels).mockResolvedValue(['local'])
+      expect(await invoke({ ...main } as WebContents, channel, 'id', target)).toMatchObject({ ok: false })
+      expect(await invoke(main, channel, 'id', chat)).toMatchObject({ ok: false, error: 'parameters' })
+      expect(listModels).not.toHaveBeenCalled()
+      for (const [protocol, key] of [['chat', 'fixture-chat'], ['embedding', 'fixture-embed'], ['claude', '']]) {
+        expect(await invoke(settings, channel, 'id', { ...target, protocol })).toEqual({ ok: true, value: ['local'] })
+        expect(listModels).toHaveBeenLastCalledWith(expect.objectContaining({ apiKey: key }))
+      }
+      await invoke(main, channel, 'id', { ...target, baseUrl: target.baseUrl + 'proxy' })
+      expect(listModels).toHaveBeenLastCalledWith(expect.objectContaining({ apiKey: '' }))
+      vi.mocked(listModels).mockRejectedValueOnce(Object.assign(new Error('auth'), { status: 401, messageBody: 'secret' }))
+      expect(await invoke(main, channel, 'id', target)).toEqual({ ok: false, error: 'auth', status: 401 })
+      vi.mocked(listModels).mockRejectedValueOnce(new Error('unexpected body'))
+      expect(await invoke(main, channel, 'id', target)).toEqual({ ok: false, error: 'unavailable' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('设置窗口切换服务后，旧请求和缺少版本的请求都不能交给新服务', async () => {

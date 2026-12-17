@@ -3,15 +3,22 @@ import * as http from 'node:http'
 import * as https from 'node:https'
 import { isIP, isIPv4 } from 'node:net'
 import { TextDecoder } from 'node:util'
-import { assistantUrl, type AssistantEndpoint } from '../../shared/assistant'
+import {
+  assistantBaseUrl, assistantIPv4Scope, assistantNeedsTrust, assistantTrustTarget, assistantUrl,
+  type AssistantEndpoint, type AssistantServiceAddress
+} from '../../shared/assistant'
 
-export interface ModelOptions {
-  endpoint: AssistantEndpoint
+interface ConnectionOptions {
+  endpoint: AssistantServiceAddress
   apiKey: string
   /** 沿用启动时网卡绑定。undefined 自动，空字符串表示所选网卡不可用。 */
   adapterAddress: string | undefined
   signal: AbortSignal
   timeoutMs?: number
+}
+
+export interface ModelOptions extends ConnectionOptions {
+  endpoint: AssistantEndpoint
   maxTokens?: number
 }
 
@@ -19,10 +26,11 @@ type Message = { role: 'user' | 'assistant'; content: string }
 type RecordValue = Record<string, unknown>
 type EventHandler = (event: string, data: string) => void
 type Failure = 'auth' | 'address' | 'network' | 'timeout' | 'cancelled' | 'model' |
-  'parameters' | 'incomplete' | 'format' | 'rate' | 'unavailable'
+  'parameters' | 'incomplete' | 'format' | 'rate' | 'unavailable' | 'trust' | 'blocked' |
+  'dns' | 'dnsScope' | 'adapter' | 'refused' | 'unreachable' | 'tls' | 'reset' | 'reasoning'
 
 class ModelError extends Error {
-  constructor(code: Failure) { super(code) }
+  constructor(code: Failure, readonly status?: number) { super(code) }
 }
 
 function record(value: unknown): RecordValue {
@@ -40,19 +48,35 @@ function parseJson(data: string, failure: 'format' | 'incomplete' = 'format'): R
 }
 
 function serviceError(status: number, error?: unknown): ModelError {
-  if (status === 401 || status === 403) return new ModelError('auth')
-  if (status === 408 || status === 504) return new ModelError('timeout')
-  if (status === 429) return new ModelError('rate')
-  if (status >= 500) return new ModelError('unavailable')
+  const fail = (code: Failure) => new ModelError(code, status >= 300 ? status : undefined)
+  if (status === 401 || status === 403) return fail('auth')
+  if (status === 408 || status === 504) return fail('timeout')
+  if (status === 429) return fail('rate')
+  if (status >= 500) return fail('unavailable')
   if (error && typeof error === 'object') {
     const { code, type, param } = error as RecordValue
-    if (param === 'model' || code === 'model_not_found' || type === 'model_not_found') return new ModelError('model')
-    if (code === 'invalid_api_key' || type === 'authentication_error') return new ModelError('auth')
-    if (code === 'rate_limit_exceeded' || type === 'rate_limit_error') return new ModelError('rate')
+    if (param === 'model' || code === 'model_not_found' || type === 'model_not_found') return fail('model')
+    if (code === 'invalid_api_key' || type === 'authentication_error') return fail('auth')
+    if (code === 'rate_limit_exceeded' || type === 'rate_limit_error') return fail('rate')
+    if (typeof param === 'string' && /^(reasoning_effort|reasoning|thinking|output_config)(\.|$)/.test(param)) return fail('reasoning')
   }
-  if (status === 400 || status === 422) return new ModelError('parameters')
-  if (status >= 300) return new ModelError('address')
-  return new ModelError('incomplete')
+  if (status === 400 || status === 422) return fail('parameters')
+  if (status >= 300) return fail('address')
+  return fail('incomplete')
+}
+
+function networkError(error: unknown): ModelError {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  switch (code) {
+    case 'ENOTFOUND': case 'EAI_AGAIN': return new ModelError('dns')
+    case 'ECONNREFUSED': return new ModelError('refused')
+    case 'EADDRNOTAVAIL': return new ModelError('adapter')
+    case 'ENETUNREACH': case 'EHOSTUNREACH': return new ModelError('unreachable')
+    case 'ETIMEDOUT': return new ModelError('timeout')
+    case 'ECONNRESET': case 'EPIPE': return new ModelError('reset')
+  }
+  if (code && /^(ERR_TLS_|ERR_SSL_|CERT_|UNABLE_TO_|DEPTH_ZERO_|SELF_SIGNED_)/.test(code)) return new ModelError('tls')
+  return new ModelError('network')
 }
 
 function loopback(ip: string): boolean {
@@ -61,37 +85,42 @@ function loopback(ip: string): boolean {
 
 function internal(ip: string): boolean {
   if (loopback(ip)) return true
-  if (isIPv4(ip)) {
-    const [a, b] = ip.split('.', 2).map(Number)
-    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
-  }
+  if (isIPv4(ip)) return assistantIPv4Scope(ip) === 'internal'
   return isIP(ip) === 6 && /^f[cd][0-9a-f]{2}:/i.test(ip) // IPv6 ULA
 }
 
-async function resolveTarget(url: URL, adapter: string | undefined) {
+async function resolveTarget(url: URL, { adapterAddress: adapter, endpoint }: ConnectionOptions) {
   const host = url.hostname.replace(/^\[|\]$/g, '')
   const addresses = isIP(host) ? [host] : (await lookup(host, { all: true })).map(item => item.address)
-  if (!addresses.length || !addresses.every(internal)) throw new ModelError('address')
+  if (!addresses.length) throw new ModelError('dns')
+  if (!addresses.every(internal)) {
+    // 域名解析结果永远不能借用直连地址的授权，混合 DNS 答案整体拒绝。
+    if (!isIP(host)) throw new ModelError('dnsScope')
+    if (!isIPv4(host) || !assistantTrustTarget(endpoint)) throw new ModelError('blocked')
+    if (assistantNeedsTrust(endpoint)) throw new ModelError('trust')
+  }
   // 现有网卡选择仅支持 IPv4。混合 DNS 答案不得降级到未绑定的 IPv6。
   const ip = addresses.find(isIPv4) ?? addresses[0]
   const localAddress = loopback(ip) ? undefined : adapter
-  if (localAddress !== undefined && (!isIPv4(localAddress) || !isIPv4(ip))) throw new ModelError('unavailable')
+  if (localAddress !== undefined && (!isIPv4(localAddress) || !isIPv4(ip))) throw new ModelError('adapter')
   return { ip, localAddress, servername: isIP(host) ? undefined : host }
 }
 
 /** 不能先写请求再检查连接。固定地址建新连接，保留原 Host 和 TLS 证书校验名。 */
-function connect(url: URL, target: Awaited<ReturnType<typeof resolveTarget>>, opts: ModelOptions, body: string) {
+function connect(url: URL, target: Awaited<ReturnType<typeof resolveTarget>>, opts: ConnectionOptions, body?: string) {
   const secure = url.protocol === 'https:'
   const { ip, localAddress, servername } = target
-  const headers: http.OutgoingHttpHeaders = {
-    host: url.host, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body)
+  const headers: http.OutgoingHttpHeaders = { host: url.host }
+  if (body !== undefined) {
+    headers['content-type'] = 'application/json'
+    headers['content-length'] = Buffer.byteLength(body)
   }
   if (opts.endpoint.protocol === 'claude') {
     headers['anthropic-version'] = '2023-06-01'
     if (opts.apiKey) headers['x-api-key'] = opts.apiKey
   } else if (opts.apiKey) headers.authorization = 'Bearer ' + opts.apiKey
   const options: https.RequestOptions = {
-    method: 'POST', hostname: ip, port: url.port || undefined, path: url.pathname,
+    method: body === undefined ? 'GET' : 'POST', hostname: ip, port: url.port || undefined, path: url.pathname,
     agent: false, localAddress, headers, servername, rejectUnauthorized: true
   }
   const request = (secure ? https : http).request(options)
@@ -99,7 +128,7 @@ function connect(url: URL, target: Awaited<ReturnType<typeof resolveTarget>>, op
     socket.once(secure ? 'secureConnect' : 'connect', () => {
       if (request.destroyed || opts.signal.aborted) return
       if (socket.remoteAddress !== ip || (localAddress && socket.localAddress !== localAddress)) {
-        request.destroy(new ModelError('address'))
+        request.destroy(new ModelError('adapter'))
         return
       }
       request.end(body)
@@ -162,12 +191,10 @@ async function readResponse(response: http.IncomingMessage, handle?: EventHandle
   }
 }
 
-async function post(opts: ModelOptions, payload: RecordValue, handle?: EventHandler) {
-  const { endpoint, signal, adapterAddress } = opts
+async function requestModelService(opts: ConnectionOptions, address: string, payload?: RecordValue, handle?: EventHandler) {
+  const { signal } = opts
   if (signal.aborted) throw new ModelError('cancelled')
-  const address = assistantUrl(endpoint)
   if (!address) throw new ModelError('address')
-  if (!endpoint.model.trim()) throw new ModelError('model')
   if (/[^\x20-\x7e]/.test(opts.apiKey)) throw new ModelError('auth')
 
   // 总时限包括 DNS 和持续发送心跳的流。取消后即使解析完成也不能发起新连接。
@@ -179,7 +206,7 @@ async function post(opts: ModelOptions, payload: RecordValue, handle?: EventHand
   let request: http.ClientRequest | undefined
   try {
     const url = new URL(address)
-    const target = await Promise.race([stopped, resolveTarget(url, adapterAddress)])
+    const target = await Promise.race([stopped, resolveTarget(url, opts)])
     if (signal.aborted) throw new ModelError('cancelled')
     const req = connect(url, target, opts, JSON.stringify(payload))
     request = req
@@ -191,12 +218,35 @@ async function post(opts: ModelOptions, payload: RecordValue, handle?: EventHand
     return await Promise.race([stopped, readResponse(response, handle)])
   } catch (error) {
     if (error instanceof ModelError) throw error
-    throw new ModelError('network')
+    throw networkError(error)
   } finally {
     clearTimeout(timer)
     signal.removeEventListener('abort', cancel)
     request?.destroy()
   }
+}
+
+async function post(opts: ModelOptions, payload: RecordValue, handle?: EventHandler) {
+  if (!opts.endpoint.model.trim()) throw new ModelError('model')
+  return requestModelService(opts, assistantUrl(opts.endpoint), payload, handle)
+}
+
+/** 和真实调用共用鉴权、网卡绑定和目标校验。只将有效的模型 ID 返回给设置页。 */
+export async function listModels(opts: ConnectionOptions): Promise<string[]> {
+  const base = assistantBaseUrl(opts.endpoint)
+  if (!base) throw new ModelError('address')
+  const result = await requestModelService(opts, base + '/models')
+  const models = result?.data ?? result?.models
+  if (!Array.isArray(models)) throw new ModelError('format')
+  const ids = new Set<string>()
+  for (const model of models) {
+    const id = typeof model === 'string' ? model : model?.id ?? model?.name
+    if (typeof id !== 'string' || !id || id.length > 256 || /[\s\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(id)) continue
+    if (id === opts.apiKey || (opts.apiKey.length >= 8 && id.includes(opts.apiKey))) continue
+    ids.add(id)
+    if (ids.size >= 1000) break
+  }
+  return [...ids]
 }
 
 function generationPayload(opts: ModelOptions, system: string, messages: Message[], stream: boolean) {

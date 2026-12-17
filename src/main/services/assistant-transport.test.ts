@@ -3,7 +3,7 @@ import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AssistantEndpoint } from '../../shared/assistant'
-import { embedTexts, generateText, type ModelOptions } from './assistant-transport'
+import { embedTexts, generateText, listModels, type ModelOptions } from './assistant-transport'
 
 // 测试只允许真实回环。即使地址校验回归，模拟域名也不会发起 DNS 解析或向局域网发包。
 const lookup = vi.hoisted(() => vi.fn<() => Promise<LookupAddress[]>>())
@@ -36,7 +36,7 @@ async function mock(protocol: Protocol, serve: Serve) {
     let body = ''
     request.setEncoding('utf8')
     for await (const part of request) body += part
-    calls.push({ path: request.url, method: request.method, headers: request.headers, body: JSON.parse(body) })
+    calls.push({ path: request.url, method: request.method, headers: request.headers, body: body ? JSON.parse(body) : undefined })
     serve(response)
   })
   servers.push(server)
@@ -177,6 +177,15 @@ describe.each(protocols)('%s 的普通及流式响应', protocol => {
       responses: { reasoning: { effort: 'none' } }, chat: { reasoning_effort: 'none' }, claude: { thinking: { type: 'disabled' } }
     }[protocol])
     expect(calls[2].body).not.toHaveProperty('output_config')
+    for (const effort of ['xhigh', 'max'] as const) {
+      opts.endpoint.effort = effort
+      opts.endpoint.adaptive = protocol === 'claude'
+      await generateText(opts, system, messages)
+      expect(calls[calls.length - 1].body).toMatchObject({
+        responses: { reasoning: { effort } }, chat: { reasoning_effort: effort },
+        claude: { thinking: { type: 'adaptive' }, output_config: { effort } }
+      }[protocol])
+    }
   })
 
   it('处理分块、交错块、用量尾包，只追加可见正文一次', async () => {
@@ -312,7 +321,56 @@ describe('兼容网关的正文思考标签', () => {
   })
 })
 
+describe('自动查找模型', () => {
+  it.each([...protocols, 'embedding'] as const)('%s 沿用网关前缀和鉴权，不需要模型 ID，不携带测试或聊天正文', async protocol => {
+    const { opts, calls } = await mock(protocol, res => res.end(JSON.stringify({
+      data: [{ id: 'chat-1', description: 'ignored' }, { id: 'org/model' }, { id: 'chat-1' },
+        { id: 'with spaces' }, { id: 'a'.repeat(257) }, { id: 'unit-test' }, null, {}]
+    })))
+    opts.endpoint.model = ''
+    expect(await listModels(opts)).toEqual(['chat-1', 'org/model'])
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ method: 'GET', path: '/team/v1/models', body: undefined })
+    const { headers } = calls[0]
+    expect(headers['x-api-key']).toBe(protocol === 'claude' ? opts.apiKey : undefined)
+    expect(headers['anthropic-version']).toBe(protocol === 'claude' ? '2023-06-01' : undefined)
+    expect(headers.authorization).toBe(protocol === 'claude' ? undefined : 'Bearer ' + opts.apiKey)
+  })
+
+  it('兼容 models 数组和免密，不会把重定向带到另一服务', async () => {
+    const replies: Serve[] = [
+      res => res.end(JSON.stringify({ models: ['small', { name: 'large' }] })),
+      res => res.writeHead(302, { location: '/secrets' }).end(),
+      res => res.writeHead(404).end('not enabled'),
+      res => res.end('{}')
+    ]
+    const { opts, calls } = await mock('chat', res => replies.shift()!(res))
+    opts.apiKey = ''
+    expect(await listModels(opts)).toEqual(['small', 'large'])
+    for (const status of [302, 404]) await expect(listModels(opts)).rejects.toMatchObject({ status })
+    await expect(listModels(opts)).rejects.toThrow('format')
+    expect(calls).toHaveLength(4)
+    expect(calls.every(call => !call.headers.authorization && call.path === '/team/v1/models')).toBe(true)
+  })
+})
+
 describe('模型连接边界', () => {
+  it.each([...protocols, 'embedding'] as const)('%s 用 IP 和端口直接发起 HTTP 请求，保留服务前缀且不查询 DNS', async protocol => {
+    const { opts, calls, port } = await mock(protocol, res => {
+      if (res.req.method === 'GET') res.end(JSON.stringify({ data: [{ id: 'local' }] }))
+      else if (protocol === 'embedding') res.end(JSON.stringify({ data: [{ index: 0, embedding: [1, 2] }] }))
+      else res.end(JSON.stringify(ordinary(protocol)))
+    })
+    opts.endpoint.baseUrl = '127.0.0.1:' + port + '/team'
+    expect(await listModels(opts)).toEqual(['local'])
+    if (protocol === 'embedding') expect(await embedTexts(opts, ['test'])).toEqual([[1, 2]])
+    else expect(await generateText(opts, system, messages)).toBe('M6 待确认')
+    const path = { chat: 'chat/completions', claude: 'messages', responses: 'responses', embedding: 'embeddings' }[protocol]
+    expect(calls.map(call => call.path)).toEqual(['/team/v1/models', '/team/v1/' + path])
+    expect(calls.every(call => call.headers.host === '127.0.0.1:' + port)).toBe(true)
+    expect(lookup).not.toHaveBeenCalled()
+  })
+
   it('域名只解析一次，连接固定到回环 IP 并保留原始 Host', async () => {
     const { opts, calls, port } = await mock('chat', res => res.end(JSON.stringify(ordinary('chat'))))
     opts.endpoint.baseUrl = 'http://example.invalid:' + port
@@ -328,22 +386,54 @@ describe('模型连接边界', () => {
     lookup.mockResolvedValueOnce([
       { address: '127.0.0.1', family: 4 }, { address: '203.0.113.20', family: 4 }
     ])
-    for (const host of ['example.invalid', '203.0.113.1', '0.0.0.0', '[::]', '[::ffff:808:808]', '169.254.1.1',
-      '172.15.255.255', '172.32.0.0', '192.169.0.1', '224.0.0.1', '127.0.0.1/team/v1/messages']) {
+    for (const host of ['example.invalid', '203.0.113.1', '0.0.0.0', '[::]', '[::ffff:808:808]', '169.254.1.1', '224.0.0.1']) {
       const opts = options('chat', 'http://' + host)
       opts.adapterAddress = undefined
-      await expect(generateText(opts, system, messages)).rejects.toThrow(/^address$/)
+      opts.endpoint.trustedBaseUrl = opts.endpoint.baseUrl + '/v1'
+      await expect(generateText(opts, system, messages)).rejects.toThrow(host === 'example.invalid' ? 'dnsScope' : 'blocked')
+    }
+    const wrong = options('chat', 'http://127.0.0.1/team/v1/messages')
+    await expect(generateText(wrong, system, messages)).rejects.toThrow(/^address$/)
+    await expect(listModels(wrong)).rejects.toThrow(/^address$/)
+    expect(http.request).not.toHaveBeenCalled()
+  })
+
+  it('非标准网段必须单独确认规范地址，模型列表和实际请求共用目标校验和网卡', async () => {
+    const base = 'http://100.64.10.23:60801/team/v1'
+    const opts = options('chat', base)
+    opts.adapterAddress = '10.1.2.5'
+    for (const trusted of [undefined, base.replace('60801', '8080'), base.replace('/team', ''), base.replace('http:', 'https:')]) {
+      opts.endpoint.trustedBaseUrl = trusted
+      await expect(generateText(opts, system, messages)).rejects.toThrow(/^trust$/)
+      await expect(listModels(opts)).rejects.toThrow(/^trust$/)
     }
     expect(http.request).not.toHaveBeenCalled()
+    // 测试 mock 在真正发往非回环地址前截断，无外部请求。
+    opts.endpoint.trustedBaseUrl = base
+    await expect(listModels(opts)).rejects.toThrow(/^network$/)
+    await expect(generateText(opts, system, messages)).rejects.toThrow(/^network$/)
+    for (const [i, path] of ['/team/v1/models', '/team/v1/chat/completions'].entries()) {
+      expect(http.request).toHaveBeenNthCalledWith(i + 1, expect.objectContaining({
+        hostname: '100.64.10.23', port: '60801', localAddress: '10.1.2.5', path
+      }))
+    }
+  })
+
+  it.each([
+    ['EAI_AGAIN', 'dns'], ['ENOTFOUND', 'dns'], ['ECONNREFUSED', 'refused'], ['ECONNRESET', 'reset'],
+    ['EHOSTUNREACH', 'unreachable'], ['ERR_TLS_CERT_ALTNAME_INVALID', 'tls'], ['ETIMEDOUT', 'timeout']
+  ])('将 %s 转成安全的故障提示类型', async (code, failure) => {
+    lookup.mockRejectedValueOnce(Object.assign(new Error('private detail'), { code }))
+    await expect(listModels(options('chat', 'http://example.invalid'))).rejects.toThrow(new RegExp('^' + failure + '$'))
   })
 
   it('网卡失效时所有远端服务停用，绑定 IPv4 时不绕行 IPv6', async () => {
     for (const host of ['10.1.2.3', '192.168.3.4', '172.16.0.1', '172.31.255.254', '[fd00::1]']) {
-      await expect(generateText(options('chat', 'http://' + host), system, messages)).rejects.toThrow(/^unavailable$/)
+      await expect(generateText(options('chat', 'http://' + host), system, messages)).rejects.toThrow(/^adapter$/)
     }
     const opts = options('chat', 'http://[fc00::1]')
     opts.adapterAddress = '192.168.1.3'
-    await expect(generateText(opts, system, messages)).rejects.toThrow(/^unavailable$/)
+    await expect(generateText(opts, system, messages)).rejects.toThrow(/^adapter$/)
     expect(http.request).not.toHaveBeenCalled()
   })
 

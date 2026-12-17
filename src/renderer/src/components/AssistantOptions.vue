@@ -11,6 +11,7 @@ const props = defineProps<{
   options: readonly { value: T; label: string; hint: string }[]
   disabled: boolean
   compact?: boolean
+  above?: boolean
 }>()
 const emit = defineEmits<{ select: [value: T] }>()
 const root = ref<HTMLElement | null>(null)
@@ -54,7 +55,7 @@ function onKey(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <div ref="root" class="options" :class="{ compact }" @keydown="onKey">
+  <div ref="root" class="options" :class="{ compact, above }" @keydown="onKey">
     <button ref="trigger" type="button" class="trigger" :disabled="disabled" :aria-expanded="open"
       :aria-label="label + ' · ' + selected"
       aria-haspopup="listbox" @click="toggle">
@@ -95,9 +96,14 @@ small { display: block; font-weight: 400; color: var(--text-2); font-size: var(-
 [aria-selected="true"] { background: var(--surface-selected); color: var(--primary-hover); font-weight: 600; }
 .compact .trigger { border: none; height: var(--model-height); padding: 0 8px; background: transparent; gap: 10px; }
 .compact [role="listbox"] { width: min(340px, 100%); }
-.compact [role="option"] { min-height: 38px; }
-.compact [role="option"] span { flex: 1; display: flex; justify-content: space-between; align-items: center; gap: 8px; white-space: nowrap; }
-.compact small { min-width: 0; text-align: right; white-space: normal; }
+.above [role="listbox"] { top: auto; bottom: calc(100% + 4px); max-height: 222px; }
+:is(.compact, .above) [role="option"] { min-height: 30px; padding-block: 3px; }
+:is(.compact, .above) [role="option"] span { flex: 1; display: flex; justify-content: space-between; align-items: center; gap: 8px; white-space: nowrap; }
+:is(.compact, .above) small { min-width: 0; text-align: right; white-space: normal; }
+@media (max-height: 550px) {
+  .above [role="listbox"] { max-height: 187px; }
+  .above [role="option"] { min-height: 25px; padding-block: 2px; }
+}
 @media (max-width: 580px) {
   .options:not(.compact) button { padding-inline: 6px; font-size: var(--font-sm); }
 }

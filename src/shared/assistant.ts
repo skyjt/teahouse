@@ -1,11 +1,16 @@
 export const assistantTextLimit = 1400
 
 // Keys are write-only across IPC. Missing apiKey keeps the saved key for the same address.
-export interface AssistantEndpoint {
+export interface AssistantServiceAddress {
   protocol: 'responses' | 'chat' | 'claude' | 'embedding'
   baseUrl: string
+  /** 只对用户确认的单个 IPv4 服务生效，地址、端口或网关前缀变化都会作废。 */
+  trustedBaseUrl?: string
+}
+export const assistantEfforts = ['default', 'off', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export interface AssistantEndpoint extends AssistantServiceAddress {
   model: string
-  effort: 'default' | 'off' | 'low' | 'medium' | 'high'
+  effort: typeof assistantEfforts[number]
   adaptive: boolean
 }
 export const replyStyles = ['auto', 'concise', 'polite', 'casual'] as const
@@ -39,7 +44,6 @@ export interface AssistantSettings {
   hasEmbeddingKey: boolean
   missingChatKey?: boolean
   missingEmbeddingKey?: boolean
-  sessionOnly: boolean
   embeddingOffline: boolean
 }
 export interface AssistantPatch {
@@ -156,11 +160,12 @@ export interface AssistantAnswer {
   search: 'none' | 'keyword' | 'hybrid' | 'local'
   unreadCount?: number
 }
-export type AssistantResult<T> = { ok: true; value: T } | { ok: false; error: string }
+export type AssistantResult<T> = { ok: true; value: T } | { ok: false; error: string; status?: number }
 export interface AssistantApi {
   getAssistantSettings(): Promise<AssistantSettings>
   saveAssistantSettings(patch: AssistantPatch): Promise<AssistantResult<AssistantSettings>>
   testAssistant(id: string, endpoint: AssistantEndpoint, apiKey?: string): Promise<AssistantResult<null>>
+  listAssistantModels(id: string, endpoint: AssistantServiceAddress, apiKey?: string): Promise<AssistantResult<string[]>>
   runAssistant(request: AssistantRequest & { revision: number }): Promise<AssistantResult<AssistantAnswer>>
   assistantTodos(request: AssistantTodoRequest): Promise<AssistantResult<AssistantTodo[]>>
   assistantFollowUp(request: AssistantFollowUpRequest): Promise<AssistantResult<AssistantFollowUp | null>>
@@ -177,7 +182,7 @@ export function emptyAssistantSettings(): AssistantSettings {
   return {
     revision: 0, enabled: false, name: '马仔', hints: true, followUps: false, replyStyle: 'auto', learnStyle: false, excluded: [],
     chat: null, embedding: null, hasChatKey: false, hasEmbeddingKey: false,
-    sessionOnly: true, embeddingOffline: false
+    embeddingOffline: false
   }
 }
 
@@ -191,18 +196,23 @@ const paths = {
   chat: '/chat/completions', responses: '/responses', claude: '/messages', embedding: '/embeddings'
 } as const
 
-/** A gateway may supply a host, a prefixed /v1 base or its complete endpoint. */
-export function assistantBaseUrl(endpoint: AssistantEndpoint): string {
+/** IP 直连可省略 http://。域名保留显式协议，已有 HTTPS 服务不会自动降级。 */
+export function assistantBaseUrl(endpoint: AssistantServiceAddress): string {
   if (!endpoint || typeof endpoint.baseUrl !== 'string' || !Object.prototype.hasOwnProperty.call(paths, endpoint.protocol)) return ''
   const raw = endpoint.baseUrl.trim()
-  if (raw.length > 1024 || !/^https?:\/\//i.test(raw) || /[\s\\?#@]/.test(raw)) return ''
+  if (raw.length > 1024 || /[\s\\?#@]/.test(raw)) return ''
+  const directIp = /^((?:\d{1,3}\.){3}\d{1,3}|\[[a-f\d:]+\])(?::\d{1,5})?(?:\/|$)/i.exec(raw)?.[1]
+  if (!directIp && !/^https?:\/\//i.test(raw)) return ''
   try {
-    const url = new URL(raw)
+    const url = new URL(directIp ? 'http://' + raw : raw)
+    // 避免 URL 将带前导零的 IPv4 按八进制转换，连接到意料之外的主机。
+    if (directIp && !directIp.startsWith('[') && url.hostname !== directIp) return ''
     if (!url.hostname || url.username || url.password || url.port === '0') return ''
     let path = url.pathname.replace(/\/+$/, '')
-    const suffix = path.match(/\/(?:chat\/completions|responses|messages|embeddings|completions)$/)?.[0]
+    const suffix = path.endsWith('/v1/models') ? '/models' :
+      path.match(/\/(?:chat\/completions|responses|messages|embeddings|completions)$/)?.[0]
     if (suffix) {
-      if (suffix !== paths[endpoint.protocol]) return ''
+      if (suffix !== '/models' && suffix !== paths[endpoint.protocol]) return ''
       path = path.slice(0, -suffix.length)
     }
     if (/\/v1\/v1$/.test(path) || /\/\//.test(path) || /%(?:2f|5c|00)/i.test(path)) return ''
@@ -213,7 +223,29 @@ export function assistantBaseUrl(endpoint: AssistantEndpoint): string {
   }
 }
 
-export function assistantUrl(endpoint: AssistantEndpoint): string {
+export function assistantUrl(endpoint: AssistantServiceAddress): string {
   const base = assistantBaseUrl(endpoint)
   return base && base + paths[endpoint.protocol]
+}
+
+/** 输入必须是 URL 或系统 DNS 已规范化的 IPv4。链路本地、组播和保留地址不接受授权。 */
+export function assistantIPv4Scope(ip: string): 'internal' | 'confirm' | 'blocked' {
+  const [a, b, c] = ip.split('.').map(Number)
+  if (a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return 'internal'
+  if (a === 0 || a >= 224 || (a === 169 && b === 254) ||
+      (a === 192 && b === 0 && (c === 0 || c === 2)) || (a === 192 && b === 88 && c === 99) ||
+      (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) return 'blocked'
+  return 'confirm'
+}
+
+export function assistantTrustTarget(endpoint: AssistantServiceAddress): string {
+  const base = assistantBaseUrl(endpoint)
+  if (!base) return ''
+  const host = new URL(base).hostname
+  return /^\d+\.\d+\.\d+\.\d+$/.test(host) && assistantIPv4Scope(host) === 'confirm' ? base : ''
+}
+
+export function assistantNeedsTrust(endpoint: AssistantServiceAddress): boolean {
+  const target = assistantTrustTarget(endpoint)
+  return !!target && endpoint.trustedBaseUrl !== target
 }

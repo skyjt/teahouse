@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { NButton, NInput } from 'naive-ui'
-import { assistantBaseUrl, type AssistantPatch, type AssistantSettings } from '../../../shared/assistant'
+import { assistantBaseUrl, assistantTrustTarget, type AssistantPatch, type AssistantSettings } from '../../../shared/assistant'
 import { tr } from '../utils/i18n'
 import { isPlainEscape } from '../utils/escape'
 import AssistantOptions from './AssistantOptions.vue'
+import AssistantModelPicker from './AssistantModelPicker.vue'
+import { useAssistantModelList } from './assistant-model-list'
 import PantryIcon from './PantryIcon.vue'
-import { protocols, thinkingChoices, thinkingDepth, useAssistantModel, withThinking, type Thinking } from './assistant-model'
+import { protocols, thinkingChoices, thinkingValue, useAssistantModel, withThinking, type Thinking } from './assistant-model'
 
 const props = defineProps<{
   kind: 'chat' | 'embedding'
@@ -20,19 +22,30 @@ const embedding = props.kind === 'embedding'
 const { draft, secret, keepKey, missingKey, url, verified, activeTest, stop, test, prepare, error, invalidField, clearKey } =
   useAssistantModel(props.kind, props.settings)
 const baseInput = ref<InstanceType<typeof NInput>>()
-const modelInput = ref<InstanceType<typeof NInput>>()
+const modelInput = ref<InstanceType<typeof AssistantModelPicker>>()
 const help = ref<'service' | 'thinking'>()
 const removing = ref(false)
+const { models, loading, available, notice, schedule, load } = useAssistantModelList(
+  draft, secret, keepKey, missingKey, computed(() => props.saving || removing.value || !!activeTest.value)
+)
 const removeButton = ref<InstanceType<typeof NButton>>()
 const keepButton = ref<InstanceType<typeof NButton>>()
 const inputSize = computed(() => props.embedded ? 'small' : 'medium')
 const path = computed(() => protocols.find(item => item.value === draft.protocol)?.hint ?? '/v1/embeddings')
 const chatBase = computed(() => props.settings.chat && assistantBaseUrl(props.settings.chat))
-const sharedAddress = computed(() => Boolean(chatBase.value && draft.baseUrl.trim() === chatBase.value))
-const claude = computed(() => draft.protocol === 'claude')
-const options = computed(() => thinkingChoices(claude.value))
-const thinking = computed(() => draft.adaptive ? 'adaptive' : draft.effort)
-const thinkingLabel = computed(() => claude.value ? tr('思考模式') : tr('思考程度'))
+const sharedAddress = computed(() => Boolean(chatBase.value && assistantBaseUrl(draft) === chatBase.value))
+const trustTarget = computed(() => assistantTrustTarget(draft))
+const trusted = computed({
+  get: () => !!trustTarget.value && draft.trustedBaseUrl === trustTarget.value,
+  set: allowed => {
+    if (allowed && trustTarget.value) draft.trustedBaseUrl = trustTarget.value
+    else delete draft.trustedBaseUrl
+  }
+})
+const options = computed(() => thinkingChoices(draft.protocol === 'claude'))
+const revoking = computed(() => !!trustTarget.value && !trusted.value &&
+  draft.protocol === props.settings[props.kind]?.protocol && trustTarget.value === props.settings[props.kind]?.trustedBaseUrl)
+const thinking = computed(() => thinkingValue(draft))
 const showPrivacy = computed(() => props.enable || draft.protocol !== props.settings.chat?.protocol ||
   props.settings.chat.baseUrl !== assistantBaseUrl(draft))
 const embeddingState = computed(() => {
@@ -48,6 +61,7 @@ const placeholder = computed(() => {
 function changeSource(shared: boolean): void {
   if (shared !== sharedAddress.value) draft.baseUrl = shared ? chatBase.value || '' : ''
   if (!shared) baseInput.value?.focus()
+  else schedule()
 }
 function changeThinking(value: Thinking): void {
   Object.assign(draft, withThinking(draft, value))
@@ -55,11 +69,11 @@ function changeThinking(value: Thinking): void {
 
 function save(): void {
   if (props.saving || activeTest.value) return
-  const prepared = prepare()
+  const prepared = prepare(revoking.value)
   if (!prepared) return
   const { endpoint, key } = prepared
   if (embedding) emit('save', { embedding: endpoint, embeddingKey: key })
-  else emit('save', { chat: endpoint, chatKey: key, ...(props.enable && { enabled: true }) })
+  else emit('save', { chat: endpoint, chatKey: key, ...(revoking.value ? { enabled: false } : props.enable && { enabled: true }) })
 }
 
 function onKey(event: KeyboardEvent): void {
@@ -98,12 +112,14 @@ watch(removing, active => {
         <AssistantOptions v-else :value="draft.protocol" :label="tr('接口类型')" :options="protocols" :disabled="saving"
           @select="draft.protocol = $event" />
         <p v-if="help === 'service'" class="hint" role="note">
+          {{ tr('直连 IP 时可省略 http://，使用 HTTPS 时请填写完整地址。') }}
           {{ embedding ? tr('只复制地址，密钥和模型 ID 分开保存。') : tr('按服务提供的路径选择接口。测试只发送固定样例，不含聊天内容。') }}
         </p>
       </div>
       <div class="row">
         <label for="assistant-url">{{ tr('服务地址') }}</label>
-        <NInput ref="baseInput" v-model:value="draft.baseUrl" placeholder="https://…/v1" :size="inputSize"
+        <NInput ref="baseInput" v-model:value="draft.baseUrl" :placeholder="tr('IP:端口 或完整服务地址')" :size="inputSize"
+          @blur="schedule"
           :disabled="saving" :status="invalidField === 'baseUrl' ? 'error' : undefined"
           :input-props="{ id: 'assistant-url', spellcheck: false, autocomplete: 'off', 'aria-describedby': 'assistant-preview' }" />
         <p id="assistant-preview" class="hint preview" :class="{ invalid: draft.baseUrl.trim() && !url }">
@@ -112,10 +128,15 @@ watch(removing, active => {
           </svg>
           {{ !draft.baseUrl.trim() ? path : url || tr('请核对服务地址和接口路径') }}
         </p>
+        <label v-if="trustTarget" class="hint trust">
+          <input v-model="trusted" type="checkbox" :disabled="saving" />
+          {{ tr('信任此地址') }}
+        </label>
       </div>
       <div class="row">
         <label for="assistant-key">{{ tr('API 密钥') }}</label>
         <NInput v-model:value="secret" type="password" :placeholder="placeholder" :size="inputSize" :disabled="saving"
+          @blur="schedule"
           :input-props="{ id: 'assistant-key', autocomplete: 'new-password', spellcheck: false }">
           <template #suffix>
             <button v-if="secret || keepKey || missingKey" type="button" class="icon-control compact-icon"
@@ -124,15 +145,12 @@ watch(removing, active => {
             </button>
           </template>
         </NInput>
-        <p v-if="settings.sessionOnly && (secret || keepKey || missingKey)" class="hint">
-          {{ tr('密钥仅本次运行有效，重启应用后请重新填写。') }}
-        </p>
       </div>
       <div class="row">
         <label for="assistant-model">{{ tr('模型 ID') }}</label>
-        <NInput ref="modelInput" v-model:value="draft.model" :placeholder="tr('输入服务提供的模型 ID')" :size="inputSize"
-          :disabled="saving" :status="invalidField === 'model' ? 'error' : undefined"
-          :input-props="{ id: 'assistant-model', autocomplete: 'off', spellcheck: false }" />
+        <AssistantModelPicker ref="modelInput" v-model:value="draft.model" :size="inputSize"
+          :disabled="saving" :invalid="invalidField === 'model'" :models="models" :loading="loading"
+          :available="available" :notice="notice" @load="load" />
       </div>
       <div v-if="embedding" class="details">
         <div class="status">
@@ -140,39 +158,23 @@ watch(removing, active => {
           <NButton v-if="settings.embedding && !removing" ref="removeButton" size="small" text type="error" :disabled="saving"
             @click="removing = true">{{ tr('移除模型') }}</NButton>
         </div>
-        <p>{{ tr('查「外部同事能登录吗」，也能找到「访客账号还在审批」。') }}</p>
-        <p class="privacy"><PantryIcon name="shield" :size="16" />{{ tr('向量服务会处理问题和参与查找的消息片段。留存期限请向服务方确认。') }}</p>
+        <p class="privacy"><PantryIcon name="shield" :size="16" />{{ tr('向量服务会接收你的问题和相关消息片段。') }}</p>
       </div>
       <div v-else class="details">
         <div class="row">
-          <div class="label">{{ thinkingLabel }}
+          <div class="label">{{ tr('思考程度') }}
             <button type="button" class="icon-control help" :aria-label="tr('思考选项说明')" :aria-expanded="help === 'thinking'"
               @click="help = help === 'thinking' ? undefined : 'thinking'"><PantryIcon name="info" :size="16" /></button>
           </div>
-          <div class="choice-group" role="group" :aria-label="thinkingLabel">
-            <button v-for="item in options" :key="item.value" type="button" :disabled="saving"
-              :aria-pressed="thinking === item.value" :title="item.hint" @click="changeThinking(item.value)">
-              <span v-if="'bars' in item" class="bars" aria-hidden="true"><i v-for="n in 3" :key="n" :class="{ dim: n > item.bars }" /></span>
-              {{ item.label }}
-            </button>
-          </div>
-          <p class="hint" aria-live="polite">{{ options.find(o => o.value === thinking)?.hint }}<br />{{ tr('以模型支持为准。') }}</p>
+          <AssistantOptions :value="thinking" :label="tr('思考程度')" :options="options" :disabled="saving"
+            above @select="changeThinking" />
           <p v-if="help === 'thinking'" class="hint" role="note">{{ tr('跟随模型时不发送思考参数。其他选项需要服务支持，保存前可测试连接。') }}</p>
-        </div>
-        <div v-if="claude && draft.adaptive" class="row">
-          <span>{{ tr('思考程度') }}</span>
-          <div class="choice-group" role="group" :aria-label="tr('思考程度')">
-            <button v-for="item in thinkingDepth()" :key="item.value" type="button" :title="item.hint"
-              :aria-pressed="draft.effort === item.value" :disabled="saving" @click="draft.effort = item.value">
-              {{ item.label }}
-            </button>
-          </div>
         </div>
       </div>
     </div>
     <p v-if="!embedding && showPrivacy" class="privacy notice">
       <PantryIcon name="shield" :size="16" />
-      <span>{{ tr('启用后可查本机聊天，提问和整理时相关片段会交给上方服务。留存期限请向服务方确认。') }}
+      <span>{{ tr('提问或整理时，助手会将相关聊天片段发送给此服务。') }}
         <template v-if="enable && settings.embedding">{{ tr('向量服务 {0} 也会处理参与查找的文字。', { 0: settings.embedding.baseUrl }) }}</template>
       </span>
     </p>
@@ -191,7 +193,7 @@ watch(removing, active => {
       </span>
       <NButton :size="inputSize" quaternary :disabled="saving" @click="emit('cancel')">{{ tr('取消') }}</NButton>
       <NButton :size="inputSize" type="primary" :loading="saving" :disabled="!!activeTest || saving" @click="save">
-        {{ enable ? tr('保存并启用') : tr('保存') }}
+        {{ revoking ? tr('保存并停用') : enable ? tr('保存并启用') : tr('保存') }}
       </NButton>
     </footer>
   </div>
@@ -225,15 +227,11 @@ watch(removing, active => {
 .choice-group > button { flex: 1 0 auto; min-width: min-content; padding: 0 6px; }
 .choice-group:lang(en) > button { padding-inline: 2px; gap: 2px; }
 .choice-group > button:disabled { cursor: default; opacity: .55; }
-.bars { display: flex; gap: 2px; align-items: end; }
-.bars i { width: 3px; height: 5px; background: currentColor; border-radius: 1px; }
-.bars i:nth-child(2) { height: 9px; }
-.bars i:last-child { height: 13px; }
-.dim { opacity: .25; }
+.trust { display: flex; align-items: center; justify-self: start; gap: 6px; cursor: pointer; color: var(--text-1); }
+.trust input { margin: 0; accent-color: var(--primary); cursor: inherit; }
 .result { flex: 1; }
 @media (max-width: 580px) {
   .row { column-gap: 4px; }
-  .bars { display: none; }
   .choice-group > button { padding-inline: 3px; }
   .assistant-actions { flex-wrap: wrap; }
   .assistant-actions :deep(.n-button:first-child) { margin-right: auto; }

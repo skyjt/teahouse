@@ -380,7 +380,7 @@ async function ask(lookup?: Turn): Promise<void> {
     const result = await api.runAssistant({ id, revision: assistant.settings.revision, task: 'ask', text, convId: scope.value, ...context })
     if (pending.value?.id !== id) return
     if (!result.ok) {
-      notice.value = assistantError(result.error)
+      notice.value = assistantError(result.error, result.status)
     } else if (result.value.sources.some(s => !allowed(s.convId) || (scope.value && scope.value !== s.convId))) {
       notice.value = tr('来源已失效，请重新提问。')
     } else if (lookup) {

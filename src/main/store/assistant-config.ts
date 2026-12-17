@@ -1,19 +1,15 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  assistantBaseUrl, assistantName, emptyAssistantSettings, replyStyles,
-  type AssistantEndpoint, type AssistantPatch, type AssistantSettings
+  assistantBaseUrl, assistantEfforts, assistantName, assistantNeedsTrust, assistantTrustTarget, emptyAssistantSettings, replyStyles,
+  type AssistantEndpoint, type AssistantPatch, type AssistantServiceAddress, type AssistantSettings
 } from '../../shared/assistant'
 import { atomicWriteJson } from '../util/atomic-write'
-
-interface Cipher {
-  encryptString(value: string): Buffer
-  decryptString(value: Buffer): string
-}
+import { openCredential, sealCredential, type SystemCipher } from './assistant-credential'
 
 type Preferences = Pick<AssistantSettings, 'revision' | 'enabled' | 'name' | 'hints' | 'followUps' | 'replyStyle' | 'learnStyle' | 'excluded' | 'chat' | 'embedding'>
 
-// sealed 为 null 表示免密，空串表示只在进程内保管，其余为系统加密后的凭据。
+// sealed 为 null 表示免密，空串是旧版未落盘的密钥，其余为系统或本机加密后的凭据。
 interface Credential {
   key: string
   sealed: string | null
@@ -28,21 +24,30 @@ function checkFields(value: unknown, allowed: string[]): void {
   }
 }
 
+const serviceFields = ['protocol', 'baseUrl', 'trustedBaseUrl']
+
+export function normalizeServiceAddress(value: unknown): AssistantServiceAddress {
+  checkFields(value, serviceFields)
+  const { protocol, baseUrl, trustedBaseUrl } = value as AssistantServiceAddress
+  if (!['responses', 'chat', 'claude', 'embedding'].includes(protocol)) throw new Error('parameters')
+  const normalized = assistantBaseUrl({ protocol, baseUrl })
+  if (!normalized) throw new Error('address')
+  if (trustedBaseUrl === undefined) return { protocol, baseUrl: normalized }
+  if (trustedBaseUrl !== normalized || !assistantTrustTarget({ protocol, baseUrl })) throw new Error('trust')
+  return { protocol, baseUrl: normalized, trustedBaseUrl }
+}
+
 export function normalizeEndpoint(value: unknown): AssistantEndpoint {
-  checkFields(value, ['protocol', 'baseUrl', 'model', 'effort', 'adaptive'])
-  const { protocol, baseUrl, model: rawModel, effort, adaptive } = value as AssistantEndpoint
+  checkFields(value, [...serviceFields, 'model', 'effort', 'adaptive'])
+  const { protocol, baseUrl, trustedBaseUrl, model: rawModel, effort, adaptive } = value as AssistantEndpoint
   if (typeof rawModel !== 'string' || rawModel.length > 256 || controls.test(rawModel)) throw new Error('parameters')
   const model = rawModel.trim()
   if (
-    !model || /\s/.test(model) || !['responses', 'chat', 'claude', 'embedding'].includes(protocol) ||
-    !['default', 'off', 'low', 'medium', 'high'].includes(effort) || typeof adaptive !== 'boolean' ||
+    !model || /\s/.test(model) || !assistantEfforts.includes(effort) || typeof adaptive !== 'boolean' ||
     (protocol !== 'claude' && adaptive) || (protocol === 'embedding' && effort !== 'default') ||
     (protocol === 'claude' && (adaptive ? effort === 'off' : effort !== 'off' && effort !== 'default'))
   ) throw new Error('parameters')
-  const endpoint = { protocol, baseUrl, model, effort, adaptive }
-  const normalized = assistantBaseUrl(endpoint)
-  if (!normalized) throw new Error('address')
-  return { ...endpoint, baseUrl: normalized }
+  return { ...normalizeServiceAddress({ protocol, baseUrl, trustedBaseUrl }), model, effort, adaptive }
 }
 
 export function validateKey(value: unknown): string {
@@ -69,7 +74,7 @@ function preferences(value: Preferences): Preferences {
   return { revision, enabled, name: cleanName, hints, followUps, replyStyle, learnStyle, excluded: [...new Set(excluded)], chat, embedding }
 }
 
-function sameService(saved: AssistantEndpoint | null, next: AssistantEndpoint | null): boolean {
+function sameService(saved: AssistantEndpoint | null, next: AssistantServiceAddress | null): boolean {
   return !!saved && !!next && saved.protocol === next.protocol && saved.baseUrl === assistantBaseUrl(next)
 }
 
@@ -83,7 +88,7 @@ export class AssistantConfig {
   private chatKey = noKey
   private embeddingKey = noKey
 
-  constructor(readonly root: string, private readonly cipher?: Cipher) {
+  constructor(readonly root: string, private readonly cipher?: SystemCipher) {
     this.file = join(root, 'assistant.json')
     try {
       const data = JSON.parse(readFileSync(this.file, 'utf8'))
@@ -105,11 +110,11 @@ export class AssistantConfig {
       ...this.settings, chat: chat && { ...chat }, embedding: embedding && { ...embedding }, excluded: [...excluded],
       hasChatKey: !!this.chatKey.key, hasEmbeddingKey: !!this.embeddingKey.key,
       missingChatKey: missing(this.chatKey), missingEmbeddingKey: missing(this.embeddingKey),
-      sessionOnly: !this.cipher, embeddingOffline: false
+      embeddingOffline: !!embedding && assistantNeedsTrust(embedding)
     }
   }
 
-  keyFor(endpoint: AssistantEndpoint): string {
+  keyFor(endpoint: AssistantServiceAddress): string {
     const embedding = endpoint.protocol === 'embedding'
     if (!sameService(embedding ? this.settings.embedding : this.settings.chat, endpoint)) return ''
     const credential = embedding ? this.embeddingKey : this.chatKey
@@ -142,11 +147,10 @@ export class AssistantConfig {
     const key = validateKey(input)
     if (!key) return noKey
     if (!endpoint) throw new Error('parameters')
-    if (!this.cipher) return { key, sealed: '' }
     try {
       // 把协议和规范地址一起加密，避免恢复时把一份密文交给另一服务。
       const bound = JSON.stringify([endpoint.protocol, endpoint.baseUrl, key])
-      return { key, sealed: this.cipher.encryptString(bound).toString('base64') }
+      return { key, sealed: sealCredential(this.root, bound, this.cipher) }
     } catch {
       throw new Error('storage')
     }
@@ -155,9 +159,9 @@ export class AssistantConfig {
   private restore(endpoint: AssistantEndpoint | null, sealed: unknown): Credential {
     if (sealed === null) return noKey
     if (!endpoint || typeof sealed !== 'string') throw new Error('storage')
-    if (sealed && this.cipher) {
+    if (sealed) {
       try {
-        const [protocol, baseUrl, key] = JSON.parse(this.cipher.decryptString(Buffer.from(sealed, 'base64')))
+        const [protocol, baseUrl, key] = JSON.parse(openCredential(this.root, sealed, this.cipher))
         if (protocol === endpoint.protocol && baseUrl === endpoint.baseUrl) return { key: validateKey(key), sealed }
       } catch {
         // 系统钥匙串暂不可用时保留密文，改名或切换提示开关不能把服务改成免密。

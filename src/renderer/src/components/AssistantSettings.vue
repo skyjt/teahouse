@@ -2,7 +2,7 @@
 import '../styles/choices.css'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { NButton, NInput, NSwitch } from 'naive-ui'
-import { assistantName, replyStyles, type AssistantPatch, type ReplyStyle } from '../../../shared/assistant'
+import { assistantName, assistantNeedsTrust, replyStyles, type AssistantPatch, type ReplyStyle } from '../../../shared/assistant'
 import { useAssistantStore } from '../stores/assistant'
 import { assistantError } from '../utils/assistant'
 import { isPlainEscape } from '../utils/escape'
@@ -13,7 +13,7 @@ import AssistantMark from './AssistantMark.vue'
 import AssistantModelForm from './AssistantModelForm.vue'
 import AssistantOptions from './AssistantOptions.vue'
 import PantryIcon from './PantryIcon.vue'
-import { thinkingChoices, thinkingDepth, withThinking, type Thinking } from './assistant-model'
+import { thinkingChoices, thinkingValue, withThinking, type Thinking } from './assistant-model'
 
 const props = defineProps<{ embedded?: boolean; initialPage?: 'setup' | 'rename' | 'replyStyle' }>()
 const emit = defineEmits<{ close: [enabled: boolean] }>()
@@ -44,16 +44,10 @@ const examples = computed(() => ({
   polite: { label: tr('礼貌周到'), sample: tr('资料已收到，谢谢您特意发来。') },
   casual: { label: tr('轻松自然'), sample: tr('收到了，谢啦！') }
 }))
-const claude = computed(() => settings.value.chat?.protocol === 'claude')
-const options = computed(() => thinkingChoices(claude.value))
-const current = computed(() => settings.value.chat?.adaptive ? 'adaptive' : settings.value.chat?.effort ?? 'default')
-const thinkingLabel = computed(() => claude.value ? tr('思考模式') : tr('思考程度'))
-const effortLabel = computed(() => {
-  const label = options.value.find(item => item.value === current.value)?.label
-  const chat = settings.value.chat
-  if (!chat?.adaptive || chat.effort === 'default') return label
-  return label + ' · ' + thinkingDepth().find(item => item.value === chat.effort)?.label
-})
+const options = computed(() => thinkingChoices(settings.value.chat?.protocol === 'claude'))
+const needsChatSetup = computed(() => !settings.value.chat || settings.value.missingChatKey || assistantNeedsTrust(settings.value.chat))
+const current = computed(() => thinkingValue(settings.value.chat))
+const effortLabel = computed(() => options.value.find(item => item.value === current.value)?.label)
 const embeddingLabel = computed(() => {
   if (!settings.value.embedding) return tr('关键词查找')
   return settings.value.embeddingOffline || settings.value.missingEmbeddingKey ? tr('暂用关键词') : tr('关键词 + 语义')
@@ -177,7 +171,7 @@ function saveModel(patch: Partial<AssistantPatch>): void {
   void save(patch)
 }
 function toggle(enabled: boolean): void {
-  if (enabled && (!settings.value.chat || settings.value.missingChatKey)) open('chat')
+  if (enabled && needsChatSetup.value) open('chat')
   else void save({ enabled })
 }
 function quickThinking(value: Thinking): void {
@@ -244,12 +238,12 @@ function quickThinking(value: Thinking): void {
           </span>
           <PantryIcon name="chevron-right" :size="16" />
         </button>
-        <AssistantOptions v-if="settings.chat" compact :value="current" :label="thinkingLabel"
+        <AssistantOptions v-if="settings.chat" compact :value="current" :label="tr('思考程度')"
           :options="options" :disabled="saving" @select="quickThinking">
           <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 5a3.5 3.5 0 0 0-6.5 2 3.7 3.7 0 0 0-1.9 6A4 4 0 0 0 6 19a3.3 3.3 0 0 0 6-.5V5Zm0 0a3.5 3.5 0 0 1 6.5 2 3.7 3.7 0 0 1 1.9 6A4 4 0 0 1 18 19a3.3 3.3 0 0 1-6-.5M6 7l2 1m10-1-2 1M5.8 19Q5 15 8 14m10 5q1-4-2-5" />
           </svg>
-          {{ thinkingLabel }}<span class="truncate detail">{{ effortLabel }}</span>
+          {{ tr('思考程度') }}<span class="truncate detail">{{ effortLabel }}</span>
         </AssistantOptions>
         <button class="line" data-open="embedding" type="button" :disabled="saving" @click="open('embedding')">
           <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
@@ -289,9 +283,6 @@ function quickThinking(value: Thinking): void {
       <p v-else-if="settings.missingChatKey || settings.missingEmbeddingKey" class="note">
         <PantryIcon name="warning" :size="16" />{{ tr('密钥已失效，请在对应模型中重新填写。') }}
       </p>
-      <p v-else-if="settings.sessionOnly && (settings.hasChatKey || settings.hasEmbeddingKey)" class="note">
-        <PantryIcon name="shield" :size="16" />{{ tr('密钥仅本次运行有效，重启应用后请重新填写。') }}
-      </p>
     </div>
     <template v-else-if="page === 'replyStyle'">
       <div class="assistant-page">
@@ -325,7 +316,7 @@ function quickThinking(value: Thinking): void {
       @save="save({ excluded: $event })" @cancel="cancel" />
     <AssistantModelForm v-else-if="page === 'chat' || page === 'embedding'" :key="page" :kind="page"
       :embedded="!!embedded" :saving="saving" :settings="settings"
-      :enable="page === 'chat' && (!settings.chat || initialPage === 'setup' || !!settings.missingChatKey && !settings.enabled)"
+      :enable="page === 'chat' && (initialPage === 'setup' || needsChatSetup && !settings.enabled)"
       @save="saveModel" @cancel="cancel" />
   </section>
 </template>

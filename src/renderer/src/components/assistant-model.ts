@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
 import {
-  assistantBaseUrl, assistantUrl,
+  assistantBaseUrl, assistantNeedsTrust, assistantUrl,
   type AssistantApi, type AssistantEndpoint, type AssistantSettings
 } from '../../../shared/assistant'
 import { assistantError, assistantRequestId } from '../utils/assistant'
@@ -14,32 +14,26 @@ export const protocols = [
 
 export type Thinking = AssistantEndpoint['effort'] | 'adaptive'
 
-export function thinkingDepth() {
+export function thinkingChoices(claude: boolean) {
   return [
-    { value: 'default', label: tr('默认'), hint: tr('沿用服务默认值，可能开启思考。') },
-    { value: 'low', label: tr('低'), hint: tr('快速回复、简单润色'), bars: 1 },
-    { value: 'medium', label: tr('中'), hint: tr('整理草稿、回顾未读'), bars: 2 },
-    { value: 'high', label: tr('高'), hint: tr('梳理复杂讨论，可能需要更久'), bars: 3 }
+    { value: 'default', label: tr('跟随模型'), hint: tr('沿用服务默认值，可能开启思考。') },
+    ...(claude ? [{ value: 'adaptive', label: tr('自适应'), hint: tr('按问题难度决定是否深入思考') }] as const : []),
+    { value: 'off', label: tr('关闭思考'), hint: tr('不启用额外思考') },
+    { value: 'low', label: tr('低'), hint: tr('快速回复、简单润色') },
+    { value: 'medium', label: tr('中'), hint: tr('整理草稿、回顾未读') },
+    { value: 'high', label: tr('高'), hint: tr('梳理复杂讨论，可能需要更久') },
+    { value: 'xhigh', label: tr('极高'), hint: tr('深入分析多条线索') },
+    { value: 'max', label: tr('最高'), hint: tr('最深入的推理，耗时可能更长') }
   ] as const
 }
 
-export function thinkingChoices(claude: boolean) {
-  const [base, ...levels] = thinkingDepth()
-  const defaults = { ...base, label: tr('跟随模型') }
-  const off = { value: 'off', label: tr('关闭思考'), hint: tr('不启用额外思考') } as const
-  if (claude) return [
-    defaults,
-    { value: 'adaptive', label: tr('自适应'), hint: tr('按问题难度决定是否深入思考') },
-    off
-  ] as const
-  return [defaults, off, ...levels] as const
+export function thinkingValue(endpoint?: AssistantEndpoint | null): Thinking {
+  return endpoint?.adaptive && endpoint.effort === 'default' ? 'adaptive' : endpoint?.effort ?? 'default'
 }
 
 export function withThinking(endpoint: AssistantEndpoint, value: Thinking): AssistantEndpoint {
-  if (value === 'adaptive') {
-    return { ...endpoint, adaptive: true, effort: endpoint.adaptive ? endpoint.effort : 'default' }
-  }
-  return { ...endpoint, adaptive: false, effort: value }
+  const adaptive = endpoint.protocol === 'claude' && value !== 'default' && value !== 'off'
+  return { ...endpoint, adaptive, effort: value === 'adaptive' ? 'default' : value }
 }
 
 // 编辑期间不改动已生效配置。凭据为空时，只有未动过地址、协议和密钥的原服务可沿用已保存密钥。
@@ -74,7 +68,10 @@ export function useAssistantModel(
     if (id) void api.cancelAssistant(id).catch(() => {})
   }
 
-  watch([() => draft.baseUrl, () => draft.protocol], clearKey, { flush: 'sync' })
+  watch([() => draft.baseUrl, () => draft.protocol], () => {
+    clearKey()
+    delete draft.trustedBaseUrl
+  }, { flush: 'sync' })
   watch([() => draft.baseUrl, () => draft.protocol, () => draft.model], () => {
     draft.effort = 'default'
     draft.adaptive = false
@@ -85,10 +82,14 @@ export function useAssistantModel(
     clearKey()
   })
 
-  function prepare() {
+  function prepare(revoke = false) {
     if (!url.value) {
       invalidField.value = 'baseUrl'
       error.value = draft.baseUrl.trim() ? tr('请核对服务地址和接口路径') : tr('请填写服务地址')
+      return
+    }
+    if (assistantNeedsTrust(draft) && !revoke) {
+      error.value = assistantError('trust')
       return
     }
     const model = draft.model.trim()
@@ -117,7 +118,7 @@ export function useAssistantModel(
       const result = await api.testAssistant(id, request.endpoint, request.key)
       if (activeTest.value !== id) return
       if (result.ok) verified.value = true
-      else error.value = assistantError(result.error)
+      else error.value = assistantError(result.error, result.status)
     } catch {
       if (activeTest.value === id) error.value = tr('测试连接失败，请稍后重试。')
     } finally {
