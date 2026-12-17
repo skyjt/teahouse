@@ -6,13 +6,13 @@
 
 <p>在同一局域网里聊天、贴截图、传文件。<br />Windows、macOS 和 Linux（含统信 UOS）可以一起用，无需账号或服务器。</p>
 
-<p><strong><a href="#下载茶话间">下载 1.1.0</a></strong> &nbsp;·&nbsp; <a href="#和内网通同事聊天">内网通互通</a> &nbsp;·&nbsp; <a href="README.en.md" lang="en">English</a></p>
+<p><strong><a href="#下载茶话间">下载 1.2.0</a></strong> &nbsp;·&nbsp; <a href="#和内网通同事聊天">内网通互通</a> &nbsp;·&nbsp; <a href="README.en.md" lang="en">English</a></p>
 
 </div>
 
 ## 下载茶话间
 
-个人助手请下载 [1.2.0 Beta 4 测试版](https://github.com/skyjt/teahouse/releases/tag/v1.2.0-beta.4)。下表提供 **1.1.0 正式版**。如果要把软件带进隔离网，可以提前下载对应的安装包，拷进内网后安装。
+下表提供 **1.2.0 正式版**。如果正在使用 1.2.0 Beta，请备份重要记录，完全退出茶话间后手动安装。局域网更新不会提示这次升级。如果要把软件带进隔离网，可以提前下载对应的安装包，拷进内网后安装。
 
 | 你的电脑 | 选择安装包 |
 | --- | --- |
@@ -129,7 +129,7 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 
 茶话间和内网通会话的聊天记录都保存在本机，可通过「完整迁移备份」一起带到新设备。消息和文件在设备间直传，应用不收集使用统计。局域网通信采用**明文传输**，请在受信任的办公内网使用。[协议说明](docs/protocol.md)
 
-**个人助手（1.2.0 Beta 4，默认关闭）**　点左栏小马或进入「设置 → 个人助手」，选择 OpenAI Chat Completions、OpenAI Responses 或 Claude Messages，填写本机或内网服务地址、模型 ID 和所需密钥。「测试连接」只发固定样例。「谁还在等我回复」「我答应过哪些事」「哪些事已转交或取消」三种直接盘点只在本机检查当前范围内最近 96 条文字。其他提问、回顾和拟稿会将问题、相关聊天片段或草稿发给你配置的服务，追问可包含最近三轮问答。选配 Embedding 后，问题和候选片段也会交给向量服务。可在设置里排除会话。请使用可信的服务，优先选用 HTTPS，并留意服务方的数据留存政策。
+**个人助手（1.2.0，默认关闭）**　点左栏小马或进入「设置 → 个人助手」，选择 OpenAI Chat Completions、OpenAI Responses 或 Claude Messages，填写本机或内网服务地址、模型 ID 和所需密钥。「测试连接」只发固定样例。「谁还在等我回复」「我答应过哪些事」「哪些事已转交或取消」三种直接盘点只在本机检查当前范围内最近 96 条文字。其他提问、回顾和拟稿会将问题、相关聊天片段或草稿发给你配置的服务，追问可包含最近三轮问答。选配 Embedding 后，问题和候选片段也会交给向量服务。可在设置里排除会话。请使用可信的服务，优先选用 HTTPS，并留意服务方的数据留存政策。
 
 **模型设置**　对话和 Embedding 密钥分别在本机加密保存。Beta 1 仅在内存中保留的密钥，升级后需补填一次。输入服务地址和密钥后可从模型列表选择，也可直接填写 ID。IP 直连可填写 `IP:端口`，自动使用 HTTP 并补齐 `/v1`。使用 HTTPS 或域名时请填写完整地址。如出现「信任此地址」，请核对地址后勾选。HTTP 会明文传输密钥和内容。思考程度支持关闭、低、中、高、极高、最高，服务不支持时可选「跟随模型」。
 
@@ -165,9 +165,9 @@ xattr -dr com.apple.quarantine /Applications/Teahouse.app
 
 茶话间自 0.37.0 起采用 GPL-3.0-only，0.36.8 及更早版本已授予的 MIT 权利继续有效。界面、表情和离线 OCR 使用的第三方资源各自保留原许可。[项目许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-[win64]: https://github.com/skyjt/teahouse/releases/download/v1.1.0/Teahouse-1.1.0-win-x64-setup.exe
-[win32]: https://github.com/skyjt/teahouse/releases/download/v1.1.0/Teahouse-1.1.0-win-ia32-setup.exe
-[deb64]: https://github.com/skyjt/teahouse/releases/download/v1.1.0/Teahouse-1.1.0-linux-amd64.deb
-[debarm]: https://github.com/skyjt/teahouse/releases/download/v1.1.0/Teahouse-1.1.0-linux-arm64.deb
-[macarm]: https://github.com/skyjt/teahouse/releases/download/v1.1.0/Teahouse-1.1.0-mac-arm64.dmg
-[macintel]: https://github.com/skyjt/teahouse/releases/download/v1.1.0/Teahouse-1.1.0-mac-x64.dmg
+[win64]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-win-x64-setup.exe
+[win32]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-win-ia32-setup.exe
+[deb64]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-linux-amd64.deb
+[debarm]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-linux-arm64.deb
+[macarm]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-mac-arm64.dmg
+[macintel]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-mac-x64.dmg
