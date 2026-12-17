@@ -15,8 +15,8 @@ const emit = defineEmits<{
   keydown: [event: KeyboardEvent]
   paste: [event: ClipboardEvent]
   scroll: []
-  compositionstart: []
-  compositionend: []
+  compositionstart: [event: CompositionEvent]
+  compositionend: [event: CompositionEvent]
 }>()
 
 const root = ref<HTMLDivElement | null>(null)
@@ -204,15 +204,15 @@ function replaceSelection(text: string): void {
   renderValue(next, { start: caret, end: caret })
 }
 
-function onCompositionStart(): void {
+function onCompositionStart(event: CompositionEvent): void {
   composing = true
-  emit('compositionstart')
+  emit('compositionstart', event)
 }
 
-function onCompositionEnd(): void {
+function onCompositionEnd(event: CompositionEvent): void {
   composing = false
   syncFromDom()
-  emit('compositionend')
+  emit('compositionend', event)
 }
 
 function onPaste(event: ClipboardEvent): void {

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 const settingsPage = readFileSync(new URL('../SettingsApp.vue', import.meta.url), 'utf8')
 const appearance = readFileSync(new URL('../components/AppearanceSettings.vue', import.meta.url), 'utf8')
+const assistant = readFileSync(new URL('../components/AssistantSettings.vue', import.meta.url), 'utf8')
 const settingsSource = settingsPage + appearance
 const iconSource = readFileSync(new URL('../components/PantryIcon.vue', import.meta.url), 'utf8')
 const choices = readFileSync(new URL('../styles/choices.css', import.meta.url), 'utf8')
@@ -10,6 +11,16 @@ const cabinet = readFileSync(new URL('../components/CabinetPane.vue', import.met
 const table = readFileSync(new URL('../components/ImageBubble.vue', import.meta.url), 'utf8')
 
 describe('设置与视图切换', () => {
+  it('跟进提醒单独保存，关闭输入框提示时禁用开关并保留原值', () => {
+    const toggles = assistant.match(/<NSwitch\s[^>]*>/g) ?? []
+    const followUps = toggles.find(toggle => toggle.includes('跟进提醒'))
+    expect(followUps).toContain(':value="settings.followUps"')
+    expect(followUps).toContain(':disabled="saving || !settings.hints"')
+    expect(followUps).toContain(':aria-description="followUpHelp"')
+    expect(followUps).toContain('save({ followUps: $event })')
+    expect(toggles.find(toggle => toggle.includes('在输入框旁提示'))).toContain('save({ hints: $event })')
+  })
+
   it('通用保留语言、启动和应用重置，外观单独保存、恢复外观偏好', () => {
     const general = settingsPage.slice(settingsPage.indexOf("section === 'general'"), settingsPage.indexOf('<AppearanceSettings'))
     expect(general).toContain('language-select')

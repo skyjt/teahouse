@@ -113,6 +113,31 @@ describe('普通会话内存草稿', () => {
     back.close()
   })
 
+  it('仅普通手输向单聊和讨论组传递学习版本，保留其他发送的原参数', async () => {
+    const store = useChatStore()
+    const group = 'group:team'
+    store.convs = [conv(id), conv(group)]
+    const sendText = vi.fn().mockResolvedValue(null)
+    const sendGroupText = vi.fn().mockResolvedValue(null)
+    vi.stubGlobal('window', { pantry: { sendText, sendGroupText } })
+    store.activeConvId = id
+    await store.send('手输', [], undefined, undefined, 0)
+    await store.send('引用', [], 'quote', undefined, 1)
+    await store.send('格式', [], undefined, 'markdown', 1)
+    expect(sendText.mock.calls).toEqual([
+      ['node-bob', '手输', undefined, undefined, 0], ['node-bob', '引用', 'quote', undefined],
+      ['node-bob', '格式', undefined, 'markdown']
+    ])
+    store.activeConvId = group
+    await store.send('手输', [], undefined, undefined, 5)
+    await store.send('@Alice', ['alice'], undefined, undefined, 5)
+    await store.send('普通')
+    expect(sendGroupText.mock.calls).toEqual([
+      ['team', '手输', [], undefined, undefined, 5], ['team', '@Alice', ['alice'], undefined, undefined],
+      ['team', '普通', [], undefined, undefined]
+    ])
+  })
+
   it('格式化草稿连续编辑只更新一次列表标记，发送给原会话并保留普通草稿', async () => {
     const store = useChatStore()
     store.convs = [conv(id)]

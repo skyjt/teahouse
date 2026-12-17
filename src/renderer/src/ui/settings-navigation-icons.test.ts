@@ -11,6 +11,7 @@ const iconNames = [
   'settings-appearance',
   'settings-notify',
   'settings-storage',
+  'settings-assistant',
   'settings-network',
   'settings-shortcuts',
   'settings-about'

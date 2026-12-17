@@ -36,3 +36,13 @@ export function separatorTime(ts: number): string {
     d.getDate()
   ).padStart(2, '0')} ${hhmm(d)}`
 }
+
+/** 简报并列昨天与今天的原话，明确“明天”“上午”等相对说法的参照日。 */
+export function briefTime(ts: number): string {
+  const date = new Date(ts)
+  const day = new Date()
+  if (isSameDay(date, day)) return tr('今天') + ' ' + hhmm(date)
+  day.setDate(day.getDate() - 1)
+  if (isSameDay(date, day)) return tr('昨天') + ' ' + hhmm(date)
+  return separatorTime(ts)
+}

@@ -69,6 +69,7 @@ function navigate(event: KeyboardEvent): void {
 <template>
   <div class="input-bar" :class="{ multiline: multiline || items.length }"
     :style="{ '--composer-row': INPUT_MIN_H + 'px', '--composer-line': lineHeight + 'px' }">
+    <slot name="assistant" :toolsOpen="open" />
     <div v-if="$slots.tools" ref="scope" class="tool-scope" @keydown="navigate">
       <button ref="trigger" type="button" class="icon-control composer-action composer-plus"
         :title="tr('消息工具')" :aria-label="tr('消息工具')" :aria-expanded="open"

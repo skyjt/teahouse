@@ -6,9 +6,14 @@ import PresenceDot from './PresenceDot.vue'
 import { tr } from '../utils/i18n'
 import { chatFontSize } from '../utils/appearance'
 import type { ScreenState, ScreenAvailability } from '../../../shared/remote-view'
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { usePeersStore } from '../stores/peers'
 import { useChatStore } from '../stores/chat'
+import { useAssistantStore } from '../stores/assistant'
+import type { useAssistantMemoriesStore } from '../stores/assistant-memories'
+import { assistantTextLimit, isSourceRef } from '../../../shared/assistant'
+import type { AssistantDraft, DraftEdit, DraftRange } from '../utils/chat-assistant'
+import { useTypedDraft } from '../utils/typed-draft'
 import { useGroupsStore } from '../stores/groups'
 import { useTransfersStore } from '../stores/transfers'
 import { splitEmojiText } from '../utils/compat-emoji'
@@ -79,12 +84,13 @@ const GroupPanel = defineAsyncComponent(() => import('./GroupPanel.vue'))
 const ForwardDialog = defineAsyncComponent(() => import('./ForwardDialog.vue'))
 const FormattedEditor = defineAsyncComponent(() => import('./FormattedEditor.vue'))
 const TextMessageDialog = defineAsyncComponent(() => import('./TextMessageDialog.vue'))
+const ChatAssistant = defineAsyncComponent(() => import('./ChatAssistant.vue'))
 
-const props = withDefaults(defineProps<{ win7ImeCompat?: boolean; historyOpen?: boolean }>(), {
+const props = withDefaults(defineProps<{ win7ImeCompat?: boolean; historyOpen?: boolean; temporaryStorage?: boolean }>(), {
   win7ImeCompat: false
 })
 
-const emit = defineEmits<{ find: []; chat: [nodeId: string] }>()
+const emit = defineEmits<{ find: []; chat: [nodeId: string]; askAssistant: [convId: string] }>()
 const isMac = /Mac/i.test(navigator.platform)
 const findButton = ref<HTMLButtonElement | null>(null)
 function revealMessages(): void {
@@ -117,6 +123,7 @@ watch(() => chatStore.activeConvId, () => {
   formattedOpen.value = false
   formattedError.value = ''
   sourceMessage.value = null
+  menuRun++
   msgMenu.value = null
 }, { flush: 'sync' })
 const attachments = usePendingAttachments()
@@ -175,7 +182,7 @@ const mentionQuery = ref('')
 const mentionActiveIndex = ref(0)
 const mentionPickerEl = ref<HTMLElement | null>(null)
 const {
-  scrollArea, msgsContent, displayedMessages, visibleTail, onScroll, showLatest, loadingEarlier, jumpToLatest, jumpToQuote, notice
+  scrollArea, msgsContent, displayedMessages, visibleTail, onScroll, showLatest, loadingEarlier, jumpToLatest, jumpToQuote, notice, feedback
 } = useChatScroll(chatStore)
 defineExpose({ revealMessages, focusInput, focusFind: () => findButton.value?.focus(), visibleTail })
 const inputEl = ref<HTMLTextAreaElement | null>(null)
@@ -185,7 +192,10 @@ let pickerSelection: { start: number; end: number } | null = null
 const peerProfileScope = ref<HTMLElement | null>(null)
 const inputScrollTop = ref(0)
 const textActions = ref<InstanceType<typeof ChatTextActions> | null>(null)
-const msgMenu = ref<{ x: number; y: number; msg: MessageView; selectedText: string } | null>(null)
+const msgMenu = ref<{
+  x: number; y: number; msg: MessageView; selectedText: string; memory?: ReturnType<typeof memoryTarget>
+} | null>(null)
+let menuRun = 0
 const forwardMsg = ref<MessageView | null>(null)
 watch(() => sourceMessage.value?.status, status => {
   if (status === 'recalled') sourceMessage.value = null
@@ -220,7 +230,7 @@ let clipboardPasteEpoch = 0
 let peerProfileSavedTimer: ReturnType<typeof setTimeout> | null = null
 const MSG_MENU_WIDTH = 128
 const MSG_MENU_ITEM_HEIGHT = 32
-const MSG_MENU_PADDING = 10
+const MSG_MENU_PADDING = 12
 const MENU_MARGIN = 8
 const showPeerProfile = ref(false)
 const peerProfileRemark = ref('')
@@ -377,6 +387,7 @@ function onEscape(event: KeyboardEvent): void {
   else if (showMentionPicker.value) closeMentionPicker()
   else if (showPeerProfile.value) closePeerProfile()
   else if (!props.historyOpen && attachments.selecting.value) attachments.selecting.value = false
+  else if (assistantEl.value?.escape()) return event.preventDefault()
   else if (!props.historyOpen && pendingAttachments.value.length && !attachmentsSending.value) cancelAttachments()
   else return
   event.preventDefault()
@@ -412,6 +423,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  menuRun++
   attachments.clear()
   markClipboardPasteHandled()
   stopScreenState?.()
@@ -577,6 +589,70 @@ function setInputSelection(start: number, end = start): void {
   }
 }
 
+const assistant = useAssistantStore()
+const assistantEl = ref<InstanceType<typeof ChatAssistant> | null>(null)
+const assistantEnabled = computed(() => assistant.settings.enabled && !!chatStore.activeConvId &&
+  !assistant.settings.excluded.includes(chatStore.activeConvId))
+const learning = useTypedDraft(draft, inputComposing, () => {
+  if (!assistantEnabled.value || !assistant.settings.learnStyle || props.temporaryStorage ||
+      !chatStore.selfId || replyToId.value || forwardMsg.value || mentionIds.value.length || showMentionPicker.value ||
+      formattedOpen.value || formattedDraft.value || pendingAttachments.value.length) return
+  return { revision: assistant.settings.revision, convId: chatStore.activeConvId, self: chatStore.selfId, win7: props.win7ImeCompat }
+})
+const assistantBlocked = computed(() => inputComposing.value || formattedOpen.value || formattedBusy.value ||
+  attachmentsSending.value || attachments.selecting.value || checking.value || !!tablePasteHint.value ||
+  !!textNotice.value || !!forwardMsg.value || !!sourceMessage.value || showMentionPicker.value || showEmoji.value ||
+  showMembers.value || showCabinet.value || showPeerProfile.value || dragging.value || !!screenConfirmation.value)
+const draftVersion = ref(0)
+let savedRange: DraftRange | undefined
+// 只在启用时跟踪。即使切回原会话、删掉刚输入的内容，旧的写入许可也不能复用。
+watch(() => assistantEnabled.value && [
+  chatStore.activeConvId, chatStore.selfId, draft.value, replyToId.value, pendingAttachments.value,
+  formattedOpen.value, formattedDraft.value, props.win7ImeCompat, inputComposing.value,
+  ...mentionIds.value.map(id => [id, mentionLabel(id)])
+], () => {
+  draftVersion.value++
+  savedRange = undefined
+}, { flush: 'sync' })
+
+function rememberWin7Selection(): void {
+  if (assistantEnabled.value && !inputComposing.value) savedRange = inputSelectionRange()
+}
+
+function readAssistantDraft(): AssistantDraft | null {
+  if (!assistantEnabled.value || assistantBlocked.value || !canSend.value || props.historyOpen) return null
+  const editor = props.win7ImeCompat ? win7EditorEl.value?.$el : inputEl.value
+  if (!editor || (inputEl.value && inputEl.value.value !== draft.value)) return null
+  const selection = props.win7ImeCompat && savedRange && document.activeElement !== editor
+    ? savedRange : inputSelectionRange()
+  return {
+    version: draftVersion.value, text: draft.value, ...selection,
+    mentions: mentionIds.value.flatMap(id => id === MENTION_ALL ? ['@所有人', '@Everyone'] : ['@' + mentionLabel(id)])
+  }
+}
+
+// 助手仅持有普通草稿的写入能力。提及 ID、引用、附件和格式化草稿均由原编辑器持有。
+function writeAssistantDraft(expected: AssistantDraft, edit: DraftEdit, undo: boolean): number | null {
+  const current = readAssistantDraft()
+  if (!current || current.version !== expected.version || current.text !== expected.text ||
+      (!undo && (current.start !== expected.start || current.end !== expected.end))) return null
+  learning.reset()
+  draft.value = edit.text
+  const version = draftVersion.value
+  void nextTick(() => {
+    if (version !== draftVersion.value || !assistantEl.value || assistantBlocked.value) return
+    focusInput()
+    setInputSelection(edit.start, edit.end)
+  })
+  return version
+}
+
+function assistSelectedMessage(): void {
+  const message = msgMenu.value?.msg
+  msgMenu.value = null
+  if (message && !message.isMine && canQuoteMessage(message)) assistantEl.value?.reply(message)
+}
+
 function onWin7EditorValue(value: string): void {
   draft.value = value
 }
@@ -652,13 +728,17 @@ async function send(): Promise<void> {
   if (delivery === 'cancel' || chatStore.activeConvId !== convId || draft.value !== originalDraft ||
       (replyToId.value || undefined) !== id || !canSend.value || (delivery === 'file' && !canSendMedia.value)) return
   await attachments.send(submitAttachment, text ? () => {
+    const revision = learning.revision()
     // 同步摘下本次文字，发送期间继续输入不会带着已发正文再发一次。
     draft.value = ''
     mentionIds.value = []
     closeMentionPicker()
     replyToId.value = null
-    return chatStore.drafts.sendText(convId, { text: originalDraft, mentionIds: mentions, replyToId: id },
-      () => delivery === 'file' ? chatStore.sendTextFile(convId, originalDraft) : chatStore.send(text, mentions, id))
+    return chatStore.drafts.sendText(convId, { text: originalDraft, mentionIds: mentions, replyToId: id }, () => {
+      if (delivery === 'file') return chatStore.sendTextFile(convId, originalDraft)
+      if (revision === undefined) return chatStore.send(text, mentions, id)
+      return chatStore.send(text, mentions, id, undefined, revision)
+    })
   } : undefined)
   if (attachments.failed.value && !pendingAttachments.value.length && draft.value && chatStore.activeConvId === convId) textNotice.value = 'failed'
 }
@@ -830,11 +910,14 @@ function onKeydown(event: KeyboardEvent): void {
   const action = chatEnterAction(event, settings.value?.sendKey, props.win7ImeCompat)
   if (action === 'native') return
   event.preventDefault()
-  if (action === 'send') void send()
-  else insertNewline()
+  if (action === 'send') {
+    // 按住 Enter 确认助手的「输入」后，焦点会回到这里。必须松开再按才能发送。
+    if (!event.repeat) void send()
+  } else insertNewline()
 }
 
-function onInputCompositionStart(): void {
+function onInputCompositionStart(event: CompositionEvent): void {
+  learning.start(event)
   inputComposing.value = true
 }
 
@@ -980,13 +1063,82 @@ function quoteSelectedMessage(): void {
   replyToId.value = String(msg.id)
 }
 
+// 只在第一次右键可记住的原话时读取个人记忆。复制选区、折叠预览和 Markdown 展示均不改变来源。
+const memories = shallowRef<ReturnType<typeof useAssistantMemoriesStore>>()
+const memoryLoadFailed = ref(false)
+
+function memoryTarget(msg: MessageView) {
+  if (!assistantEnabled.value || props.temporaryStorage || msg.kind !== 'text' || msg.status !== 'sent' ||
+      msg.text.length > assistantTextLimit || !msg.text.trim()) return
+  const { convId, id: msgId, seq, ts, text, senderId, isMine } = msg
+  const source = { convId, msgId, seq, ts }
+  if (!isSourceRef(source) || seq < 1) return
+
+  const run = menuRun, page = chatStore.openScrollRun, self = chatStore.selfId
+  const revision = assistant.settings.revision
+  const current = () => {
+    if (run !== menuRun || page !== chatStore.openScrollRun || self !== chatStore.selfId ||
+        revision !== assistant.settings.revision || !assistantEnabled.value || props.temporaryStorage) return false
+    if (chatStore.activeConvId !== convId || chatStore.pendingRemoval?.convId === convId ||
+        chatStore.getCachedMessage(convId, msgId) !== msg) return false
+    // 同一条缓存会原位更新，仍需核对右键时的原文和发言人。
+    return msg.kind === 'text' && msg.status === 'sent' && msg.convId === convId && msg.id === msgId &&
+      msg.seq === seq && msg.ts === ts && msg.senderId === senderId && msg.isMine === isMine && msg.text === text
+  }
+  if (current()) return { source, current }
+}
+
+async function loadMemories(): Promise<void> {
+  const target = msgMenu.value?.memory
+  if (!target?.current()) return
+  memoryLoadFailed.value = false
+  try {
+    const { useAssistantMemoriesStore } = await import('../stores/assistant-memories')
+    if (msgMenu.value?.memory !== target || !target.current()) return
+    const store = useAssistantMemoriesStore()
+    memories.value = store
+    if (store.error && !store.busy) {
+      await store.load()
+      if (store.error && msgMenu.value?.memory === target && target.current()) feedback(store.error)
+    }
+  } catch {
+    if (msgMenu.value?.memory !== target || !target.current()) return
+    memoryLoadFailed.value = true
+    feedback(tr('记忆读取失败，请重试'))
+  }
+}
+
+const memoryAction = computed(() => {
+  const target = msgMenu.value?.memory
+  if (!target?.current()) return
+  const store = memories.value
+  if (store?.busy) return 'loading'
+  if (memoryLoadFailed.value || store?.error) return 'retry'
+  if (!store) return 'loading'
+  return store.find(target.source) ? 'forget' : 'remember'
+})
+
+async function updateMemory(): Promise<void> {
+  const target = msgMenu.value?.memory
+  const action = memoryAction.value
+  if (!target || !action || action === 'loading') return
+  if (action === 'retry') return loadMemories()
+  const store = memories.value
+  if (!store || store.busy || !target.current()) return
+  msgMenu.value = null
+  const ok = await store.act(action, target.source).catch(() => false)
+  if (!target.current()) return
+  if (!ok) feedback(store.error || tr('保存失败，请重试。'))
+  else feedback(action === 'remember' ? tr('已记住这条消息') : tr('已从记忆中移除，聊天记录和待办不变'))
+}
+
 function messageMenuItemCount(msg: MessageView): number {
   return (
     Number(canCopyMessage(msg)) +
     (canCopyMessage(msg) && msg.format === 'markdown' ? 2 : 0) +
     Number(canForwardMessage(msg)) +
     Number(isRecallableKind(msg)) +
-    Number(canQuoteMessage(msg) && !msg.isMine)
+    Number(canQuoteMessage(msg) && !msg.isMine) * (assistantEnabled.value ? 2 : 1)
   )
 }
 
@@ -1004,7 +1156,9 @@ function clampMenuPosition(
 }
 
 function openMessageMenu(event: MouseEvent, msg: MessageView): void {
-  const itemCount = messageMenuItemCount(msg)
+  menuRun++
+  const memory = memoryTarget(msg)
+  const itemCount = messageMenuItemCount(msg) + Number(!!memory)
   if (itemCount === 0) return
   const pos = clampMenuPosition(
     event,
@@ -1013,7 +1167,8 @@ function openMessageMenu(event: MouseEvent, msg: MessageView): void {
   )
   textActions.value?.close()
   const surface = chatTextSurface(event.target)
-  msgMenu.value = { ...pos, msg, selectedText: surface ? selectedChatText(surface) : '' }
+  msgMenu.value = { ...pos, msg, memory, selectedText: surface ? selectedChatText(surface) : '' }
+  if (memory && (!memories.value || memories.value.error)) void loadMemories()
 }
 
 async function copySelectedMessage(source = false): Promise<void> {
@@ -1227,6 +1382,7 @@ async function sendTablePasteImage(): Promise<void> {
 
 /** Ctrl+V 只加入本地附件草稿；普通文本与表格保留原有优先级。 */
 async function onPaste(event: ClipboardEvent): Promise<void> {
+  learning.reset()
   if (!canSend.value) return
   const data = event.clipboardData
   // 任何 await 前同步标记，避免原生剪贴板兜底重复入队（#207）。
@@ -1281,6 +1437,7 @@ async function sendDropped(paths: string[]): Promise<void> {
     @click="msgMenu = null"
     @dragover="onDragOver"
     @dragleave="onDragLeave"
+    @drop.capture="learning.reset"
     @drop="onDrop"
   >
     <ScreenRequestDialog v-if="screenConfirmation" :name="screenConfirmation.name" :ip="screenConfirmation.ip"
@@ -1415,6 +1572,18 @@ async function sendDropped(paths: string[]): Promise<void> {
               <PantryIcon name="cabinet" />{{ tr('文件柜') }}
             </button>
           </template>
+          <template v-if="assistantEnabled && chatStore.activeConvId">
+            <button type="button" :disabled="!assistantEl || assistantBlocked" @click="close(); assistantEl?.recap()">
+              <PantryIcon name="list" />{{ assistant.unread[chatStore.activeConvId] ? tr('回顾未读') : tr('最近消息') }}
+            </button>
+            <button type="button" :disabled="!assistantEl || assistantBlocked || !canSend || !draft.trim()"
+              @click="close(); assistantEl?.rewrite()">
+              <PantryIcon name="edit" />{{ tr('整理一下') }}
+            </button>
+            <button type="button" @click="close(); emit('askAssistant', chatStore.activeConvId)">
+              <PantryIcon name="chat" />{{ tr('问助手') }}
+            </button>
+          </template>
         </ChatHeaderMenu>
       </div>
     </header>
@@ -1474,7 +1643,7 @@ async function sendDropped(paths: string[]): Promise<void> {
     <div
       v-if="msgMenu"
       class="msg-menu"
-      :style="{ left: `${msgMenu.x}px`, top: `${msgMenu.y}px` }"
+      :style="{ '--menu-x': `${msgMenu.x}px`, '--menu-y': `${msgMenu.y}px` }"
       @click.stop
     >
       <template v-if="canCopyMessage(msgMenu.msg) && msgMenu.msg.format === 'markdown'">
@@ -1485,6 +1654,9 @@ async function sendDropped(paths: string[]): Promise<void> {
       <button v-else-if="canCopyMessage(msgMenu.msg)" @click="copySelectedMessage()">{{ tr('复制') }}</button>
       <button v-if="canForwardMessage(msgMenu.msg)" @click="forwardSelectedMessage">{{ tr('转发') }}</button>
       <button v-if="canQuoteMessage(msgMenu.msg) && !msgMenu.msg.isMine" @click="quoteSelectedMessage">{{ tr('引用回复') }}</button>
+      <button v-if="assistantEnabled && canQuoteMessage(msgMenu.msg) && !msgMenu.msg.isMine"
+        :disabled="!assistantEl || assistantBlocked || !canSend || !!draft || (!!replyToId && replyToId !== msgMenu.msg.id)"
+        @click="assistSelectedMessage">{{ tr('帮我回复') }}</button>
       <button
         v-if="isRecallableKind(msgMenu.msg)"
         class="danger recall-action"
@@ -1495,6 +1667,13 @@ async function sendDropped(paths: string[]): Promise<void> {
         <span class="recall-action-meta" :class="{ 'is-urgent': recallButtonUrgent }">
           {{ recallButtonMeta }}
         </span>
+      </button>
+      <button v-if="memoryAction" :key="memoryAction" type="button" class="memory-action"
+        :disabled="memoryAction === 'loading'" :aria-busy="memoryAction === 'loading'"
+        :title="memoryAction === 'forget' ? tr('仅从记忆中移除，保留聊天记录和待办') : memories?.error || undefined"
+        @click="updateMemory">
+        {{ memoryAction === 'remember' ? tr('记住这条') : memoryAction === 'forget' ? tr('忘记这条')
+          : memoryAction === 'retry' ? tr('重试读取记忆') : tr('正在读取…') }}
       </button>
     </div>
 
@@ -1563,6 +1742,14 @@ async function sendDropped(paths: string[]): Promise<void> {
         :disabled="sendDisabled" :attachments="attachments" @cancel-attachments="cancelAttachments"
         :hint="canSend && !attachments.selecting.value ? sendKeyHint : undefined"
         @send="send" @tools="toggleEmoji(false); closeMentionPicker()">
+        <template #assistant="{ toolsOpen }">
+          <ChatAssistant v-if="assistantEnabled && chatStore.activeConvId && !historyOpen" ref="assistantEl"
+            :conv-id="chatStore.activeConvId" :draft="draft" :version="draftVersion" :quote="replyToId" :can-send="canSend"
+            :pause-follow-up="temporaryStorage || !!pendingAttachments.length"
+            :hidden="toolsOpen || assistantBlocked || !!msgMenu" :at-tail="!!visibleTail && !showLatest"
+            :read-draft="readAssistantDraft" :write-draft="writeAssistantDraft"
+            :area="scrollArea" :content="msgsContent" @ask="emit('askAssistant', chatStore.activeConvId)" />
+        </template>
         <template #tools>
           <button type="button" :title="mediaDisabledReason" :disabled="!canSendMedia" @click="sendImage">
             <PantryIcon name="image" />{{ tr('发送图片') }}
@@ -1625,6 +1812,10 @@ async function sendDropped(paths: string[]): Promise<void> {
           :aria-label="tr('输入消息')"
           :aria-describedby="canSend && !attachments.selecting.value ? 'composer-send-hint' : undefined"
           @update:model-value="onWin7EditorValue"
+          @beforeinput="learning.before"
+          @input="learning.input"
+          @compositionend.capture="learning.end"
+          @blur="rememberWin7Selection"
           @keydown="onKeydown"
           @keyup="syncMentionQuery"
           @mouseup="syncMentionQuery"
@@ -1637,6 +1828,9 @@ async function sendDropped(paths: string[]): Promise<void> {
           v-else
           ref="inputEl"
           v-model="draft"
+          @beforeinput="learning.before"
+          @input="learning.input"
+          @compositionend.capture="learning.end"
           class="input"
           :disabled="!canSend"
           :placeholder="inputPlaceholder"
@@ -2024,7 +2218,15 @@ async function sendDropped(paths: string[]): Promise<void> {
 }
 .msg-menu {
   position: fixed;
+  left: var(--menu-x);
+  top: var(--menu-y);
+  width: max-content;
   min-width: 128px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* 语言切换、异步状态及滚动条会改变实测尺寸，留出与首次定位相同的窗口边距。 */
+  transform: translate(min(0px, 100vw - var(--menu-x) - 100% - 8px), min(0px, 100vh - var(--menu-y) - 100% - 8px));
   box-sizing: border-box;
   background: var(--material-strong);
   border: 1px solid var(--line);

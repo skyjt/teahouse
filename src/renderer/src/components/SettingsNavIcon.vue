@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AssistantMark from './AssistantMark.vue'
+
 withDefaults(
   defineProps<{
     name: string
@@ -10,7 +12,8 @@ withDefaults(
 
 <template>
   <!-- 20px 图标在 24px 网格上用 1.9 的描边，显示线宽约 1.6px。 -->
-  <svg
+  <AssistantMark v-if="name === 'settings-assistant'" :size="size" />
+  <svg v-else
     class="settings-nav-icon"
     :width="size"
     :height="size"

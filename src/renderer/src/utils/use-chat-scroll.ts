@@ -214,5 +214,5 @@ export function useChatScroll(chat: ReturnType<typeof useChatStore>) {
       el.focus({ preventScroll: true })
     }
   }
-  return { scrollArea, msgsContent, displayedMessages, visibleTail, onScroll, showLatest, loadingEarlier, jumpToLatest, jumpToQuote, notice }
+  return { scrollArea, msgsContent, displayedMessages, visibleTail, onScroll, showLatest, loadingEarlier, jumpToLatest, jumpToQuote, notice, feedback }
 }

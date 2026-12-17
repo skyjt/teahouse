@@ -12,7 +12,7 @@
 
 ## Download Teahouse
 
-Choose a **1.1.0** installer below. For an offline workplace, download the package in advance and carry it onto the LAN.
+To try the personal assistant, download [1.2.0 Beta 1](https://github.com/skyjt/teahouse/releases/tag/v1.2.0-beta.1). The table below lists **1.1.0 stable** installers. For an offline workplace, download the package in advance and carry it onto the LAN.
 
 | Your computer | Installer |
 | --- | --- |
@@ -127,7 +127,29 @@ Recent logs are stored as `.jsonl` files in these directories.
 
 ### Data and network
 
-Teahouse and Neiwangtong chat history stays on this computer. A full migration backup can carry both to a new device. Messages and files travel directly between devices. The app does not upload chat content or usage statistics. LAN traffic is **unencrypted**, so use Teahouse on a trusted network. [Protocol documentation](docs/en/protocol.md)
+Teahouse and Neiwangtong chat history stays on this computer. A full migration backup can carry both to a new device. Messages and files travel directly between devices. The app does not collect usage statistics. LAN traffic is **unencrypted**, so use Teahouse on a trusted network. [Protocol documentation](docs/en/protocol.md)
+
+**Personal assistant (1.2.0 Beta 1, off by default)**　Select the pony in the navigation rail or go to **Settings → Assistant**. Choose OpenAI Chat Completions, OpenAI Responses or Claude Messages, then enter a local or intranet service URL, model ID and any required key. The connection test sends a fixed sample. The three quick checks for pending replies, promises and handoffs run locally on up to 96 recent text messages in scope. Other questions, recaps and writing requests send your question, relevant excerpts or draft to your configured service. Follow-ups may include the last three turns. Optional embeddings also send the question and candidate excerpts to the embedding service. You can exclude chats in settings. Use an approved service, prefer HTTPS and check the provider’s retention policy. On Linux and UOS, keys last only until you quit.
+
+The current version searches a limited selection of local Teahouse messages and filenames. Neiwangtong, attachment contents and background task tracking are outside this iteration. **Insert** puts a suggested reply into the composer. You decide when to send it.
+
+**Assistant settings → Reply style → Learn how I write** is off by default. When enabled, the app uses local rules to identify patterns in new messages you type and send successfully. In **Personal memories → Writing habits**, review examples, adjust a suggestion and select **Use in this chat only**. Under **Match the conversation**, confirmed habits guide **Help me reply** in that chat. Turning learning off pauses collection and use. You can still review and clear the examples.
+
+In **Assistant**, ask “What should I follow up on today?” or “What was left unfinished yesterday?” Today's brief checks messages since yesterday and includes older tasks you saved. Yesterday's brief groups recent handoffs and completed work under **Other updates**. Select a message to see the original. Ask “What about today?” or “Refresh” to check again. Briefs run locally on request, checking up to 2,048 recent sent text messages per day and listing up to 18 items.
+
+Select **Find follow-ups** below a brief to send a small selection of message excerpts to your configured models. Each pair comes from one chat. Today’s brief can look back seven calendar days including today. Yesterday’s brief tracks only items started yesterday. An optional embedding model ranks candidates. Select a **Possible follow-up** to see the original. You decide whether to update the task.
+
+Optionally enable **Follow-up reminders** in **Assistant settings**. When you pause at the bottom of a chat, a small bubble can flag a question awaiting your reply, a commitment or an approval result. Select it to see the messages, or × to dismiss it. Checks run locally on up to 256 recent sent texts from the last seven calendar days in the current chat. Muted and excluded chats are skipped. Only you can send replies, create tasks or mark them complete.
+
+When looking up a chat, select a numbered reference in the answer to open the message. A short follow-up such as “Where?” or “Who said that?” checks the same topic again within the current scope. If references are missing, invalid or conflict with details such as the time, the assistant shows relevant excerpts for review. Scroll up while an answer streams to pause scrolling. Select the down arrow to return to the latest answer. If a request fails, the question stays in the box for a retry.
+
+Chinese chat lookups recognize common office terms. For example, a question about “接口对接” can find messages about “联调”. Include the full filename to look up a specific version. The assistant checks for related schedule changes and cancellations. Ask “原定几点” to look up the original time.
+
+Try “Recent project updates?” or ask “星河项目现在怎么样了？” for a specific project. The assistant looks for Chinese project names and replies locally, keeping each chat separate. Select **Show history** to revisit the original messages. Follow up with “后来呢？” to check again. Requests involving a particular person, more complex date filters or writing still use the regular assistant.
+
+Select the bookmark beside a question, promise or project update. Open **Assistant → My tasks** to revisit the original message, complete, cancel or reopen a task. Only you change its status. Task references and status stay on this device, outside chat migration backups. Recalling the original message, deleting its chat or excluding the chat removes the associated task.
+
+Right-click a complete text message and choose **Remember this**, or use the pin beside a cited message in an answer. In **Assistant → Personal memories**, filter by text or chat name, revisit the original or choose **Forget**. Only the reference, fingerprint and timestamp are stored locally. Relevant messages can participate in searches within the selected chat and date range. Forgetting a memory keeps the original searchable and leaves tasks unchanged.
 
 ### Development and license
 

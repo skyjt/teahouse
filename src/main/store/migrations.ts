@@ -256,6 +256,12 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   CREATE INDEX idx_messages_unfinished_screens ON messages(kind)
     WHERE kind = 'system'
       AND CASE WHEN json_valid(file_ref) THEN json_extract(file_ref, '$.screen.phase') <> 'ended' ELSE 0 END;
+  `,
+
+  // v22：仅索引有引用的文字。按原消息定位同会话的后续答复，无需扫描两者之间的聊天。
+  `
+  CREATE INDEX idx_messages_replies ON messages(reply_to, conv_id, seq)
+    WHERE reply_to IS NOT NULL AND kind='text' AND status='sent';
   `
 ]
 

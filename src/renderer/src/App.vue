@@ -19,6 +19,7 @@ import { nwtErrors } from './utils/nwt-feedback'
 import { usePeersStore } from './stores/peers'
 import { useDirectoryStore } from './stores/directory'
 import { useChatStore } from './stores/chat'
+import { useAssistantStore } from './stores/assistant'
 import { useUpdateStore } from './stores/update'
 import ListHeading from './components/ListHeading.vue'
 import ConvList from './components/ConvList.vue'
@@ -50,6 +51,8 @@ const ProfileCard = defineAsyncComponent(() => import('./components/ProfileCard.
 const loadPeers = () => import('./components/PeerList.vue')
 const loadCabinetList = () => import('./components/CabinetList.vue')
 const loadCabinetPane = () => import('./components/CabinetPane.vue')
+const AssistantPane = defineAsyncComponent(() => import('./components/AssistantPane.vue'))
+const AssistantSettings = defineAsyncComponent(() => import('./components/AssistantSettings.vue'))
 const PeerList = defineAsyncComponent(loadPeers)
 const CabinetList = defineAsyncComponent(loadCabinetList)
 const CabinetPane = defineAsyncComponent(loadCabinetPane)
@@ -69,7 +72,7 @@ function openCreatedNwtGroup(id: string): void {
 }
 const ContactDiscovery = defineAsyncComponent(() => import('./components/ContactDiscovery.vue'))
 
-type Tab = 'chat' | 'contacts' | 'cabinet'
+type Tab = 'chat' | 'contacts' | 'cabinet' | 'assistant'
 
 // 鼠标移入或键盘聚焦时预取模块，不提前挂载视图或读取文件柜内容。
 function prepareTab(next: 'contacts' | 'cabinet'): void {
@@ -113,7 +116,7 @@ async function onGlobalEnter(event: KeyboardEvent): Promise<void> {
   // 让最后一次输入同步到联系人列表，不等待聊天记录的防抖查询。
   const query = searchQuery.value.trim()
   await nextTick()
-  if (query !== searchQuery.value.trim() || history.value || tab.value === 'cabinet') return
+  if (query !== searchQuery.value.trim() || history.value || tab.value === 'cabinet' || tab.value === 'assistant') return
   if (!query || !resultsPanel.value?.openFirstContact()) findEverywhere()
 }
 function focusFirstResult(event: KeyboardEvent): void {
@@ -282,6 +285,53 @@ const showWizard = ref(!settings.value.setupDone || settings.value.nwtChoicePend
 const settingsWindowOpen = ref(false)
 const peersStore = usePeersStore()
 const chatStore = useChatStore()
+const assistant = useAssistantStore()
+const assistantReady = assistant.init()
+const assistantLabel = computed(() => tr('个人助手 · {0}', { 0: assistant.settings.name }))
+const assistantScope = ref<string>()
+const assistantDialog = ref<HTMLDialogElement>()
+const assistantPage = ref<'setup' | 'rename' | 'settings' | 'replyStyle'>()
+let previousTab: Tab = 'chat'
+let restoreRun: number | undefined
+
+function openAssistantSettings(page: 'setup' | 'rename' | 'settings' | 'replyStyle'): void {
+  assistantPage.value = page
+  void nextTick(() => assistantDialog.value?.showModal())
+}
+
+async function openAssistant(convId?: string): Promise<void> {
+  await assistantReady
+  if (tab.value === 'assistant') return
+  hideRailHint()
+  assistantScope.value = convId
+  if (!assistant.settings.enabled) {
+    openAssistantSettings(assistant.settings.chat ? 'settings' : 'setup')
+    return
+  }
+  previousTab = tab.value
+  restoreRun = chatPane.value ? chatStore.openScrollRun : undefined
+  history.value = null
+  tab.value = 'assistant'
+}
+
+function closeAssistantSettings(enabled = assistant.settings.enabled): void {
+  const entering = tab.value !== 'assistant'
+  assistantDialog.value?.close()
+  assistantPage.value = undefined
+  if (entering && enabled) void openAssistant(assistantScope.value)
+  else if (!enabled && tab.value === 'assistant') tab.value = previousTab
+}
+
+watch(() => assistant.settings.enabled, enabled => {
+  if (enabled && assistantPage.value === 'settings' && tab.value !== 'assistant') closeAssistantSettings(true)
+  if (!enabled && tab.value === 'assistant' && !assistantPage.value) tab.value = previousTab
+})
+watch(tab, (_, from) => {
+  // 仅恢复离开时的那次阅读。来源跳转、通知等已经指定了新的位置。
+  if (from === 'assistant' && restoreRun === chatStore.openScrollRun && chatStore.openScrollMode !== 'target') {
+    chatStore.requestConversationScroll('restore')
+  }
+})
 let stopSettingsWindowState: (() => void) | null = null
 let stopCabinetOpen: (() => void) | null = null
 let stopScanProgress: (() => void) | null = null
@@ -289,6 +339,7 @@ let stopCaptureFailed: (() => void) | null = null
 let stopTransferBlocked: (() => void) | null = null
 let stopNetState: (() => void) | null = null
 const temporaryStorageWarning = ref(false)
+const temporaryStorage = ref(false)
 const blockedTransfer = ref<NetState['transfer']>(undefined)
 const transferWarning = computed(() => {
   const state = blockedTransfer.value
@@ -401,7 +452,8 @@ const showContactDiscovery = computed(() =>
   tab.value === 'contacts' && !peersStore.peers.length && !nwt.contacts.length && !history.value && !searchQuery.value.trim()
 )
 const displayedConversation = computed(() =>
-  tab.value === 'cabinet' || nwtChat.value || showNwt.value || showContactDiscovery.value || (tab.value === 'contacts' && selectedPeer.value) ||
+  tab.value === 'cabinet' || tab.value === 'assistant' || assistantPage.value ||
+  nwtChat.value || showNwt.value || showContactDiscovery.value || (tab.value === 'contacts' && selectedPeer.value) ||
   showWizard.value || settingsWindowOpen.value || showGroupCreator.value || showScanConfirm.value
     ? null : chatStore.activeConv?.id ?? null
 )
@@ -566,7 +618,7 @@ function onCompositionEnd(): void { composing = false }
 function onMainKeydown(event: KeyboardEvent): void {
   if (showWizard.value || settingsWindowOpen.value || isImeCompositionKey(event, composing)) return
   const find = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f'
-  if (find && tab.value !== 'cabinet' && !event.defaultPrevented) {
+  if (find && tab.value !== 'cabinet' && tab.value !== 'assistant' && !event.defaultPrevented) {
     if (showGroupCreator.value || document.querySelector('[aria-modal="true"], [role="menu"]')) return
     event.preventDefault()
     if (history.value && event.target instanceof Element && event.target.closest('.history')) historyPane.value?.focusQuery()
@@ -591,13 +643,14 @@ function onMainKeydown(event: KeyboardEvent): void {
     globalInput.value?.focus()
   } else if (event.target instanceof HTMLElement && event.target.closest('.search-box')) event.target.blur()
   else if (showUpdatePanel.value) showUpdatePanel.value = false
+  else if (tab.value === 'assistant') tab.value = previousTab
   else void window.pantry.hideMainWindow()
 }
 
 onMounted(() => {
   stopTransferBlocked = window.pantry.onTransferSendBlocked((state) => { blockedTransfer.value = state })
-  const showNetState = ({ transfer, temporaryStorage }: NetState) => {
-    if (temporaryStorage) temporaryStorageWarning.value = true
+  const showNetState = ({ transfer, temporaryStorage: temporary }: NetState) => {
+    if (temporary) temporaryStorage.value = temporaryStorageWarning.value = true
     if (transfer) blockedTransfer.value = transfer.available ? undefined : transfer
   }
   stopNetState = window.pantry.onNetState(showNetState)
@@ -741,6 +794,20 @@ onUnmounted(() => {
       >
         <RailNavIcon name="cabinet" />
       </button>
+      <button
+        type="button"
+        class="rail-btn rail-hint rail-destination"
+        :aria-current="tab === 'assistant' ? 'page' : undefined"
+        :class="{ active: tab === 'assistant', 'show-hint': activeRailHint === 'assistant' }"
+        :data-label="assistantLabel"
+        :aria-label="assistantLabel"
+        @pointermove="scheduleRailHint('assistant')"
+        @pointerleave="hideRailHint('assistant')"
+        @blur="hideRailHint('assistant')"
+        @click="openAssistant()"
+      >
+        <RailNavIcon name="assistant" />
+      </button>
       <div class="spacer"></div>
       <button
         v-if="updateStore.available"
@@ -829,7 +896,12 @@ onUnmounted(() => {
       </NButton>
     </div>
 
-    <aside class="list" :class="{ finding: history && !history.nwtMode }">
+    <KeepAlive>
+      <AssistantPane v-if="tab === 'assistant'" :conv-id="assistantScope" :settings="settings"
+        @settings="openAssistantSettings" @located="showChat" />
+    </KeepAlive>
+
+    <aside v-if="tab !== 'assistant'" class="list" :class="{ finding: history && !history.nwtMode }">
       <HistorySearch v-if="history" ref="historyPane" v-bind="history"
         :nwt-name="nwtChat?.name" :locate-nwt="nwtChatPane?.locate"
         @close="closeHistory" @located="showLocatedChat" />
@@ -907,11 +979,11 @@ onUnmounted(() => {
       </div>
     </aside>
 
-    <main class="content">
+    <main v-if="tab !== 'assistant'" class="content">
       <CabinetPane v-if="tab === 'cabinet'" @chat="chatWith" />
       <NwtChatPane v-else-if="nwtChat" ref="nwtChatPane" :key="nwtDraftKey(nwt.view.mode, nwtKey(nwtChat))" :peer="nwtChat" :view="nwt.view"
         :history-open="!!history?.nwtMode" @find="findInChat" @close-find="closeHistory"
-        @read="nwt.markRead" @chat="chatWithNwtMember" :settings="settings">
+        @read="!assistantPage && nwt.markRead($event)" @chat="chatWithNwtMember" :settings="settings">
         <template #history-status="{ messageId }">
           <HistoryPosition :position="historyPosition?.msgId === messageId ? historyPosition : null" />
         </template>
@@ -928,9 +1000,11 @@ onUnmounted(() => {
         @chat="chatWith"
       />
       <ChatPane
+        :temporary-storage="temporaryStorage"
         v-else-if="chatStore.activeConv"
         ref="chatPane"
         :history-open="!!history"
+        @ask-assistant="openAssistant"
         @find="findInChat"
         @chat="chatWith"
         :win7-ime-compat="info?.windows7 === true"
@@ -962,6 +1036,12 @@ onUnmounted(() => {
       <div v-if="inlineTitleBar" class="content-drag" data-window-drag></div>
     </main>
   </div>
+
+  <dialog v-if="assistantPage" ref="assistantDialog" class="dialog-panel assistant-dialog"
+    aria-modal="true" :aria-label="tr('助手设置')" @cancel.prevent="closeAssistantSettings()">
+    <AssistantSettings :initial-page="assistantPage === 'settings' ? undefined : assistantPage"
+      @close="closeAssistantSettings" />
+  </dialog>
 
   <!-- 全量刷新二次确认（决议 #197）：标题 + 一句摘要 + CIDR 列表，确认后才扫 -->
   <div
@@ -1043,6 +1123,20 @@ html[data-theme='dark'] .settings-scrim {
   isolation: isolate;
   background: var(--bg-chat);
 }
+
+.assistant-dialog {
+  margin: auto;
+  width: min(478px, 100vw - 32px);
+  height: min(514px, 100vh - 32px);
+  overflow: hidden;
+  color: var(--text-1);
+  background: var(--material-strong);
+}
+.assistant-dialog:has(.assistant-naming) {
+  width: min(372px, 100vw - 32px);
+  height: min(306px, 100vh - 32px);
+}
+.assistant-dialog::backdrop { background: var(--scrim); }
 
 /* 欢迎页、通讯录资料页等没有标题行，保留原本的 32px 拖动区。 */
 .content-drag { position: absolute; inset: 0 var(--window-buttons) auto 0; height: 32px; }
@@ -1286,7 +1380,7 @@ html[data-theme='dark'] .settings-scrim {
     opacity 90ms ease,
     visibility 0s linear 90ms;
 }
-.rail-hint.show-hint::after {
+.rail-hint.show-hint::after, .rail-hint:focus-visible::after {
   opacity: 1;
   visibility: visible;
   transition-delay: 0s;

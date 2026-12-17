@@ -64,6 +64,7 @@ import { themeOverrides } from './ui/naive-theme'
 
 const NwtCompatibilitySwitch = defineAsyncComponent(() => import('./components/NwtCompatibilitySwitch.vue'))
 const AppearanceSettings = defineAsyncComponent(() => import('./components/AppearanceSettings.vue'))
+const AssistantSettings = defineAsyncComponent(() => import('./components/AssistantSettings.vue'))
 
 type Section =
   | 'profile'
@@ -71,6 +72,7 @@ type Section =
   | 'appearance'
   | 'notify'
   | 'storage'
+  | 'assistant'
   | 'network'
   | 'shortcuts'
   | 'about'
@@ -102,6 +104,11 @@ const sections = computed<Array<{ id: Section; icon: string; label: string }>>((
     label: tr('聊天与文件')
   },
   {
+    id: 'assistant',
+    icon: 'settings-assistant',
+    label: tr('个人助手')
+  },
+  {
     id: 'network',
     icon: 'settings-network',
     label: tr('网络')
@@ -119,7 +126,8 @@ const sections = computed<Array<{ id: Section; icon: string; label: string }>>((
 ]))
 
 const props = defineProps<{ snapshot: ShallowRef<SettingsView> }>()
-const section = ref<Section>(location.hash === '#/settings/network' ? 'network' : 'profile')
+const section = ref<Section>(location.hash === '#/settings/network' ? 'network'
+  : location.hash === '#/settings/assistant' ? 'assistant' : 'profile')
 const body = ref<HTMLElement | null>(null)
 watch(section, () => {
   if (body.value) body.value.scrollTop = 0
@@ -933,7 +941,7 @@ async function confirmRemove(cidr: string): Promise<void> {
     </aside>
 
     <main ref="body" class="body">
-      <header class="page-head">
+      <header v-if="section !== 'assistant'" class="page-head">
         <h1 class="pane-title">{{ currentSection.label }}</h1>
         <span v-if="section === 'profile'" id="profile-hint">{{ tr('同事可在通讯录中查看') }}</span>
         <span v-else-if="activeNotice" class="notice">{{ activeNotice }}</span>
@@ -1257,6 +1265,8 @@ async function confirmRemove(cidr: string): Promise<void> {
             </ul>
           </div>
         </section>
+
+        <AssistantSettings v-else-if="section === 'assistant'" embedded />
 
         <section v-else-if="section === 'network'" class="page-section">
           <section class="panel compat-panel" aria-labelledby="compat-settings-title">

@@ -30,6 +30,7 @@ const pixels = computed(() => typeof props.size === 'number' ? props.size : icon
     <g v-else-if="name === 'pin'">
       <path d="m15 3 6 6-2 1-2 4v3l-10-10h3l4-2 1-2ZM12 12l-8 8" />
     </g>
+    <path v-else-if="name === 'bookmark'" d="M5.5 21V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v16L12 17Z" />
     <g v-else-if="name === 'bell-off'">
       <path d="m3 3 18 18M9.6 5.5A5.5 5.5 0 0 1 17.5 10v2.5l1.5 3M16 17H4.5l2-3V10m3.5 10a2.5 2.5 0 0 0 4 0" />
     </g>

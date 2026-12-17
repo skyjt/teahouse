@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import SharedNavGlyph from './SharedNavGlyph.vue'
+import AssistantMark from './AssistantMark.vue'
 
 // Local Lucide 0.468.0 artwork; see build/licenses/navigation-icons.txt.
 withDefaults(
   defineProps<{
-    name: 'chat' | 'contacts' | 'cabinet' | 'refresh' | 'settings'
+    name: 'chat' | 'contacts' | 'cabinet' | 'assistant' | 'refresh' | 'settings'
     size?: number
   }>(),
   { size: 26 }
@@ -12,7 +13,8 @@ withDefaults(
 </script>
 
 <template>
-  <svg
+  <AssistantMark v-if="name === 'assistant'" class="rail-icon" :data-icon="name" :size="size" />
+  <svg v-else
     class="rail-icon"
     :data-icon="name"
     :width="size"

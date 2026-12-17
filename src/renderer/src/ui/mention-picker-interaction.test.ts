@@ -8,6 +8,7 @@ import { usePendingAttachments } from '../utils/pending-attachments'
 import { createConversationDrafts } from '../utils/conversation-drafts'
 import { isImeCompositionKey } from '../utils/ime'
 import { chatEnterAction } from '../utils/chat-enter'
+import { useTypedDraft } from '../utils/typed-draft'
 
 // 执行真实组件的事件函数和 watcher；显式模拟 keydown 之后才发生的原生光标移动。
 // 旧实现会在下面的 Enter / 鼠标确认用例中覆盖正文，源码字符串断言无法发现此问题。
@@ -18,23 +19,27 @@ const functions = new Set([
   'inputSelectionRange', 'focusInput', 'setInputSelection', 'insertNewline', 'mentionLabel', 'send',
   'openMentionFromInsertion', 'closeMentionPicker', 'syncMentionQuery',
   'scrollMentionActiveIntoView', 'moveMentionActive', 'confirmMention',
-  'onKeydown', 'onInputCompositionStart', 'onInputCompositionEnd', 'insertMention'
+  'onKeydown', 'onInputCompositionStart', 'onInputCompositionEnd', 'insertMention',
+  'onWin7EditorValue', 'writeAssistantDraft'
 ])
 const actual = ast.statements.filter(statement =>
   (ts.isFunctionDeclaration(statement) && functions.has(statement.name?.text ?? '')) ||
   statement.getText(ast).startsWith('watch(draft,') ||
   statement.getText(ast).includes('chatStore.drafts.bind(') ||
-  ['mentionCandidates', 'draftEmojiParts', 'draftUsesEmojiMirror'].some(name =>
+  ['mentionCandidates', 'draftEmojiParts', 'draftUsesEmojiMirror', 'assistantEnabled', 'learning'].some(name =>
     statement.getText(ast).startsWith(`const ${name} =`)
   )
 ).map(statement => statement.getText(ast)).join('\n')
 
 function harness() {
   const compiled = ts.transpileModule(`
-    const { ref, reactive, computed, watch, nextTick, isImeCompositionKey, chatEnterAction, usePendingAttachments, createConversationDrafts, splitEmojiText, ...helpers } = deps;
+    const { ref, reactive, computed, watch, nextTick, isImeCompositionKey, chatEnterAction, usePendingAttachments, createConversationDrafts, splitEmojiText, useTypedDraft, ...helpers } = deps;
     const { filterMentionCandidates, detectMentionInsertion, hasMentionAllToken,
       matchesMentionAll, parseMentionQuery, stepMentionIndex } = helpers;
-    const MENTION_ALL = '@all', props = { win7ImeCompat: false };
+    const MENTION_ALL = '@all', props = reactive({ win7ImeCompat: false, temporaryStorage: false });
+    const assistant = reactive({ settings: { enabled: true, learnStyle: true, excluded: [], revision: 5 } });
+    const forwardMsg = ref(null), formattedOpen = ref(false), formattedDraft = ref('');
+    const assistantEl = ref(null), draftVersion = ref(1), readAssistantDraft = () => ({ version: 1, text: draft.value });
     const draft = ref(''), inputEl = ref({ selectionStart: 0, selectionEnd: 0, focus() {} });
     const win7EditorEl = ref({
       selectionRange: () => ({ start: inputEl.value.selectionStart, end: inputEl.value.selectionEnd }),
@@ -56,13 +61,14 @@ function harness() {
     const canSendMedia = ref(true), textNotice = ref(null), pendingAttachments = attachments.items;
     const choice = { choose: async () => 'text' }, choose = (...args) => choice.choose(...args);
     const submitAttachment = async () => true;
-    const sent = [], chatStore = reactive({ activeConvId: 'test', drafts: createConversationDrafts(), send: async (...args) => { sent.push(args); return true } });
+    const sent = [], chatStore = reactive({ selfId: 'me', activeConvId: 'test', drafts: createConversationDrafts(), send: async (...args) => { sent.push(args); return true } });
     ${actual}
     return { draft, inputEl, showMentionPicker, mentionCandidates, mentionIds, mentionActiveIndex, replyToId, choice, textNotice,
+      learning, assistant, forwardMsg, formattedOpen, formattedDraft, onWin7EditorValue, writeAssistantDraft, readAssistantDraft,
       settings, props, sent, chatStore, attachments, onKeydown, insertMention, syncMentionQuery, send,
       onInputCompositionStart, onInputCompositionEnd, setInputSelection };
   `, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText
-  const h = new Function('deps', compiled)({ ref, reactive, computed, watch, nextTick, isImeCompositionKey, chatEnterAction, usePendingAttachments, createConversationDrafts, splitEmojiText, ...picker })
+  const h = new Function('deps', compiled)({ ref, reactive, computed, watch, nextTick, isImeCompositionKey, chatEnterAction, usePendingAttachments, createConversationDrafts, splitEmojiText, useTypedDraft, ...picker })
   h.edit = async (text: string, start = text.length, end = start) => {
     h.draft.value = text
     h.setInputSelection(start, end)
@@ -79,6 +85,19 @@ function harness() {
 }
 
 describe('提及真实事件函数回归', () => {
+  it.each(['enter', 'ctrlEnter'])('用 %s 确认后焦点回到草稿，按住不应触发发送', async mode => {
+    const h = harness()
+    h.settings.value.sendKey = mode
+    await h.edit('我先确认一下。')
+    const ctrlKey = mode === 'ctrlEnter'
+    expect(h.key('Enter', { ctrlKey, repeat: true }).prevented).toBe(true)
+    expect(h.sent).toEqual([])
+    expect(h.draft.value).toBe('我先确认一下。')
+    h.key('Enter', { ctrlKey, repeat: false })
+    await nextTick()
+    expect(h.sent).toHaveLength(1)
+  })
+
   it.each(['enter', 'ctrlEnter'])('使用 %s 发送时 Shift+Enter 保留原生换行，不确认候选也不发送', async mode => {
     const h = harness()
     h.settings.value.sendKey = mode
@@ -100,7 +119,7 @@ describe('提及真实事件函数回归', () => {
     const h = harness()
     h.props.win7ImeCompat = true
     await h.edit('一😄中二', 3, 4)
-    h.onInputCompositionStart()
+    h.onInputCompositionStart({ isTrusted: false })
     expect(h.key('Enter', { shiftKey: true }).prevented).toBe(false)
     h.onInputCompositionEnd()
     expect(h.key('Enter', { shiftKey: true, keyCode: 229 }).prevented).toBe(false)
@@ -216,7 +235,7 @@ describe('提及真实事件函数回归', () => {
   it('组合输入及 229 不消费 Enter；全角上屏打开面板', async () => {
     const h = harness()
     await h.edit('＠')
-    h.onInputCompositionStart()
+    h.onInputCompositionStart({ isTrusted: false })
     expect(h.key('Enter').prevented).toBe(false)
     h.insertMention('alice')
     expect(h.draft.value).toBe('＠')
@@ -240,6 +259,158 @@ describe('提及真实事件函数回归', () => {
   })
 })
 
+
+describe('普通消息的手输来源', () => {
+  function editor(win7 = false) {
+    const h = harness()
+    h.props.win7ImeCompat = win7
+    const target = () => win7 ? { textContent: h.draft.value } : { value: h.draft.value }
+    const type = (data: string, changes = {}) => {
+      const event = { target: target(), isTrusted: true, inputType: 'insertText', data, ...changes }
+      h.learning.before(event)
+      if (win7) h.onWin7EditorValue(h.draft.value + data)
+      else h.draft.value += data
+      h.learning.input(event)
+    }
+    const compose = (text: string, between = () => {}, end = { isTrusted: true, data: text }) => {
+      const initial = h.draft.value
+      h.onInputCompositionStart({ target: target(), isTrusted: true })
+      for (const data of ['pin', text]) {
+        const event = { isTrusted: true, isComposing: true, inputType: 'insertCompositionText', data }
+        h.learning.before(event)
+        if (win7) h.onWin7EditorValue(initial + data)
+        h.learning.input(event)
+        if (data === 'pin') between()
+      }
+      h.learning.end(end)
+      if (win7) h.onWin7EditorValue(initial + text)
+      else {
+        // Vue 的 v-model 在 compositionend 同步草稿并分发合成 input。
+        h.draft.value = initial + text
+        h.learning.input({ isTrusted: false })
+      }
+      h.onInputCompositionEnd()
+    }
+    return { h, type, compose }
+  }
+
+  it.each([false, true])('Win7=%s 时键入和连续中文上屏只在发送时带上设置版本', async win7 => {
+    const { h, type, compose } = editor(win7)
+    type('A')
+    compose('拼音')
+    compose('输入')
+    type('。')
+    expect(h.sent).toEqual([])
+    await h.send()
+    type('B')
+    await h.send()
+    expect(h.sent).toEqual([['A拼音输入。', [], undefined, undefined, 5], ['B', [], undefined, undefined, 5]])
+  })
+
+  it.each([false, true])('Win7=%s 时组词中打开学习或切换版本不追认旧输入', async win7 => {
+    const { h, type, compose } = editor(win7)
+    h.assistant.settings.learnStyle = false
+    compose('旧输入', () => { h.assistant.settings.learnStyle = true })
+    type('。')
+    await h.send()
+    compose('旧版本', () => { h.assistant.settings.revision++ })
+    await h.send()
+    compose('新版本')
+    await h.send()
+    expect(h.sent).toEqual([['旧输入。', [], undefined], ['旧版本', [], undefined], ['新版本', [], undefined, undefined, 6]])
+  })
+
+  it.each([false, true])('Win7=%s 时允许原生组词后的合成结束事件，结束数据不一致时跳过', async win7 => {
+    const { h, compose } = editor(win7)
+    compose('收到', undefined, { isTrusted: false, data: '收到' })
+    await h.send()
+    compose('了解', undefined, { isTrusted: false, data: '其他内容' })
+    await h.send()
+    expect(h.sent).toEqual([['收到', [], undefined, undefined, 5], ['了解', [], undefined]])
+  })
+
+  it('粘贴、拖放、填充、撤销、非可信或无法匹配的输入再轻改也只正常聊天', async () => {
+    const { h, type } = editor()
+    for (const changes of [
+      { inputType: 'insertFromPaste' }, { inputType: 'insertFromDrop' }, { inputType: 'insertReplacementText' },
+      { inputType: 'historyUndo' }, { isTrusted: false }, { data: '一次插入多字' }, { dataTransfer: {} },
+      { target: { value: '自动填入' } }
+    ]) {
+      type('A')
+      type('B', changes)
+      type('C')
+      await h.send()
+      expect(h.sent.at(-1)).toEqual(['ABC', [], undefined])
+    }
+  })
+
+  it('缺少 beforeinput 或后续 input 来源异常，照发但不学习，清空后手输重新判断', async () => {
+    const { h, type } = editor()
+    const event = { isTrusted: true, inputType: 'insertText', target: { value: '' }, data: 'A' }
+    for (const paired of [false, true]) {
+      if (paired) h.learning.before(event)
+      h.draft.value = 'A'
+      h.learning.input({ ...event, isTrusted: !paired })
+      type('!')
+      await h.send()
+      expect(h.sent.at(-1)).toEqual(['A!', [], undefined])
+    }
+    type('A')
+    await h.send()
+    expect(h.sent.at(-1)).toEqual(['A', [], undefined, undefined, 5])
+  })
+
+  it('助手写入、选区替换为同文和切回旧稿都不因后续手输得到许可', async () => {
+    const { h, type } = editor()
+    for (const text of ['助手', 'A']) {
+      type('A')
+      h.writeAssistantDraft(h.readAssistantDraft(), { text }, false)
+      type('!')
+      await h.send()
+      expect(h.sent.at(-1)).toEqual([text + '!', [], undefined])
+    }
+    type('A')
+    h.chatStore.activeConvId = 'other'
+    h.chatStore.activeConvId = 'test'
+    type('!')
+    await h.send()
+    expect(h.sent.at(-1)).toEqual(['A!', [], undefined])
+  })
+
+  it('发送失败后恢复的原稿与后续手输入合并时取消学习', async () => {
+    const { h, type } = editor()
+    const submit = h.chatStore.send
+    h.chatStore.send = async () => false
+    type('A')
+    const sending = h.send()
+    type('B')
+    await sending
+    h.chatStore.send = submit
+    type('C')
+    await h.send()
+    expect(h.sent).toEqual([['A\nBC', [], undefined]])
+  })
+
+  it('开关、排除、临时存储、身份、引用、转发、提及、格式和附件即使立刻恢复也作废', async () => {
+    const { h, type } = editor()
+    for (const [target, key, value] of [
+      [h.assistant.settings, 'enabled', false], [h.assistant.settings, 'learnStyle', false],
+      [h.assistant.settings, 'excluded', ['test']], [h.props, 'temporaryStorage', true],
+      [h.chatStore, 'selfId', 'other'], [h.replyToId, 'value', 'quoted'], [h.forwardMsg, 'value', {}],
+      [h.mentionIds, 'value', ['alice']], [h.formattedOpen, 'value', true], [h.formattedDraft, 'value', '# 标题'],
+      [h.attachments.items, 'value', [{ name: 'test' }]]
+    ]) {
+      type('A')
+      const original = target[key]
+      target[key] = value
+      type('B')
+      target[key] = original
+      type('C')
+      await h.send()
+      expect(h.sent.at(-1)).toEqual(['ABC', [], undefined])
+    }
+  })
+})
 
 describe('混合发送的文字草稿保护', () => {
   it('长文本确认后只将原文转成文件，取消不动引用或草稿', async () => {

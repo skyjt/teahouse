@@ -1,3 +1,4 @@
+import { verifyAssistant } from './assistant-selftest'
 import { verifyNwtHistory } from './nwt-history-selftest'
 import { verifyTextDelivery } from './text-delivery-selftest'
 import { verifyBackupExport } from './backup-export-selftest'
@@ -1254,3 +1255,8 @@ try {
   db.close()
   rmSync(dir, { recursive: true, force: true })
 }
+
+void verifyAssistant().catch(error => {
+  console.error(error)
+  process.exitCode = 1
+})

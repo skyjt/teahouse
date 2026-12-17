@@ -483,3 +483,118 @@ Official repository, download, issue and source links remain skyjt/teahouse; for
 The composer displays a compact inline preview between toolbar and text input. Responsive one/two-column cards show a 72px image thumbnail or existing file icon, truncated filename with tooltip, size, and an always visible accessible remove button. The list scrolls within 176px. A count and Cancel all action sit above it; the existing send button shows the attachment count. Existing theme tokens, keyboard send preference, IME protection, and focus rings apply. Failed items remain with feedback; conversation changes discard pending items. No modal or added animation.
 
 Implementation budget: the preview stays in the static App dependency graph to preserve the five-window entry contract. The App CSS budget increases from 116 to 119 KiB for the approximately 3 KiB preview styles. JS and bootstrap budgets are unchanged.
+
+## Personal assistant · 1.2.0 Beta 1
+
+The design goals below are followed by a chronological account of implementation. The beta includes the changes through round 14.
+
+**Target experience for a phased rollout.** Keep the existing theme, type sizes and floating composer. The left navigation shows icons only. Reveal names on hover or keyboard focus. Give the assistant a dedicated line icon combining a pony and a speech bubble. The first time users invoke any assistant feature, ask them to name the assistant. Prefill the name with “马仔” and resume the original action after confirmation. Users can rename it later in Assistant Settings.
+
+Show floating action bubbles above the composer at the bottom right of the chat. Place **Recap unread** above **Help me reply**. When both become available together, stagger their entrances with a gentle spring motion. Keep them still once they settle. Users can dismiss either bubble without replaying the animation on the other.
+
+When users click an action, a group of bubbles expands leftward from its right edge, floating over the conversation. Each bubble fits its own content. Wrap long text within the chat area. If the group exceeds the available height, let it scroll independently. Keep the chat width and message positions unchanged. Avoid fixed dialogs and sidebars. Show one group at a time. Clicking a blank area or pressing Esc collapses the group. Show and hide bubbles instantly when the system requests reduced motion.
+
+- **Writing assistance** offers **Help me reply** for a direct question awaiting the user's response. Dismiss the prompt when someone else takes over. Show each suggested reply in its own bubble. Users decide whether to commit, choose a reply and select **Insert** (输入) to put it in the composer. Users can edit or undo the insertion. Preserve attachments, quoted replies and mentions. The assistant never sends messages on their behalf.
+- **Conversation recaps** offer **Recap unread** when there are unread messages. Show each point in its own bubble. Distinguish questions awaiting the user's reply, commitments they made and replies they are waiting for. Let users save follow-ups as tasks, jump from a source to the original message and return to the recap.
+- **The standalone assistant** opens from the left navigation. Once enabled, it can search all local chats by default. Users ask questions directly, and the assistant searches as needed. Users can narrow a search to one conversation or exclude specific conversations in Assistant Settings. Results show the search scope, dates and sources. Follow-up questions from a group search only that group.
+
+**Chat search** uses the existing local search by default, with keywords, names, dates and filenames. Configuring an embedding model in Assistant Settings automatically adds semantic matches alongside keyword results. No separate switch is needed. Fall back to local search while the index is being built or the service is unavailable. Removing the model restores the default search.
+
+Use member identifiers first to determine who was addressed. Users opt in separately to background tracking and learning writing preferences. Explain in settings which content goes to each service. Never upload the entire chat history in the background by default. Confirmed style preferences affect wording only. Link remembered work items to their sources, let users correct or forget them, and stop citing recalled messages and excluded conversations.
+
+### Assistant settings and first implementation (based on v1.1.0)
+
+The pony in the rail and desktop settings use the same configuration. The overview includes the name, enable switch, chat model, reasoning effort, embeddings, composer hints and excluded chats. Each row opens its details in place. First use from the rail prompts for a name. Canceling leaves the service off. Returning users can adjust an existing setup directly.
+
+- Choose OpenAI Responses, OpenAI Chat Completions or Claude Messages. A preview shows the final request path. Connection tests use a fixed sample and can be stopped. Changing the address or protocol clears the key field.
+- Reasoning follows the model by default. OpenAI APIs offer off, low, medium or high. Claude offers adaptive thinking with a separate effort selector. Support depends on the service. Embeddings can reuse the address with their own key. Keyword search remains available when embeddings fail.
+- Chat bubbles provide recaps, suggested replies and plain draft editing. Only verified batches of unread text qualify for an unread recap. Otherwise, show recent messages with the time range. Users can check the original messages and undo draft edits.
+- This first iteration searches a limited selection of local Teahouse records. The current window holds the question history. Exclusion, recall or disabling the assistant invalidates affected results. Neiwangtong, full indexing, personal tasks and long-term memory are planned for later phases.
+
+### Reply and recap improvements in the second iteration
+
+- Filter some unsupported claims of completion and promises. Preserve the original draft if checks detect changes to timing, quantities, negation or ownership. Inserting a suggestion never sends it or adds group mentions.
+- Include nearby messages from the same conversation when searching for changes of plan, cancellations and handoffs. If a time or number in a recap cannot be verified against its source, show the original wording. The source remains available for review.
+- Reasoning still follows the model by default. Only Chat Completions with `deepseek-v4.1-flash` and reasoning set to Off uses the model’s native switch. Public gateway tests used fictional conversations only. The desktop client still accepts only local or intranet services.
+
+### Contextual hints and reply style (third iteration)
+
+- Wait about half a second for consecutive messages to settle. In groups, suggest replies only to a direct mention or a follow-up quoting the user. Leave group-wide questions, reported speech and common rhetorical questions to manual action. A single verified unread message can still be reviewed manually.
+- Suggest polishing after at least 10 non-space characters and a one-second pause. Skip links or emoji on their own. Dismissing a suggestion keeps it hidden until the draft is cleared. When polishing returns the same text, show “No changes to your draft.”
+- Show one cancellable bubble while waiting. Show elapsed time after six seconds. Keep focus in search or other controls when a result arrives. Holding Enter to insert a reply cannot send it through key repeat.
+- Reply style defaults to matching the conversation. Users may choose concise, polite or casual wording instead. Only suggested replies use this preference. Store only the selection. This adds no history retrieval, automatic learning or sending.
+
+### Conversation progress and individual replies (fourth iteration)
+
+- In groups, check for a single mention bound to the user’s account or a valid quote of their own message. Skip ambiguous names, group announcements and reported questions. Prefer explicit reply links when matching updates to questions in both direct and group chats.
+- Preserve the original words. “Received” acknowledges a message. “I’ll give you a firm answer by two” promises an answer. Show subsequent handoffs, cancellations or completion on the same item. The quote button opens the original message.
+- Each pending question has its own **Help me reply** action. Going back restores focus and scroll position. New messages disable shortcuts on the old recap. Protect existing drafts and conflicting quotes, and respect changes in posting permissions.
+- Three examples in the standalone assistant check who is waiting for a reply, what the user promised and what changed hands or was cancelled. These queries run on the device, checking the latest 96 sent text messages in scope and showing at most six items. The rules focus on Chinese and may miss older or indirect wording. Questions with names, dates or other conditions use the usual model workflow. Model follow-ups can include the last three turns of the current conversation.
+
+### My tasks (fifth iteration)
+
+- Show a bookmark beside open questions and personal promises in recaps and progress checks. Selecting **Add to tasks** fills in the bookmark. Both views share the status for the same original message. Adding a task leaves drafts and outgoing messages untouched.
+- **Assistant → My tasks** shows the pending count. Use clicks or arrow keys to switch between pending, completed and canceled tasks. Users can reopen a task or return to their unfinished question.
+- The original message and later update each open their own source. Check up to 96 recent text messages per chat. Older tasks retain their reference. Handoffs, cancellations and replies provide context. Only the user changes task status.
+- Store references, fingerprints, task status and timestamps per local identity. Retrieve message text on demand. Recalls, chat deletions and exclusions remove the associated tasks. Disabling the assistant pauses access. Temporary chat storage suspends task reads and writes. Task records stay outside chat migration backups.
+
+### Personal memories and semantic search (sixth iteration)
+
+- Choose **Remember this** from a complete Teahouse text message’s context menu or beside a message cited in an answer. Both controls share the same state. Attachments, truncated text and generated answers are ineligible.
+- **Assistant → Personal memories** lists the most recently saved references first. Filter by text or chat name and select the quote to open the original. Returning to the conversation keeps the draft question. **Forget** removes the memory. The original stays searchable and tasks remain intact.
+- Save references, fingerprints and timestamps per local identity. Recalls, deletions and exclusions remove affected memories. Temporary storage suspends reads and writes. Remembering, filtering and forgetting happen locally.
+- Search can use relevant memories within the selected chats and date range. Optional embeddings compare up to 16 candidates for open questions. Message vectors stay in memory for up to ten minutes. Keyword search continues when embeddings are unavailable.
+
+### Writing habits by chat (seventh iteration)
+
+- **Learn how I write** is an opt-in setting under **Reply style** in both settings views. It defaults to off on installation and upgrade. Only new messages typed and sent successfully by the user qualify. Skip pasted text, forwards, quotes, edited assistant drafts, excluded chats and drafts of uncertain origin.
+- Switch between **Saved messages** and **Writing habits** in **Personal memories**. Keep references to at most 12 distinct examples per chat. Suggest a style when at least three examples and at least 75% of the sample share a trait. Expand the examples and select one to locate its source.
+- Users can change suggestions before or after approval. **Use in this chat only** freezes the supporting examples. With **Match the conversation**, the approved style affects **Help me reply** in that chat. Manual styles take priority. Learning runs locally. Drafting adds only a fixed style instruction.
+- Pausing learning preserves the ability to inspect and clear records. **Not now** and **Forget** remove samples and preferences in one chat. Clearing all chats requires confirmation. Recalls invalidate affected examples. Insufficient evidence suspends the habit. Old messages never backfill the sample.
+
+### Project updates and work history (eighth iteration)
+
+- Keep four example prompts on the assistant home screen. Select **Recent project updates?** to fill the editor before asking. Users can ask “星河项目现在怎么样了？” and follow up with “后来呢？”. The local lookup uses chat scope, project names and reply links. Date filters and writing requests still use regular assistant answers.
+- Show the latest message, status, sender and time. Keep projects in different chats separate even when names match. **Show history** reveals earlier messages with links to the originals. Distinguish rescheduling, handoff, submission, rejection and acceptance. Flag conflicting dates for review.
+- Bookmark an update to add it to **My tasks**. Show only subsequent messages under the original task. Only the user can complete, cancel or reopen a task. Display up to five threads and ten events per thread. Flag partial histories and link back to the chat.
+
+### Daily work briefs (ninth iteration)
+
+- Keep four example prompts. The first two cover today's follow-ups and unfinished work from yesterday. Selecting one fills the editor. Sending it starts a local check in the selected scope. Users can narrow the scope to one chat, ask “What about yesterday?” or request a refresh.
+- Today's brief covers chats since yesterday and older tasks the user saved. Yesterday's brief starts from yesterday's items and folds today's handoffs and resolutions into **Other updates**. Hide empty sections. Show who said what and mark the day alongside the time.
+- Merge promises and tasks from the same source. Link the original and the update separately. Bookmarks save items to **My tasks**. Flag a task for review when a conversation appears settled. Only the user can change its status. Copies include folded updates. Follow-up history includes only the question and the overview.
+- Check up to 2,048 eligible text messages per day and show at most 18 items. State the limit when reached. Exclude blocked chats, recalled messages and failed sends.
+
+### Find follow-ups in a brief (tenth iteration)
+
+- Generate briefs locally. Place **Find follow-ups** beside Copy even on an empty brief. The tooltip explains that selected excerpts go to the configured models. Show progress and Cancel in the same row, keeping the draft and reading position.
+- Pair messages only within a chat. Today's brief can look back seven calendar days including today, checking up to 2,048 texts across the five earlier days combined. Yesterday's brief only tracks items started yesterday and their updates through now. Leave closed tasks out.
+- Filter locally to at most six items and 16 distinct short messages. Use the optional embedding model to rank them. Ask the chat model to check up to eight pairs. Skip model calls when there are no candidates. Fall back to keywords and time when embeddings are unavailable. On a chat service error, keep the local brief and offer a retry in place.
+- Display a **Possible follow-up** under the original with a thin vertical line. Include older items under the review group only when a possible update is found. Link each line to its original. Copy includes the labels and messages. Follow-up questions carry the overview only. Task status stays under user control.
+
+### Follow-up reminders (eleventh iteration)
+
+- **Assistant settings → Follow-up reminders** is off by default. Turning off **Show hints beside the message box** pauses reminders and retains the preference. Skip disabled assistants, excluded or muted chats and temporary databases.
+- Wait 1.4 seconds while the focused chat is at the bottom with no draft, quote or attachments. Yield to recap and reply hints, selection and IME composition. Discard stale results on navigation, new messages and recalls.
+- Show one reminder at a time. Wait 30 minutes for a reply and two hours or until the next day for a commitment. Limit explicit approval results and returns to 48 hours. Align expanded messages to the right and link each to its original. Move the bubbles up only if they would overlap the last message.
+- **Help me reply** drafts a reply to the original question. **Insert** leaves it in the editor. Select the bookmark to create a task, or × to dismiss the reminder. Escape first collapses the details, then dismisses the reminder. Dismissal leaves messages and tasks unchanged.
+- Check up to 256 recent sent texts in the current chat over seven local calendar days. Checks run locally without model requests or system notifications. For explicit dismissals, keep up to 512 message references and fingerprints per local identity. Clean up references on message recall, chat removal and exclusion.
+
+### Reviewing answers and reading in place (twelfth iteration)
+
+- For explicit chat lookups, check references before displaying the answer. The inline numbers and excerpts link to the same original messages. Excerpts occupy up to two lines, with the full excerpt available on hover. Short follow-ups such as “Where?” or “Who said that?” rerun the previous lookup in the current scope.
+- An empty lookup returns a local notice. Missing or invalid references and conflicts in details such as times replace the answer with up to three excerpts ranked by relevance and recency. Copy includes those excerpts. Follow-ups run a fresh search. These checks cover specific details and cannot verify every claim.
+- General answers update at most once per frame. Scrolling up holds the reading position. A down arrow resumes automatic scrolling. Failed requests restore the question and switch the existing button to **Retry**. Editing or cancelling restores **Ask**.
+- Returning to a chat suppresses duplicate prompts for the same unread batch. A reminder stays quiet for five minutes after appearing. Interacting with it silences the same item and older ordinary items for thirty minutes. New items and separate approval results remain eligible. Explicit dismissal still applies to the individual message.
+- A timeout, a rate limit, a failure taking at least one second or two successive quick failures pause embedding requests for thirty seconds. Chat lookups and briefs share this pause and use keyword or local results. The next real query retries after that interval. A successful manual test of the active configuration can end the pause early.
+
+### Looking up current plans (round 13)
+
+- Open questions in Chinese can find “联调” for “接口对接” and “用印” for “盖章”. Conversation, date and exclusion filters still apply. When the only candidate is also the sole local match, the assistant skips the embedding request and proceeds to answer generation.
+- For current plans, check corrections and cancellations for the same event. Distinguish projects, production and test environments, and file versions. Keep earlier evidence for questions about the original plan. When verification fails, display up to three relevant excerpts. A single relevant excerpt is enough. Keep the original reference numbers and links.
+
+### Long conversations and recovery (round 14)
+
+- Reopening a recent question checks unique source messages in batches of up to eight. Leaving the page, changing scope or finding an invalid source stops subsequent batches. Older attachments can also be found by names stored only in file metadata.
+- Questions, suggested replies, recaps and rewrites carry the settings revision. The main process rejects outdated submissions and cancels requests from a crashed window. Removing the chat behind an older manual task during a brief check invalidates that check.
+- Streaming services can report credential, rate limit and model errors through the existing notices. Missing or duplicate starts of Claude content blocks count as incomplete responses. Users can retry manually. The app does not automatically resend the question.

@@ -1,3 +1,4 @@
+import type { AssistantApi } from './assistant'
 import type { NwtChatSetting, NwtHistoryPage, NwtClipboardFile, NwtControlState, NwtInlineImage, NwtMode, NwtResult, NwtView } from './nwt'
 import type { Language, SystemMessage } from './i18n'
 import type { AccentColor, MessageDensity } from './appearance'
@@ -11,6 +12,15 @@ import type { PkGame, PkRefView } from './pk'
 import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenImage, ScreenSample, ScreenRequestResult } from './remote-view'
 
 export const IpcChannels = {
+  assistantSettings: 'assistant:settings',
+  assistantSave: 'assistant:save',
+  assistantTest: 'assistant:test',
+  assistantRun: 'assistant:run',
+  assistantTodos: 'assistant:todos',
+  assistantFollowUp: 'assistant:follow-up',
+  assistantMemories: 'assistant:memories',
+  assistantHabits: 'assistant:habits',
+  assistantCancel: 'assistant:cancel',
   nwtHistorySearch: 'nwt:history-search',
   nwtMessageContext: 'nwt:message-context',
   nwtRead: 'nwt:read', nwtImage: 'nwt:image', nwtRetryImage: 'nwt:retry-image', nwtMode: 'nwt:mode', nwtNudge: 'nwt:nudge', nwtGroupAnswer: 'nwt:group-answer', nwtGroupCreate: 'nwt:group-create',
@@ -155,6 +165,10 @@ export const IpcChannels = {
 
 /** main → renderer 的事件推送 */
 export const IpcEvents = {
+  assistantSettings: 'assistant:settings-updated',
+  assistantUnread: 'assistant:unread-batch',
+  assistantDelta: 'assistant:delta',
+  assistantHabitsChanged: 'assistant:habits-changed',
   nwtChanged: 'nwt:changed',
   openNwtConv: 'ui:open-nwt-conv',
   nwtControlChanged: 'nwt:control-changed',
@@ -883,7 +897,7 @@ export interface CaptureFailureNotice {
 }
 
 /** preload 经 contextBridge 暴露到 window.pantry 的 API 形状 */
-export interface PantryApi {
+export interface PantryApi extends AssistantApi {
   offerNwtFile(ip: string, kind?: 'image', grantedPath?: string): Promise<NwtResult>
   hasNwtClipboardFiles(): boolean
   readNwtClipboardFiles(): Promise<NwtClipboardFile[]>
@@ -960,7 +974,7 @@ export interface PantryApi {
   /** 倒序游标分页；beforeSeq 传 null 取最新一页，返回按时间升序 */
   pageMessages(convId: string, beforeSeq: number | null, limit?: number): Promise<MessageView[]>
   /** 发文本；超过 TEXT_TCP_LIMIT 或仅含空白时返回 null */
-  sendText(peerNodeId: string, text: string, replyTo?: string, format?: 'markdown'): Promise<MessageView | null>
+  sendText(peerNodeId: string, text: string, replyTo?: string, format?: 'markdown', learningRevision?: number): Promise<MessageView | null>
   checkText(convId: string, text: string, mentions?: string[], replyTo?: string, format?: 'markdown'): Promise<import('./protocol').TextCheckResult>
   sendTextFile(convId: string, text: string): Promise<MessageView | null>
   resendMessage(msgId: string): Promise<boolean>
@@ -1116,7 +1130,7 @@ export interface PantryApi {
   leaveGroup(groupId: string): Promise<void>
   getGroup(groupId: string): Promise<GroupView | null>
   listGroups(): Promise<GroupView[]>
-  sendGroupText(groupId: string, text: string, mentions?: string[], replyTo?: string, format?: 'markdown'): Promise<MessageView | null>
+  sendGroupText(groupId: string, text: string, mentions?: string[], replyTo?: string, format?: 'markdown', learningRevision?: number): Promise<MessageView | null>
   /** 聊天工具栏绑定会话，全局快捷键默认复制。 */
   startCapture(convId?: string): Promise<void>
   /** 截图窗：桌面位图已解码并完成首帧布局 */

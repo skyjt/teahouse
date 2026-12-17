@@ -73,6 +73,19 @@ function getAppInfo(): Promise<AppInfo> {
 
 // 渲染进程一切能力的唯一入口（tech-design §2 安全基线：sandbox + contextBridge）
 const api: PantryApi = {
+  getAssistantSettings: () => ipcRenderer.invoke(IpcChannels.assistantSettings),
+  saveAssistantSettings: patch => ipcRenderer.invoke(IpcChannels.assistantSave, patch),
+  testAssistant: (id, endpoint, key) => ipcRenderer.invoke(IpcChannels.assistantTest, id, endpoint, key),
+  runAssistant: request => ipcRenderer.invoke(IpcChannels.assistantRun, request),
+  assistantTodos: request => ipcRenderer.invoke(IpcChannels.assistantTodos, request),
+  assistantFollowUp: request => ipcRenderer.invoke(IpcChannels.assistantFollowUp, request),
+  assistantMemories: request => ipcRenderer.invoke(IpcChannels.assistantMemories, request),
+  assistantHabits: request => ipcRenderer.invoke(IpcChannels.assistantHabits, request),
+  onAssistantHabitsChanged: listener => subscribe(IpcEvents.assistantHabitsChanged, listener),
+  cancelAssistant: id => ipcRenderer.invoke(IpcChannels.assistantCancel, id),
+  onAssistantSettings: listener => subscribe(IpcEvents.assistantSettings, listener),
+  onAssistantUnread: listener => subscribe(IpcEvents.assistantUnread, listener),
+  onAssistantDelta: listener => subscribe(IpcEvents.assistantDelta, listener),
   offerNwtFile: (ip, kind, grantedPath) => ipcRenderer.invoke(IpcChannels.nwtOfferFile, ip, kind, grantedPath),
   hasNwtClipboardFiles: () => ipcRenderer.sendSync(IpcChannels.nwtHasClipboardFiles) === true,
   readNwtClipboardFiles: () => ipcRenderer.invoke(IpcChannels.nwtClipboardFiles),
@@ -146,8 +159,8 @@ const api: PantryApi = {
     ipcRenderer.invoke(IpcChannels.convRemove, convId),
   pageMessages: (convId: string, beforeSeq: number | null, limit?: number): Promise<MessageView[]> =>
     ipcRenderer.invoke(IpcChannels.msgPage, convId, beforeSeq, limit),
-  sendText: (peerNodeId, text, replyTo, format) =>
-    ipcRenderer.invoke(IpcChannels.msgSend, peerNodeId, text, replyTo, format),
+  sendText: (peerNodeId, text, replyTo, format, revision) =>
+    ipcRenderer.invoke(IpcChannels.msgSend, peerNodeId, text, replyTo, format, revision),
   checkText: (convId, text, mentions, replyTo, format) =>
     ipcRenderer.invoke(IpcChannels.msgCheckText, convId, text, mentions ? [...mentions] : undefined, replyTo, format),
   sendTextFile: (convId, text) => ipcRenderer.invoke(IpcChannels.msgTextFile, convId, text),
@@ -315,9 +328,9 @@ const api: PantryApi = {
   getGroup: (groupId: string): Promise<GroupView | null> =>
     ipcRenderer.invoke(IpcChannels.groupGet, groupId),
   listGroups: (): Promise<GroupView[]> => ipcRenderer.invoke(IpcChannels.groupList),
-  sendGroupText: (groupId, text, mentions, replyTo, format) =>
+  sendGroupText: (groupId, text, mentions, replyTo, format, revision) =>
     // 只传成员 ID 的普通数组，不跨进程传递 Vue 响应式代理。
-    ipcRenderer.invoke(IpcChannels.groupSend, groupId, text, mentions ? [...mentions] : undefined, replyTo, format),
+    ipcRenderer.invoke(IpcChannels.groupSend, groupId, text, mentions ? [...mentions] : undefined, replyTo, format, revision),
   startCapture: (convId?: string): Promise<void> => ipcRenderer.invoke(IpcChannels.captureStart, convId),
   captureReady: (): Promise<void> => ipcRenderer.invoke(IpcChannels.captureReady),
   captureDone: (bytes: ArrayBuffer, convId?: string): Promise<boolean> =>

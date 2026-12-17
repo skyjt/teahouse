@@ -1,3 +1,4 @@
+import { registerAssistant } from './assistant-ipc'
 import { RangeScanScheduler } from './services/range-scan'
 import { checkAdapter, refreshSharedMac } from './services/adapter-monitor'
 import { DEFAULT_APPEARANCE, isAccentColor, isChatFontSize, isMessageDensity } from '../shared/appearance'
@@ -668,6 +669,15 @@ if (!gotLock) {
   const imageThumbnailsDir = (): string => join(app.getPath('userData'), 'data', 'image-thumbnails')
   const avatarsDir = (): string => join(app.getPath('userData'), 'data', 'avatars')
   const dataRoot = (): string => join(app.getPath('userData'), 'data')
+  const assistant = registerAssistant({
+    main: () => mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined,
+    settings: () => getSettingsWebContents() ?? undefined,
+    closing: () => isQuitting,
+    dataRoot, database: () => db, adapterAddress, nameOf: resolvePeerDisplayName,
+    temporaryStorage: () => databaseMode === 'memory',
+    selfId: () => appState?.nodeId ?? '',
+    selfName: () => appState?.profile.nick ?? ''
+  })
   const managedMediaRoots = (): string[] => [imagesDir(), importedMediaDir(), stickersDir()]
   const managedStickerRoots = (): string[] => [stickersDir(), importedMediaDir()]
   const imagePreview = new ImagePreviewService(imageThumbnailsDir())
@@ -1570,10 +1580,16 @@ if (!gotLock) {
       })
       const onMessage = (msg: MessageView): void => {
         diagnostics.record('message.state', { id: msg.id, status: msg.status, kind: msg.kind })
+        assistant()?.incoming(msg)
         mainWindow?.webContents.send(IpcEvents.msgNew, msg)
         notifyIncoming(msg)
       }
-      const onStatus = (ev: { id: string; status: string }): void => {
+      const onStatus = (ev: { id: string; status: string; convId?: string }): void => {
+        assistant()?.delivery(ev)
+        if (ev.status === 'recalled') {
+          assistant()?.invalidate(ev.convId)
+          assistant()?.forgetReferences(ev.convId, ev.id)
+        }
         diagnostics.record('message.state', { id: ev.id, status: ev.status })
         mainWindow?.webContents.send(IpcEvents.msgStatus, ev)
       }
@@ -2418,10 +2434,13 @@ if (!gotLock) {
     return chat?.openConversation(peerId) ?? null
   })
 
-  ipcMain.handle(IpcChannels.convMarkRead, (_event, convId: unknown, lastSeq: unknown) => {
+  ipcMain.handle(IpcChannels.convMarkRead, (event, convId: unknown, lastSeq: unknown) => {
     if (typeof convId !== 'string' || convId.length > 128) return
     if (lastSeq !== undefined && (typeof lastSeq !== 'number' || !Number.isSafeInteger(lastSeq) || lastSeq < 0)) return
-    chat?.markRead(convId, lastSeq)
+    if (!trustedMainNwtSender(event.sender) || event.senderFrame !== event.sender.mainFrame) return
+    const service = assistant()
+    if (service) service.markRead(convId, () => chat?.markRead(convId, lastSeq) ?? false)
+    else chat?.markRead(convId, lastSeq)
   })
 
   ipcMain.handle(IpcChannels.convPin, (_event, convId: unknown, pinned: unknown) => {
@@ -2437,7 +2456,11 @@ if (!gotLock) {
   })
 
   ipcMain.handle(IpcChannels.convRemove, (_event, convId: unknown) => {
-    if (typeof convId === 'string' && convId.length <= 128) chat?.removeConversation(convId)
+    if (typeof convId === 'string' && convId.length <= 128) {
+      assistant()?.invalidate(convId)
+      chat?.removeConversation(convId)
+      assistant()?.forgetReferences(convId)
+    }
   })
 
   ipcMain.handle(IpcChannels.msgPage, (_event, convId: unknown, beforeSeq: unknown, limit: unknown) => {
@@ -2485,9 +2508,16 @@ if (!gotLock) {
     return files.sendTextFile(target.id, target.type === 'group', text)
   })
 
-  ipcMain.handle(IpcChannels.msgSend, (_event, peerId: unknown, text: unknown, replyTo: unknown, format: unknown) => {
+  function observeTypedText(event: Electron.IpcMainInvokeEvent, message: MessageView | null, revision: unknown): void {
+    if (message && typeof revision === 'number' && event.sender === mainWindow?.webContents &&
+        event.senderFrame === event.sender.mainFrame) assistant()?.sentText(message, revision)
+  }
+
+  ipcMain.handle(IpcChannels.msgSend, (event, peerId: unknown, text: unknown, replyTo: unknown, format: unknown, revision: unknown) => {
     const args = textArgs(peerId, text, undefined, replyTo, format)
-    return args ? chat?.sendText(args.id, args.text, args.quote, args.format) ?? null : null
+    const message = args ? chat?.sendText(args.id, args.text, args.quote, args.format) ?? null : null
+    observeTypedText(event, message, revision)
+    return message
   })
 
   ipcMain.handle(IpcChannels.msgResend, (_event, msgId: unknown): boolean => {
@@ -3244,6 +3274,7 @@ if (!gotLock) {
     if (result.canceled || result.filePaths.length === 0) return null
     try {
       const imported = porter.importBackup(result.filePaths[0])
+      assistant()?.invalidate()
       nativeHistory?.invalidate()
       legacyHistory?.invalidate()
       nativeNwt.reloadContacts()
@@ -3720,9 +3751,11 @@ if (!gotLock) {
 
   ipcMain.handle(IpcChannels.groupList, () => groups?.list() ?? [])
 
-  ipcMain.handle(IpcChannels.groupSend, (_event, groupId: unknown, text: unknown, mentions: unknown, replyTo: unknown, format: unknown) => {
+  ipcMain.handle(IpcChannels.groupSend, (event, groupId: unknown, text: unknown, mentions: unknown, replyTo: unknown, format: unknown, revision: unknown) => {
     const args = textArgs(groupId, text, mentions, replyTo, format)
-    return args ? groups?.sendText(args.id, args.text, args.memberIds, args.quote, args.format) ?? null : null
+    const message = args ? groups?.sendText(args.id, args.text, args.memberIds, args.quote, args.format) ?? null : null
+    if (!args?.memberIds.length) observeTypedText(event, message, revision)
+    return message
   })
 
   ipcMain.handle(IpcChannels.captureStart, (event, convId: unknown) => {
@@ -4172,6 +4205,7 @@ if (!gotLock) {
     event.preventDefault()
     if (diagnosticClosing) return
     diagnosticClosing = true
+    assistant()?.cancelAll()
     const nwtClosed = nwt.setEnabled(false)
     clearTimeout(earlyTimeout)
     remoteView.close()

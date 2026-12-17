@@ -578,14 +578,15 @@ export const useChatStore = defineStore('chat', {
       return this.prependEarlierMessages(convId, earlier)
     },
 
-    async send(text: string, mentions: string[] = [], replyTo?: string, format?: 'markdown'): Promise<boolean> {
+    async send(text: string, mentions: string[] = [], replyTo?: string, format?: 'markdown', learningRevision?: number): Promise<boolean> {
       const conv = this.activeConv
       if (!conv) return false
       const run = navigationRun
+      const learning = learningRevision !== undefined && !mentions.length && !replyTo && !format ? [learningRevision] : []
       const view =
         conv.type === 'group'
-          ? await window.pantry.sendGroupText(conv.peerId, text, mentions, replyTo, format)
-          : await window.pantry.sendText(conv.peerId, text, replyTo, format)
+          ? await window.pantry.sendGroupText(conv.peerId, text, mentions, replyTo, format, ...learning)
+          : await window.pantry.sendText(conv.peerId, text, replyTo, format, ...learning)
       return this.pushOwn(view, run)
     },
 

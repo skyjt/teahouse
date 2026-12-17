@@ -134,8 +134,10 @@ export class ChatService extends EventEmitter {
     }
   }
 
-  markRead(convId: string, lastSeq?: number): void {
-    if (this.deps.convRepo.markRead(convId, lastSeq)) this.emit('conversation-changed', convId)
+  markRead(convId: string, lastSeq?: number): boolean {
+    if (!this.deps.convRepo.markRead(convId, lastSeq)) return false
+    this.emit('conversation-changed', convId)
+    return true
   }
 
   setPinned(convId: string, pinned: boolean): void {
