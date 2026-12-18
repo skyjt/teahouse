@@ -31,12 +31,14 @@ The Mac builds are unsigned. If macOS blocks the first launch, verify the downlo
 
 </details>
 
-![Three teammates share a PDF agenda and quote a message about taking notes in a design review chat. Names and messages are fictional.](assets/readme/chat-en.png)
+![A photo exhibition group in Teahouse 1.2.0 with a “Polish draft” prompt above the message box. Names and messages are fictional.](assets/readme/v1.2.0/chat-en.png)
+
+*Teahouse 1.2.0 · With the assistant enabled, select “Polish draft” above the message box to refine your wording.*
 
 <details>
 <summary>View the same chat in dark mode</summary>
 
-![The design review chat in dark mode](assets/readme/dark-en.png)
+![The photo exhibition chat in dark mode](assets/readme/v1.2.0/dark-en.png)
 
 </details>
 
@@ -68,7 +70,7 @@ Use **Settings → Appearance → Chat font size** to resize text in messages an
 
 Try asking **“What should I follow up on today?”** The assistant checks your chats locally for people waiting for a reply and promises you made. Click an item to read the original message or the bookmark to add it to your tasks.
 
-![Mazi’s daily brief shows two colleagues waiting for a reply, with links to their messages.](assets/readme/assistant-en.png)
+![Mazi’s daily brief shows two colleagues waiting for a reply, with links to their messages.](assets/readme/v1.2.0/assistant-en.png)
 
 | What you want to do | Where to start |
 | --- | --- |
