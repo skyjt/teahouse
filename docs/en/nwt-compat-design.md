@@ -20,6 +20,8 @@ Direct delivery from Teahouse to the original Neiwangtong client still needs tes
 
 Native private (1004) and group (3011) messages preserve the order of text, emoji, images and links. Supported fields include `lnk`, `href`, `url`, `link` and `hyperlink`, including addresses nested in text fragments. Show the actual destination, keep line breaks and ignore styling. HTTP and HTTPS addresses open on click. Addresses longer than the desktop limit of 2048 UTF-16 code units, bare domains, LAN IP addresses and hostnames with ports remain copyable text.
 
+Neiwangtong can mark SQL column names, numbers or IP addresses as links. Teahouse joins fragments in order without adding spaces. It stores web link boundaries separately and spaces adjacent links visually. Copying a single message or a selection within it preserves indentation, repeated spaces and line breaks. Earlier records stay unchanged because inserted spaces cannot be reliably distinguished from the sender’s own spaces.
+
 Valid recall requests (type 4) show a notice and keep the original message. Receipts (type 8) produce no bubble. Unknown media keep a separate placeholder. Images, file metadata and recall records are excluded from link extraction.
 
 Local tests use simulated messages. Exact field combinations still need verification with samples from the original Neiwangtong clients.

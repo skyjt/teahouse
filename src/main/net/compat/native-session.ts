@@ -9,7 +9,7 @@ import type { NwtHistory } from '../../store/nwt-history'
 import type { NudgeResult } from '../../../shared/ipc'
 import { NwtAvatars } from './avatars'
 import { inspectImageMetadata, isInlineImageMetadata } from '../../../shared/image-metadata'
-import { NWT_MAX_INLINE_IMAGE_BYTES, canRequestNwtDirectFile, canRetryNwtImage, isKnownNwtPeer, isNwtViewerId, nwtImageFailureText, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView, type NwtEnableIssue } from '../../../shared/nwt'
+import { NWT_MAX_INLINE_IMAGE_BYTES, canRequestNwtDirectFile, canRetryNwtImage, isKnownNwtPeer, isNwtViewerId, nwtImageFailureText, validNwtLinkRanges, type NwtImageFailure, type NwtContentPart, type NwtInlineImage, type NwtGroup, type NwtMessage, type NwtPeer, type NwtResult, type NwtView, type NwtEnableIssue } from '../../../shared/nwt'
 import { consumeNudgeLimit } from '../../services/nudge-limit'
 import { activeLanInterfaces, type LanInterface } from './lan'
 import { validNwtTarget } from './nwt'
@@ -427,7 +427,12 @@ export class NativeSession {
   private contentParts(uid: string, raw: unknown): NwtContentPart[] | undefined {
     if (!Array.isArray(raw) || !raw.length || raw.length > 256) return
     return raw.map(part => {
-      if (part?.kind === 'text' && typeof part.text === 'string') return { kind: 'text', text: part.text }
+      if (part?.kind === 'text' && typeof part.text === 'string') {
+        const text = part.text
+        return validNwtLinkRanges(text, part.linkRanges)
+          ? { kind: 'text', text, linkRanges: part.linkRanges }
+          : { kind: 'text', text }
+      }
       if (part?.kind === 'image' && id(part.key)) {
         const key = uid + '/' + part.key
         if (this.images.has(key) || this.opts.history?.()?.hasMedia(key)) return { kind: 'image', key, state: 'ready' }

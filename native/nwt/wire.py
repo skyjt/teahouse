@@ -222,7 +222,8 @@ def text_doc(text, number, gid=None, receipt=False, image=None):
             HIDE_RECORD=0,
         )
         return doc("X_QGROUP_SEND_MSG", body)
-    pretty = json.dumps(inner, ensure_ascii=False, indent=3).replace('": ', '" : ') + "\n"
+    # Format only JSON structure. A global replacement also rewrites JSON inside SQL literals.
+    pretty = json.dumps(inner, ensure_ascii=False, indent=3, separators=(",", " : ")) + "\n"
     body = (
         fields(MSG_ID=number, RECEIPT=0)
         + "<MSG>"
@@ -252,7 +253,7 @@ def web_address(value, explicit_link):
         if not parsed.hostname or parsed.port == 0:
             return None
         if explicit:
-            return address
+            return value
         # Bare domains and intranet addresses remain plain text, with no guessed scheme.
         host = parsed.hostname
         if parsed.username is not None or parsed.netloc.endswith(":"):
@@ -268,7 +269,7 @@ def web_address(value, explicit_link):
                     "http", "https", "file", "javascript", "vbscript", "data", "mailto", "tel", "ftp", "smb"
                 ):
                     return None
-        return address
+        return value
     except ValueError:
         # Malformed IPv6 addresses and ports must not break the session.
         pass
@@ -314,6 +315,15 @@ def text_fragment(entry):
     return None, False
 
 
+def text_part(text, links):
+    part = {"kind": "text", "text": text}
+    # Preserve clickable boundaries without inserting separators into the message.
+    # Coordinates count Unicode code points in this bubble, not bytes or UTF-16 units.
+    if links and links != [[0, len(text)]]:
+        part["linkRanges"] = links
+    return part
+
+
 def read_content(root):
     """Keep the wire message as one unit and preserve the order of its display parts."""
     unsupported = [{"kind": "unavailable"}]
@@ -337,8 +347,8 @@ def read_content(root):
     if kind not in ("0", "1"):
         return "unsupported", unsupported
     parts = []
-    text = []
-    previous_link = False
+    text = ""
+    links = []
     total_text = 0
     truncation = None
     for entry in items:
@@ -350,37 +360,33 @@ def read_content(root):
         if value is not None:
             if not value or truncation is not None:
                 continue
-            # The desktop detects links in merged text. Keep adjacent words and URLs separate.
-            if text and not value[0].isspace() and (
-                (previous_link and value[0] not in "，。！？；：、")
-                or (is_link and re.search(r"(?:[a-z0-9_]|https?://\S+)\Z", text[-1], re.I))
-            ):
-                value = " " + value
             remaining = MAX_TEXT - total_text
             if len(value) <= remaining:
-                text.append(value)
-                previous_link = is_link
+                # Classic can mark SQL columns, numbers and addresses as links too.
+                # Bare names stay plain text. Only explicit web URLs need range hints.
+                if is_link and value.lstrip().lower().startswith(("http://", "https://")):
+                    links.append([len(text), len(text) + len(value)])
+                text += value
                 total_text += len(value)
                 continue
             # Check across adjacent text runs too: a URL can span several txt fragments.
-            prefix = "".join(text)
             if not is_link:
-                end = len(prefix) + remaining
-                run = prefix + value
-                for match in WEB_URL.finditer(run):
+                end = len(text) + remaining
+                run = text + value
+                for match in WEB_URL.finditer(run, links[-1][1] if links else 0):
                     if match.start() < end < match.end():
                         end = match.start()
                         break
-                prefix = run[:end]
-            if prefix:
-                parts.append({"kind": "text", "text": prefix})
-            text.clear()
+                text = run[:end]
+            if text:
+                parts.append(text_part(text, links))
+            text, links = "", []
             truncation = len(parts)
             parts.append({"kind": "unavailable"})
             continue
         if text:
-            parts.append({"kind": "text", "text": "".join(text)})
-            text.clear()
+            parts.append(text_part(text, links))
+            text, links = "", []
         match = (
             IMAGE_REF.fullmatch(pic["v"])
             if isinstance(pic, dict) and pic.get("t") == "feihu" and isinstance(pic.get("v"), str)
@@ -391,7 +397,7 @@ def read_content(root):
         else:
             parts.append({"kind": "unavailable", "image": isinstance(pic, dict)})
     if text:
-        parts.append({"kind": "text", "text": "".join(text)})
+        parts.append(text_part(text, links))
     # A truncation marker can be the only extra part. Preserve the actual media
     # instead of causing the desktop to discard the whole oversized parts array.
     if len(parts) > 256 and truncation is not None:

@@ -73,6 +73,21 @@ it('私聊和群聊的混合消息只给可打开的网址加链接，原文和�
   }
 })
 
+it('内网通链接紧贴 SQL、中文和另一条网址时保留原文，表情不影响链接位置', () => {
+  const first = 'https://example.org/甲?a=1&b=2'
+  const second = 'http://10.0.0.8:8080/docs'
+  const prefix = "-- 😀\nSELECT t.id,  t.name\n\tFROM t WHERE t.ip='10.0.0.8';\n-- Docs"
+  const start = [...prefix].length, mid = start + first.length
+  const body = prefix + first + second + '请查收\n'
+  for (const group of [false, true]) {
+    const [bubble] = createNwtBubbles(group)({
+      ...text, text: body, parts: [{ kind: 'text', text: body, linkRanges: [[start, mid], [mid, mid + second.length]] }]
+    })
+    expect(bubble.segments?.map(part => part.text).join('')).toBe(body)
+    expect(bubble.segments?.filter(part => part.url).map(part => part.url)).toEqual([first, second])
+  }
+})
+
 it('同一 ID 的图片和文字状态更新立即生效，仅单聊纯图需要图片已读标记', () => {
   const split = createNwtBubbles(false)
   const image: NwtMessage = { ...text, text: '', parts: [{ kind: 'image', key: 'k', state: 'loading' }] }

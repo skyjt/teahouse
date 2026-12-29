@@ -621,7 +621,7 @@ class Endpoint:
                 stamp=stamp,
                 name=s["name"],
                 text=text,
-                parts=parts if any(p["kind"] != "text" for p in parts) else None,
+                parts=parts if any(p["kind"] != "text" or p.get("linkRanges") for p in parts) else None,
             )
         elif cmd == 1005:
             num = message_number(root)

@@ -332,6 +332,23 @@ it('keeps private and group recall requests as notices without replaying content
   expect(commands.at(-1)).toEqual({ op: 'read', uid, nums: ['1'] })
 })
 
+it('retains native link offsets in code points and ignores invalid ranges without losing the text', async () => {
+  const { session, event } = await start()
+  const text = "😀SELECT 'https://example.org';"
+  const startAt = 9, end = [...text].length - 2
+  const ranges = [
+    [[startAt, end]], [[-1, 1]], [[1, 1]], [[0, end + 3]],
+    [[0, 12], [10, end]], [[0, 1.5]], ['bad']
+  ]
+  ranges.forEach((linkRanges, i) => event({
+    event: 'message', uid, num: String(i + 1), stamp: String(i), text,
+    parts: [{ kind: 'text', text, linkRanges }]
+  }))
+  const [first, ...others] = session.snapshot().messages
+  expect(first.parts).toEqual([{ kind: 'text', text, linkRanges: ranges[0] }])
+  for (const m of others) expect(m.parts).toEqual([{ kind: 'text', text }])
+})
+
 describe('native inline pictures', () => {
   it('keeps one message and one load for repeated images, including after delivery', async () => {
     const { session, event, image, commands } = await start()

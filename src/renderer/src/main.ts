@@ -4,11 +4,11 @@ import { createPinia } from 'pinia'
 import type { SettingsView } from '../../shared/ipc'
 import { loadRendererRoot, resolveRendererEntry } from './renderer-entry'
 import { installLinuxNumpad } from './utils/linux-numpad'
-import { copyEmojiSelection } from './utils/emoji-selection'
+import { copyPlainSelection } from './utils/plain-selection'
 import './styles/tokens.css'
 
 async function bootstrap(): Promise<void> {
-  document.addEventListener('copy', copyEmojiSelection)
+  document.addEventListener('copy', copyPlainSelection)
   if (navigator.platform.startsWith('Linux')) installLinuxNumpad()
   const entry = resolveRendererEntry(location.hash)
   if (entry === 'capture') document.documentElement.dataset.window = 'capture'

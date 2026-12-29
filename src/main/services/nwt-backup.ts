@@ -8,6 +8,7 @@ import {
   nwtMessageKey,
   NWT_MAX_INLINE_IMAGE_BYTES,
   nwtNoticeText,
+  validNwtLinkRanges,
   type NwtContact,
   type NwtMessage,
   type NwtMode
@@ -208,7 +209,8 @@ function validMessage(m: NwtMessage): boolean {
           (p) =>
             p &&
             (p.kind === 'unavailable' ||
-              (p.kind === 'text' && typeof p.text === 'string') ||
+              (p.kind === 'text' && typeof p.text === 'string' &&
+                (p.linkRanges === undefined || validNwtLinkRanges(p.text, p.linkRanges))) ||
               (p.kind === 'image' &&
                 /^[a-f0-9]{32}\/[a-f0-9]{32}$/.test(p.key) &&
                 ['loading', 'ready', 'failed'].includes(p.state)))

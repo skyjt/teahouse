@@ -1008,7 +1008,7 @@ class NativeTest(unittest.TestCase):
             {"lnk": {"v": "www.example.org/team"}}, {"br": {}},
             {"txt": {"t": "normal", "v": url[:14]}}, {"txt": {"t": "normal", "v": url[14:]}},
         ]
-        expected = f"今日文档\n{url}，查收😀\n{address} www.example.org/team\n{url}"
+        expected = f"今日文档\n{url}，查收😀\n{address}www.example.org/team\n{url}"
         for cmd, tag in ((1004, "X_SEND_MSG"), (3011, "X_QGROUP_SEND_MSG")):
             rich = json.dumps(dict(app="shiyeline", type=0, dt=entries), ensure_ascii=False)
             wire = encode_payload(cmd, doc(tag, fields(MSG_ID=19, QGROUP_ID="b" * 32, MSG=rich)))
@@ -1020,9 +1020,40 @@ class NativeTest(unittest.TestCase):
                 ep.on_data(0, sender, wire)
                 emit.assert_called_once()
                 self.assertEqual(emit.call_args.kwargs["text"], expected)
-                self.assertIsNone(emit.call_args.kwargs["parts"])
+                self.assertEqual(emit.call_args.kwargs["parts"], [
+                    {"kind": "text", "text": expected, "linkRanges": [[5, 5 + len(url)]]}
+                ])
             ep.feedback.assert_not_called()
             ep.images.offer.assert_not_called()
+
+    def test_sql_fragments_preserve_exact_spacing_and_full_length(self):
+        url = "https://example.org/path?a=1&b=2"
+        entries = [
+            {"txt": "SELECT "}, {"lnk": "t.id"}, {"fmt": "font"}, {"txt": ",\t"},
+            {"txt": {"t": "url", "v": "t.name"}}, {"txt": "  FROM "}, {"lnk": "app.users"},
+            {"txt": " t\r\n\tWHERE "}, {"lnk": "t.id"}, {"txt": "=1 AND host='"},
+            {"lnk": "10.0.0.8"}, {"txt": "' AND price>="}, {"lnk": "1.25"},
+            {"txt": " AND note='  保留  空格  ' AND url='"}, {"lnk": url}, {"txt": "';\n"},
+        ]
+        sql = ("SELECT t.id,\tt.name  FROM app.users t\r\n\tWHERE t.id=1 AND host='10.0.0.8' "
+               "AND price>=1.25 AND note='  保留  空格  ' AND url='" + url + "';\n")
+        prefix = "-- 😀" + "字" * (4096 - len(sql) - 5) + "\n"
+        expected = prefix + sql
+        rich = json.dumps(dict(app="shiyeline", type=0, dt=[{"txt": prefix}] + entries), ensure_ascii=False)
+        for cmd, tag in ((1004, "X_SEND_MSG"), (3011, "X_QGROUP_SEND_MSG")):
+            message = doc(tag, fields(MSG_ID=20, QGROUP_ID="b" * 32, MSG=rich))
+            root = parse_doc(*decode_payload(encode_payload(cmd, message)))
+            self.assertEqual(read_content(root), ("text", [
+                {"kind": "text", "text": expected,
+                 "linkRanges": [[expected.index(url), expected.index(url) + len(url)]]}
+            ]))
+
+    def test_outgoing_json_in_sql_keeps_colons_and_whitespace(self):
+        text = """SELECT '{"id": 1, "title": "a  b"}' AS body;\n\t-- 中文 &nbsp;"""
+        for gid in (None, "b" * 32):
+            cmd = 3011 if gid else 1004
+            root = parse_doc(*decode_payload(encode_payload(cmd, text_doc(text, "21", gid))))
+            self.assertEqual(read_content(root), ("text", [{"kind": "text", "text": text}]))
 
     def test_recall_and_receipt_do_not_replay_the_original(self):
         sender = dict(uid="a" * 32, ip="127.0.0.2", name="Sender")
@@ -1074,19 +1105,21 @@ class NativeTest(unittest.TestCase):
                 self.assertEqual(parts([{"lnk": invalid}]), [{"kind": "unavailable", "image": False}])
         self.assertEqual(parts([{"txt": {"t": "other", "v": "office:8080/wiki"}}]),
                          [{"kind": "unavailable", "image": False}])
+        offset = len(other) + 1
         self.assertEqual(parts([{"txt": {"t": "normal", "v": other + "/"}}, link]),
-                         [{"kind": "text", "text": other + "/ " + url}])
+                         [{"kind": "text", "text": other + "/" + url, "linkRanges": [[offset, offset + len(url)]]}])
         self.assertEqual(parts([link, {"txt": {"t": "normal", "v": "，请查收"}}]),
-                         [{"kind": "text", "text": url + "，请查收"}])
+                         [{"kind": "text", "text": url + "，请查收", "linkRanges": [[0, len(url)]]}])
         self.assertEqual(parts([
             {"txt": {"t": "normal", "v": "Docs"}}, link, {"link": {"v": other}},
             {"txt": {"t": "normal", "v": "请查收"}},
             {"img": {"t": "feihu", "v": "8|" + digest}},
             {"txt": {"t": "normal", "v": "地址："}}, link,
         ]), [
-            {"kind": "text", "text": "Docs " + url + " " + other + " 请查收"},
+            {"kind": "text", "text": "Docs" + url + other + "请查收",
+             "linkRanges": [[4, 4 + len(url)], [4 + len(url), 4 + len(url + other)]]},
             {"kind": "image", "fileId": 8, "key": digest},
-            {"kind": "text", "text": "地址：" + url},
+            {"kind": "text", "text": "地址：" + url, "linkRanges": [[3, 3 + len(url)]]},
         ])
         for invalid in ("file:///tmp/a", "javascript:alert(1)", "http://", "https://[", "http://a:bad/",
                         "https://example.org/\nnext", '<a href="https://example.org/">doc</a>', None, 5):

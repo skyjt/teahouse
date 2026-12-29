@@ -1,3 +1,5 @@
+import { messageSelection } from './plain-selection'
+
 /** The Win7 editor represents each emoji as one image. */
 export function editorEmoji(node: Node): string {
   return node instanceof HTMLImageElement ? (node.dataset.editorEmoji ?? '') : ''
@@ -29,5 +31,5 @@ export function selectedChatText(surface: HTMLElement): string {
   const range = selection.getRangeAt(0)
   const area = surface.isContentEditable ? surface : surface.closest('.msgs')
   if (!area?.contains(range.commonAncestorContainer) || !range.intersectsNode(surface)) return ''
-  return surface.isContentEditable ? editorPlainText(range.cloneContents()) : selection.toString()
+  return surface.isContentEditable ? editorPlainText(range.cloneContents()) : messageSelection(range) ?? selection.toString()
 }

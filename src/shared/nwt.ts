@@ -88,8 +88,24 @@ export const nwtImageFailureText = {
 } as const
 export type NwtImageFailure = keyof typeof nwtImageFailureText
 
+/** 原生链接在本段原文中的起止位置，按 Unicode 码点计数，结束位置不包含在内。 */
+export type NwtLinkRange = [number, number]
+
+export function validNwtLinkRanges(text: string, ranges: unknown): ranges is NwtLinkRange[] {
+  if (!Array.isArray(ranges) || !ranges.length || ranges.length > 256) return false
+  const length = Array.from(text).length
+  let end = 0
+  for (const range of ranges) {
+    if (!Array.isArray(range) || range.length !== 2) return false
+    const [from, to] = range
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < end || to <= from || to > length) return false
+    end = to
+  }
+  return true
+}
+
 export type NwtContentPart =
-  | { kind: 'text'; text: string }
+  | { kind: 'text'; text: string; linkRanges?: NwtLinkRange[] }
   | { kind: 'image'; key: string; viewerId?: string; state: 'loading' | 'ready' | 'failed'; reason?: NwtImageFailure; port?: number }
   | { kind: 'unavailable'; image?: boolean }
 

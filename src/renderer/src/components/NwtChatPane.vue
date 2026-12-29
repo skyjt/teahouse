@@ -604,7 +604,8 @@ function onKey(event: KeyboardEvent): void {
             <p v-else-if="m.notice" class="bubble image-notice">{{ tr(nwtNoticeText[m.notice]) }}</p>
             <p v-else-if="m.text" class="bubble" data-copy-message>
               <template v-for="(part, i) in m.segments" :key="i">
-                <button v-if="part.url" class="text-link" type="button" @click.stop="api.openUrl(part.url)">{{ part.text }}</button>
+                <button v-if="part.url" class="text-link" :class="{ 'adjacent-link': m.segments?.[i - 1]?.url }"
+                  type="button" @click.stop="api.openUrl(part.url)">{{ part.text }}</button>
                 <CompatEmoji v-else-if="part.emoji" v-bind="emojiProps(part.text)" />
                 <template v-else>{{ part.text }}</template>
               </template>
@@ -705,6 +706,7 @@ function onKey(event: KeyboardEvent): void {
   .inline-titlebar .head .inline-action { max-width: 7em; white-space: normal; line-height: 1.3; }
 }
 .bubble { margin: 0; }
+.bubble .adjacent-link { margin-inline-start: 0.25em; }
 .bubble.image-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-2); font-size: var(--font-sm); }
 .notice-details summary { cursor: pointer; color: var(--text-2); }
 .notice-details p { margin: 6px 0 0; white-space: pre-wrap; }
