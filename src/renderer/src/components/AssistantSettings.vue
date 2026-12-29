@@ -15,8 +15,8 @@ import AssistantOptions from './AssistantOptions.vue'
 import PantryIcon from './PantryIcon.vue'
 import { thinkingChoices, thinkingValue, withThinking, type Thinking } from './assistant-model'
 
-const props = defineProps<{ embedded?: boolean; initialPage?: 'setup' | 'rename' | 'replyStyle' }>()
-const emit = defineEmits<{ close: [enabled: boolean] }>()
+const props = defineProps<{ embedded?: boolean; initialPage?: 'rename' | 'replyStyle' }>()
+const emit = defineEmits<{ close: [] }>()
 type Page = 'home' | 'setup' | 'rename' | 'chat' | 'embedding' | 'replyStyle' | 'exclude'
 const store = useAssistantStore()
 const settings = computed(() => store.settings)
@@ -32,7 +32,7 @@ const inlineName = ref(false)
 const nameInput = ref<InstanceType<typeof NInput>>()
 const heading = ref<HTMLElement>()
 const root = ref<HTMLElement>()
-let previous = ''
+let homeEntry: Page = 'home'
 const title = computed(() => ({
   home: props.embedded ? tr('个人助手') : tr('助手设置'),
   setup: tr('给助手取个名字'), rename: tr('修改助手名字'),
@@ -80,19 +80,22 @@ function open(next: Page): void {
   if (saving.value) return
   error.value = ''
   inlineName.value = false
-  if (page.value === 'home') previous = next
+  if (page.value === 'home') {
+    homeEntry = next
+    if (next === 'setup') name.value = settings.value.name
+  }
   if (next === 'replyStyle') readStyle()
   page.value = next
   if (naming.value) focusName()
   else void nextTick(() => {
-    const target = next === 'home' && root.value?.querySelector<HTMLElement>('[data-open="' + previous + '"]')
+    const target = next === 'home' && root.value?.querySelector<HTMLElement>('[data-open="' + homeEntry + '"]')
     if (target) target.focus()
     else heading.value?.focus()
   })
 }
 
 function close(): void {
-  if (!saving.value) emit('close', settings.value.enabled)
+  if (!saving.value) emit('close')
 }
 
 function cancel(): void {
@@ -103,7 +106,7 @@ function cancel(): void {
 }
 
 function back(): void {
-  if (page.value === 'chat' && props.initialPage === 'setup') open('setup')
+  if (page.value === 'chat' && homeEntry === 'setup') open('setup')
   else cancel()
 }
 
@@ -146,7 +149,7 @@ async function save(patch: Partial<AssistantPatch>): Promise<void> {
 }
 
 function editName(): void {
-  previous = 'rename'
+  homeEntry = 'rename'
   name.value = settings.value.name
   inlineName.value = true
   focusName()
@@ -167,11 +170,12 @@ function confirmName(event?: KeyboardEvent): void {
   else void save({ name: cleaned })
 }
 function saveModel(patch: Partial<AssistantPatch>): void {
-  if (props.initialPage === 'setup') patch.name = name.value
+  if (homeEntry === 'setup') patch.name = name.value
   void save(patch)
 }
 function toggle(enabled: boolean): void {
-  if (enabled && needsChatSetup.value) open('chat')
+  if (enabled && !settings.value.chat) open('setup')
+  else if (enabled && needsChatSetup.value) open('chat')
   else void save({ enabled })
 }
 function quickThinking(value: Thinking): void {
@@ -227,7 +231,7 @@ function quickThinking(value: Thinking): void {
           <button type="button" data-open="rename" class="icon-control" :disabled="saving" :title="tr('修改助手名字')"
             :aria-label="tr('修改助手名字')" @click="editName"><PantryIcon name="edit" :size="20" /></button>
           <small>{{ settings.enabled ? tr('已启用') : tr('未启用') }}</small>
-          <NSwitch :value="settings.enabled" :disabled="saving" :aria-label="tr('启用个人助手')" @update:value="toggle" />
+          <NSwitch data-open="setup" :value="settings.enabled" :disabled="saving" :aria-label="tr('启用个人助手')" @update:value="toggle" />
         </template>
       </div>
       <div class="group models">
@@ -316,7 +320,7 @@ function quickThinking(value: Thinking): void {
       @save="save({ excluded: $event })" @cancel="cancel" />
     <AssistantModelForm v-else-if="page === 'chat' || page === 'embedding'" :key="page" :kind="page"
       :embedded="!!embedded" :saving="saving" :settings="settings"
-      :enable="page === 'chat' && (initialPage === 'setup' || needsChatSetup && !settings.enabled)"
+      :enable="page === 'chat' && needsChatSetup && !settings.enabled"
       @save="saveModel" @cancel="cancel" />
   </section>
 </template>

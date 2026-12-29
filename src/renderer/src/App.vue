@@ -286,45 +286,40 @@ const settingsWindowOpen = ref(false)
 const peersStore = usePeersStore()
 const chatStore = useChatStore()
 const assistant = useAssistantStore()
-const assistantReady = assistant.init()
+void assistant.init()
 const assistantLabel = computed(() => tr('个人助手 · {0}', { 0: assistant.settings.name }))
 const assistantScope = ref<string>()
 const assistantDialog = ref<HTMLDialogElement>()
-const assistantPage = ref<'setup' | 'rename' | 'settings' | 'replyStyle'>()
+type AssistantPage = 'rename' | 'settings' | 'replyStyle'
+const assistantPage = ref<AssistantPage>()
 let previousTab: Tab = 'chat'
 let restoreRun: number | undefined
 
-function openAssistantSettings(page: 'setup' | 'rename' | 'settings' | 'replyStyle'): void {
+function openAssistantSettings(page: AssistantPage): void {
   assistantPage.value = page
   void nextTick(() => assistantDialog.value?.showModal())
 }
 
-async function openAssistant(convId?: string): Promise<void> {
-  await assistantReady
-  if (tab.value === 'assistant') return
+function openAssistant(convId?: string): void {
+  if (!assistant.settings.enabled || tab.value === 'assistant') return
   hideRailHint()
   assistantScope.value = convId
-  if (!assistant.settings.enabled) {
-    openAssistantSettings(assistant.settings.chat ? 'settings' : 'setup')
-    return
-  }
   previousTab = tab.value
   restoreRun = chatPane.value ? chatStore.openScrollRun : undefined
   history.value = null
   tab.value = 'assistant'
 }
 
-function closeAssistantSettings(enabled = assistant.settings.enabled): void {
-  const entering = tab.value !== 'assistant'
+function closeAssistantSettings(): void {
   assistantDialog.value?.close()
   assistantPage.value = undefined
-  if (entering && enabled) void openAssistant(assistantScope.value)
-  else if (!enabled && tab.value === 'assistant') tab.value = previousTab
 }
 
 watch(() => assistant.settings.enabled, enabled => {
-  if (enabled && assistantPage.value === 'settings' && tab.value !== 'assistant') closeAssistantSettings(true)
-  if (!enabled && tab.value === 'assistant' && !assistantPage.value) tab.value = previousTab
+  if (enabled) return
+  hideRailHint('assistant')
+  assistantScope.value = undefined
+  if (tab.value === 'assistant') tab.value = previousTab
 })
 watch(tab, (_, from) => {
   // 仅恢复离开时的那次阅读。来源跳转、通知等已经指定了新的位置。
@@ -795,6 +790,7 @@ onUnmounted(() => {
         <RailNavIcon name="cabinet" />
       </button>
       <button
+        v-if="assistant.settings.enabled"
         type="button"
         class="rail-btn rail-hint rail-destination"
         :aria-current="tab === 'assistant' ? 'page' : undefined"
@@ -896,7 +892,7 @@ onUnmounted(() => {
       </NButton>
     </div>
 
-    <KeepAlive>
+    <KeepAlive v-if="assistant.settings.enabled">
       <AssistantPane v-if="tab === 'assistant'" :conv-id="assistantScope" :settings="settings"
         @settings="openAssistantSettings" @located="showChat" />
     </KeepAlive>

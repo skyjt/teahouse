@@ -66,7 +66,9 @@ Use **Settings → Appearance → Chat font size** to resize text in messages an
 
 ## Personal assistant
 
-**New in 1.2.0 and off by default.** You can chat and send files without a model. To try the assistant, click the pony in the sidebar and choose a name. The default is Mazi. Under **Settings → Assistant → Chat model**, enter the URL of a trusted local or intranet service, select a model, click **Test connection**, then **Save and enable**.
+**The assistant is off by default.** Turn on **Enable assistant** under **Settings → Assistant**. During setup, choose a name or keep Mazi. Enter the URL of a trusted local or intranet service, select a model, click **Test connection**, then **Save and enable**.
+
+Click the pony in the sidebar to open the assistant. Turning the switch off hides the icon and keeps your name and model settings for next time.
 
 Try asking **“What should I follow up on today?”** The assistant checks your chats locally for people waiting for a reply and promises you made. Click an item to read the original message or the bookmark to add it to your tasks.
 

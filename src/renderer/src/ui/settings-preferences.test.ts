@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
+const app = readFileSync(new URL('../App.vue', import.meta.url), 'utf8')
 const settingsPage = readFileSync(new URL('../SettingsApp.vue', import.meta.url), 'utf8')
 const appearance = readFileSync(new URL('../components/AppearanceSettings.vue', import.meta.url), 'utf8')
 const assistant = readFileSync(new URL('../components/AssistantSettings.vue', import.meta.url), 'utf8')
@@ -11,6 +12,16 @@ const cabinet = readFileSync(new URL('../components/CabinetPane.vue', import.met
 const table = readFileSync(new URL('../components/ImageBubble.vue', import.meta.url), 'utf8')
 
 describe('设置与视图切换', () => {
+  it('停用助手时移除主导航入口和缓存页面，保留设置入口与总开关', () => {
+    const rail = app.match(/<button\s[^>]*>\s*<RailNavIcon name="assistant"/)?.[0]
+    expect(rail).toContain('v-if="assistant.settings.enabled"')
+    expect(app).toContain('<KeepAlive v-if="assistant.settings.enabled">')
+    expect(settingsPage).toContain(`<AssistantSettings v-else-if="section === 'assistant'" embedded`)
+    const toggle = assistant.match(/<NSwitch\s[^>]*启用个人助手[^>]*>/)?.[0]
+    expect(toggle).toContain(':value="settings.enabled"')
+    expect(toggle).toContain('@update:value="toggle"')
+  })
+
   it('跟进提醒单独保存，关闭输入框提示时禁用开关并保留原值', () => {
     const toggles = assistant.match(/<NSwitch\s[^>]*>/g) ?? []
     const followUps = toggles.find(toggle => toggle.includes('跟进提醒'))

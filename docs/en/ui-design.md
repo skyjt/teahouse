@@ -504,7 +504,7 @@ Use member identifiers first to determine who was addressed. Users opt in separa
 
 ### Assistant settings and first implementation (based on v1.1.0)
 
-The pony in the rail and desktop settings use the same configuration. The overview includes the name, enable switch, chat model, reasoning effort, embeddings, composer hints and excluded chats. Each row opens its details in place. First use from the rail prompts for a name. Canceling leaves the service off. Returning users can adjust an existing setup directly.
+Settings → Assistant is always available. The pony appears in the sidebar only while the assistant is enabled. Turning it on for the first time prompts for a name and model. Canceling leaves the service off. Disabling it hides the icon and returns anyone viewing the assistant to their previous page. Enabling it again reuses the saved configuration. Both settings views share the name, enable switch, chat model, reasoning effort, embeddings, composer hints and excluded chats.
 
 - Choose OpenAI Responses, OpenAI Chat Completions or Claude Messages. A preview shows the final request path. IP literals without a scheme use HTTP. The preview, model list, connection test and model calls share a normalized base URL. An explicit HTTPS scheme is always preserved. Connection tests use a fixed sample and can be stopped. Changing the address or protocol clears the key field.
 - Chat and embedding models can be selected from a list or entered by hand. Load the list after the URL and key edits finish or when the model field receives focus. If listing fails, show the reason and keep manual entry, testing and saving available.
