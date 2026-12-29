@@ -6,21 +6,19 @@
 
 <p>Chat, paste screenshots and send folders across your local network.<br />Connect Windows, macOS and Linux desktops, including UOS. No account or chat server required.</p>
 
-<p><strong><a href="#download-teahouse">Download 1.2.0</a></strong> &nbsp;·&nbsp; <a href="#start-your-first-conversation">Quick start</a> &nbsp;·&nbsp; <a href="#personal-assistant">Personal assistant</a> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
+<p><strong><a href="#download-teahouse">Download 1.2.1</a></strong> &nbsp;·&nbsp; <a href="#start-your-first-conversation">Quick start</a> &nbsp;·&nbsp; <a href="#personal-assistant">Personal assistant</a> &nbsp;·&nbsp; <a href="#chat-with-neiwangtong-users">Neiwangtong chats</a> &nbsp;·&nbsp; <a href="README.md" lang="zh-CN">简体中文</a></p>
 
 </div>
 
 ## Download Teahouse
 
-| System | 1.2.0 stable installer | Other formats |
+| System | 1.2.1 stable installer | Other formats |
 | --- | --- | --- |
 | **Windows 7 SP1 or later** | [64-bit][win64] · [32-bit][win32] | Portable [64-bit][portable64] · [32-bit][portable32] |
 | **UOS 20 / Debian 10 or later** | DEB [x64][deb64] · [ARM64][debarm] | AppImage [x64][app64] · [ARM64][apparm] |
 | **macOS 12 or later** | DMG [Apple silicon][macarm] · [Intel][macintel] | ZIP [Apple silicon][ziparm] · [Intel][zipintel] |
 
-**Upgrading from a 1.2.0 beta?** Back up important chats, quit Teahouse and install the stable release manually. The LAN updater skips this upgrade.
-
-For an isolated network, download the package in advance, check its [SHA-256 checksum on the 1.2.0 release page](https://github.com/skyjt/teahouse/releases/tag/v1.2.0) and copy it to the offline computer.
+For an isolated network, download the package in advance, check its [SHA-256 checksum on the 1.2.1 release page](https://github.com/skyjt/teahouse/releases/tag/v1.2.1) and copy it to the offline computer.
 
 <details>
 <summary>Which Mac build do I need? What if macOS blocks the first launch?</summary>
@@ -33,7 +31,7 @@ The Mac builds are unsigned. If macOS blocks the first launch, verify the downlo
 
 ![A photo exhibition group in Teahouse 1.2.0 with a “Polish draft” prompt above the message box. Names and messages are fictional.](assets/readme/v1.2.0/chat-en.png)
 
-*Teahouse 1.2.0 · With the assistant enabled, select “Polish draft” above the message box to refine your wording.*
+*With the assistant enabled, select “Polish draft” above the message box to refine your wording.*
 
 <details>
 <summary>View the same chat in dark mode</summary>
@@ -185,15 +183,15 @@ To build from source, read the [contributing guide](CONTRIBUTING.en.md). For net
 
 Teahouse has used GPL-3.0-only since 0.37.0. MIT rights already granted for 0.36.8 and earlier remain valid. Third-party UI components, artwork and OCR resources retain their respective licenses. [Project license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.en.md)
 
-[win64]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-win-x64-setup.exe
-[win32]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-win-ia32-setup.exe
-[portable64]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-win-x64-portable.exe
-[portable32]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-win-ia32-portable.exe
-[deb64]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-linux-amd64.deb
-[debarm]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-linux-arm64.deb
-[app64]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-linux-x86_64.AppImage
-[apparm]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-linux-arm64.AppImage
-[macarm]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-mac-arm64.dmg
-[macintel]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-mac-x64.dmg
-[ziparm]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-mac-arm64.zip
-[zipintel]: https://github.com/skyjt/teahouse/releases/download/v1.2.0/Teahouse-1.2.0-mac-x64.zip
+[win64]: https://github.com/skyjt/teahouse/releases/download/v1.2.1/Teahouse-1.2.1-win-x64-setup.exe
+[win32]: https://github.com/skyjt/teahouse/releases/download/v1.2.1/Teahouse-1.2.1-win-ia32-setup.exe
+[portable64]: https://github.com/skyjt/teahouse/releases/download/v1.2.1/Teahouse-1.2.1-win-x64-portable.exe
+[portable32]: https://github.com/skyjt/teahouse/releases/download/v1.2.1/Teahouse-1.2.1-win-ia32-portable.exe
+[deb64]: https://github.com/skyjt/teahouse/releases/download/v1.2.1/Teahouse-1.2.1-linux-amd64.deb
+[debarm]: https://github.com/skyjt/teahouse/releases/download/v1.2.1/Teahouse-1.2.1-linux-arm64.deb
+[app64]: https://github.com/skyjt/teahouse/releases/download/v1.2.1/Teahouse-1.2.1-linux-x86_64.AppImage
+[apparm]: https://github.com/skyjt/teahouse/releases/download/v1.2.1/Teahouse-1.2.1-linux-arm64.AppImage
+[macarm]: https://github.com/skyjt/teahouse/releases/download/v1.2.1/Teahouse-1.2.1-mac-arm64.dmg
+[macintel]: https://github.com/skyjt/teahouse/releases/download/v1.2.1/Teahouse-1.2.1-mac-x64.dmg
+[ziparm]: https://github.com/skyjt/teahouse/releases/download/v1.2.1/Teahouse-1.2.1-mac-arm64.zip
+[zipintel]: https://github.com/skyjt/teahouse/releases/download/v1.2.1/Teahouse-1.2.1-mac-x64.zip
